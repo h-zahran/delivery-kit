@@ -2062,9 +2062,12 @@ board_vs_lock_take() {
   [[ "$stderr" == *"'.DELIVERY-KIT' $why"* ]] || { echo "$stderr"; false; }
   [ -z "$(ls -A "$out")" ] || { ls -A "$out"; false; }
   # Untracked, the link is the developer's own: both go ahead through it.
-  # (Lower case here, so a file system that heeds case follows it too.)
+  # (Lower case here, so a file system that heeds case follows it too. A new
+  # link, not mv: where the two names are one, mv may take the second for the
+  # folder the link leads to and move the link into it.)
   git rm -q --cached .DELIVERY-KIT; gc 'no link'
-  mv .DELIVERY-KIT .delivery-kit
+  rm .DELIVERY-KIT; ln -s "$out" .delivery-kit
+  [ -L .delivery-kit ] || { echo "fixture: no lower-case link was made"; false; }
   bash "$PROG" init 001-demo b main web > /dev/null
   bash "$PROG" lock-take 001-demo s1
   [ -f "$out/runs/001-demo/progress.json" ]
