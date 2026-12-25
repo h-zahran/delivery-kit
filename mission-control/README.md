@@ -90,6 +90,18 @@ A helper that failed says why where that is known: `ctx full` when its context
 had no room left, `cut off` when its answer hit the output limit, `stopped`,
 `refused`, `killed`, or plain `error`.
 
+## Where a skill or a helper comes from
+
+- **A skill** shows its name, then its plugin: `brush · from kitty`. MAIN also
+  names the last skill it ran, whether Claude called it or you typed it.
+- **A helper** says `from kitty` when a plugin brought its type.
+
+The mod takes the plugin's name from Claude Code and never works it out from a
+text. With no name there is no `from`: a skill or a helper type of your own, of
+your project, or of Claude Code itself comes from no plugin. A skill that runs as
+a helper of its own is called by its full name, `/kitty:brush`. The tools of an
+MCP server do not say which plugin brought the server.
+
 ## Cost and context
 
 Every figure comes from Claude Code. The mod works out no price and no context

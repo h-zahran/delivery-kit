@@ -17,6 +17,12 @@ All notable changes to the `mission-control` plugin.
   every card names who has waited longest and what is asked: `OK for Bash`,
   `a question` or `a plan`. `+1` counts the others. Before, a helper that waited
   could be below the edge of a small pane.
+- **Whose skill, whose helper.** A skill's row says which skill ran and which
+  plugin it came from: `Skill brush · from kitty`. It said only `Skill`. A helper
+  whose type a plugin brought says `from kitty` too, in the pane of the desktop
+  app and in the terminal. MAIN names its last skill, also one you typed
+  yourself. The name is there only when Claude Code gives it: a skill or a helper
+  of your own, of your project or of Claude Code itself has none.
 
 ### Fixed
 

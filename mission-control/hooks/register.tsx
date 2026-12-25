@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, Register, RenderChildren } from 'claude-code'
 
-import type { AgentRun, Ask, Compaction, FileTouch, Held, MainLoop, RunStatus, Todo, ToolRow, Usage, View } from '../types'
+import type { AgentRun, Ask, Compaction, FileTouch, Held, MainLoop, RunStatus, SkillRun, Todo, ToolRow, Usage, View } from '../types'
 
 import { costFrom, fmtCost, sameCost } from './cost'
 import type { Cost } from './cost'
@@ -20,6 +20,7 @@ import { normPath, pathKey, treeLines } from './filetree'
 import { fmtAge, fmtReset, fmtTime, fmtTokens, shortTool } from './format'
 import { crewWords, HELD_WORD, heldOf, isOpen, shownOf } from './held'
 import type { Shown } from './held'
+import { callLabel, cleanName, fromPlugin, pluginOf, skillRun } from './plugins'
 import { arcs, commentLine, commentRequest, msgOf, pushMsg, pushTalk, turnDigest } from './talk'
 import type { Digest } from './talk'
 import { askedBy, asksOf, crewOf, helperOf, HIDDEN_TOOLS, lastBatchOf, limitsOf, mainStateOf, mainTrackOf, modelText, needText, paneOf, shownNow, stateOf } from './selectors'
@@ -135,6 +136,7 @@ function labelOf(e: unknown, tool: string): string {
   if (tool === 'Agent') return field(e, 'description')
   if (tool === 'WebFetch') return field(e, 'url')
   if (tool === 'WebSearch') return field(e, 'query')
+  if (tool === 'Skill') return firstLine(field(e, 'skill'))
   return ''
 }
 
@@ -161,8 +163,8 @@ const safe = async (work: () => Promise<unknown>): Promise<void> => {
 
 const pushTool = (list: ToolRow[], row: ToolRow): ToolRow[] => [...list, row].slice(-KEEP_TOOLS)
 
-const settleTool = (list: ToolRow[], id: string, isError: boolean, at: number, error?: string): ToolRow[] =>
-  list.map(r => (r.id === id ? { ...r, status: isError ? 'err' : 'ok', endedAt: at, error } : r))
+const settleTool = (list: ToolRow[], id: string, isError: boolean, at: number, error?: string, skill?: SkillRun): ToolRow[] =>
+  list.map(r => (r.id === id ? { ...r, status: isError ? 'err' : 'ok', endedAt: at, error, ...skill } : r))
 
 // A loop that ended leaves no tool spinning.
 const settleAll = (list: ToolRow[], at: number): ToolRow[] =>
@@ -318,7 +320,7 @@ async function holdEnded($: EngineInterface, id: string, endedAt: number): Promi
 // already holds is replaced by a spawn and kept by a late join.
 async function addRun(
   $: EngineInterface,
-  s: { id: string; parentId?: string; type: string; description: string; prompt: string; model: string; isJoin?: boolean; forked?: boolean },
+  s: { id: string; parentId?: string; type: string; plugin?: string; description: string; prompt: string; model: string; isJoin?: boolean; forked?: boolean },
 ): Promise<void> {
   const at = await $.clock.now()
   // Spawns raised together each get their own number and count their mates
@@ -329,6 +331,7 @@ async function addRun(
     id: s.id,
     parentId: s.parentId,
     type: s.type,
+    ...(s.plugin ? { plugin: s.plugin } : {}),
     description: s.description,
     model: s.model,
     color: AGENT_COLORS[n % AGENT_COLORS.length] ?? C.run,
@@ -366,6 +369,16 @@ async function wakeRun($: EngineInterface, id: string, model: string): Promise<b
   })
   if (isHere) await update($, tracks, t => restartSteps(t, at, id))
   return isHere
+}
+
+// The plugins of the skills read out so far, by the skill's full name.
+const skillPlugins = new Map<string, string>()
+// The commands under way, by name.
+const typing = new Set<string>()
+/** The skill a Skill call ran, as its result names it. */
+function skillOf(result: unknown): SkillRun | undefined {
+  const name = result && typeof result === 'object' ? field(result, 'commandName') : ''
+  return name ? skillRun(firstLine(name), skillPlugins.get(name)) : undefined
 }
 
 // A loop the engine tracks with no agent.spawn (a forked skill) joins at its
@@ -851,6 +864,26 @@ export const register: Register = (on, options) => {
   // and the two count different lists. Readers pick the one they draw.
   const TODO_TRACK = 'main:todos'
 
+  // The engine reads a skill out and names its plugin here alone, with no call and
+  // no loop beside it. A Skill call's own result names the skill by the same full
+  // name, so the two meet there. A skill the person types makes no call: it is read
+  // out inside its own command, and a helper's preload is inside none.
+  on('command.run', async (_$, e, next) => {
+    typing.add(e.command)
+    try {
+      return await next(e)
+    } finally {
+      typing.delete(e.command)
+    }
+  })
+  on('skill.prompt', async ($, e, next) => {
+    const plugin = cleanName(e.pluginName ?? '') || undefined
+    if (plugin) skillPlugins.set(e.skill, plugin)
+    else skillPlugins.delete(e.skill)
+    if (typing.has(e.skill)) await safe(() => update($, main, m => ({ ...m, lastSkill: skillRun(firstLine(e.skill), plugin) })))
+    return next(e)
+  })
+
   // Every tool call, in the main loop or any subagent's.
   on('tool.call', async ($, e, next) => {
     if (HIDDEN_TOOLS.test(e.tool)) return next(e)
@@ -900,9 +933,11 @@ export const register: Register = (on, options) => {
 
     let isError = true
     let error: string | undefined
+    let skill: SkillRun | undefined
     try {
       const result = await next(e)
       isError = result.deny !== undefined || result.isError === true
+      if (e.tool === 'Skill') skill = skillOf(result.result)
       if (isError) error = firstLine(result.deny ?? (typeof result.text === 'string' ? result.text : ''), 80) || 'failed'
       return result
     } finally {
@@ -918,9 +953,9 @@ export const register: Register = (on, options) => {
         owner
           ? update($, agents, list =>
               // Back from the call, it works again: an Agent call of its own held it until now.
-              list.map(a => (a.id === owner ? unwait({ ...a, held: undefined, tools: settleTool(a.tools, id, isError, end, error) }) : a)),
+              list.map(a => (a.id === owner ? unwait({ ...a, held: undefined, tools: settleTool(a.tools, id, isError, end, error, skill) }) : a)),
             )
-          : update($, main, m => unwait({ ...m, tools: settleTool(m.tools, id, isError, end, error) })),
+          : update($, main, m => unwait({ ...m, tools: settleTool(m.tools, id, isError, end, error, skill), ...(skill ? { lastSkill: skill } : {}) })),
       )
 
       // A file counts once its call went through: a denied or failed edit touched nothing.
@@ -964,6 +999,7 @@ export const register: Register = (on, options) => {
         id: agentId,
         parentId: e.parentAgentId,
         type: e.subagentType,
+        plugin: pluginOf(e.provider),
         description: e.description,
         // What wakes a helper is no brief: it names no role.
         prompt: isWake ? '' : (e.prompt ?? ''),
@@ -1424,7 +1460,7 @@ export const register: Register = (on, options) => {
               </Text>
               <Text color={C.muted}>
                 {' '}
-                {r.startedAt ? fmtTime((r.endedAt ?? now) - r.startedAt) : ''} {r.label}
+                {r.startedAt ? fmtTime((r.endedAt ?? now) - r.startedAt) : ''} {callLabel(r)}
               </Text>
             </Text>,
           ),
@@ -1684,6 +1720,7 @@ export const register: Register = (on, options) => {
           ],
         )}
         {plan && plan.steps.length > 0 && planRow('main-plan', mainFrame, plan.steps, plan.done, C.brand, crewText)}
+        {m.lastSkill && cardRow('main-skill', mainFrame, line('main-skill-t', <Text color={C.muted}>{' '.repeat(ROBOT_W)}Last skill: {callLabel(m.lastSkill)}</Text>))}
         {mainErr && cardRow('main-err', mainFrame, line('main-err-t', <Text color={C.bad}>{' '.repeat(ROBOT_W)}{errorText(mainErr)}</Text>))}
         {v.expanded === 'main' && toolLog('main', mainFrame, m.tools)}
         {cardBottom('main', mainFrame)}
@@ -1738,13 +1775,14 @@ export const register: Register = (on, options) => {
                   <Text bold color={a.color}>
                     {who.kind}
                   </Text>
+                  {who.plugin ? <Text color={C.muted}> {fromPlugin(who.plugin)}</Text> : ''}
                   <Text italic color={C.fg2}> “{sayOf(who.role, who.shown, who.look)}”</Text>
                   {who.parent ? <Text color={C.muted}> ↳ {who.parent}</Text> : ''}
                 </Text>
               ) : (
                 <Text color={C.fg2}>
                   {HELD_WORD[who.shown] ? `${HELD_WORD[who.shown]}… · ` : ''}
-                  {[who.kind, who.model].filter(Boolean).join(' · ')}
+                  {[who.kind, who.model, who.plugin && fromPlugin(who.plugin)].filter(Boolean).join(' · ')}
                   {who.parent ? <Text color={C.muted}> ↳ {who.parent}</Text> : ''}
                 </Text>
               ),
@@ -1861,7 +1899,7 @@ export const register: Register = (on, options) => {
                 `${a.id}-s-mt`,
                 <Text>
                   <Text color={C.faint}>{'      │ '}</Text>
-                  <Text color={C.fg2}>{[who.kind, who.model].filter(Boolean).join(' · ')}</Text>
+                  <Text color={C.fg2}>{[who.kind, who.model, who.plugin && fromPlugin(who.plugin)].filter(Boolean).join(' · ')}</Text>
                   {role ? <Text italic color={a.color}> “{sayOf(role, shown)}”</Text> : ''}
                 </Text>,
               ),
@@ -2161,7 +2199,7 @@ export const register: Register = (on, options) => {
       allTools.map(r => ({
         id: `${r.owner}-${r.id}`,
         tool: r.tool,
-        label: r.label,
+        label: callLabel(r),
         owner: r.owner,
         status: r.status,
         startedAt: r.startedAt ?? now,
