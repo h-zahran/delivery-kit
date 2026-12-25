@@ -45,7 +45,12 @@ export type ToolRow = {
   endedAt?: number
   /** First line of the result's text when the tool failed. */
   error?: string
+  /** The plugin the skill it ran comes from, in the engine's word; absent: from none, or nobody said. */
+  plugin?: string
 }
+
+/** A skill that ran: its name without its plugin's, and the plugin, when it has one. */
+export type SkillRun = { label: string; plugin?: string }
 
 export type RunStatus = 'running' | 'done' | 'failed' | 'idle'
 
@@ -57,6 +62,8 @@ export type AgentRun = {
   /** The loop that spawned it; absent when the main loop did. */
   parentId?: string
   type: string
+  /** The plugin its type comes from, in the engine's word; absent: from none, or nobody said. */
+  plugin?: string
   description: string
   model: string
   effort?: string
@@ -123,6 +130,8 @@ export type MainLoop = {
   toolCount: number
   tools: ToolRow[]
   todos: Todo[]
+  /** The newest skill the main loop ran, called by the model or typed by the person (who makes no call). */
+  lastSkill?: SkillRun
   /** What the main loop reported through the step tool, if it did. */
   progress?: Progress
   waitSince?: number

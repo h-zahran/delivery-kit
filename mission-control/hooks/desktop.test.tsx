@@ -203,6 +203,17 @@ const SHAPES: Record<string, Session> = {
   narrow: { ...FULL, bodyColumns: 30, view: { expanded: 'h1', sections: ALL_OPEN } },
   'narrower still, as at 200% zoom': { ...FULL, bodyColumns: 21, view: { expanded: 'h1', sections: ALL_OPEN } },
   'right to left': { agents: [run('ar', { description: 'أصلح صفحة الدخول', answer: 'تم' })], view: { expanded: 'ar' } },
+  'from plugins': {
+    main: loop({ lastSkill: { label: 'brush', plugin: 'kitty' }, tools: [call('s', { tool: 'Skill', label: 'brush', plugin: 'kitty' })] }),
+    agents: [run('p1', { type: 'kitty:groomer', plugin: 'kitty', role: undefined }), ended('p2', { plugin: 'k'.repeat(80) })],
+    view: { expanded: 'p1', sections: ALL_OPEN },
+  },
+  'from plugins, narrow': {
+    main: loop({ lastSkill: { label: 'a-skill-with-a-very-long-name', plugin: 'a-long-plugin' } }),
+    agents: [run('p1', { plugin: 'k'.repeat(80) })],
+    bodyColumns: 30,
+    view: { expanded: 'p1' },
+  },
   minimized: { ...FULL, bodyColumns: 24, placement: 'widget' },
   'minimized, nothing yet': { bodyColumns: 24, placement: 'widget' },
   'a seat of a later version': { ...FULL, placement: 'somewhere-new' },
@@ -396,6 +407,24 @@ test('desktop: a helper says what it does; opened, what is known of it and no mo
   // Tokens with no window to measure them by are tokens, not a share.
   const tokens = await draw({ agents: [run('a', { ctxTokens: 84_000 })], view: { expanded: 'a' } })
   expect(tokens.at('details-a')).toContain('84k tokens of context')
+})
+
+test('desktop: whose a helper and a skill are stays in sight as the pane narrows', ENGINE, async ($, on) => {
+  const draw = studio($, on)
+  const s: Session = {
+    main: loop({ lastSkill: { label: 'brush', plugin: 'kitty' } }),
+    agents: [run('p', { type: 'kitty:groomer', plugin: 'kitty', role: undefined, tools: [going('x')] })],
+    view: { expanded: 'p' },
+  }
+  const wide = await draw(s)
+  expect(wide.at('does-p')).toBe('from kitty · Read x.ts')
+  expect(wide.at('details-p')).toMatch(/^groomer · opus 5\.5 · from kitty /)
+  expect(wide.at('main-skill')).toBe('Last skill: brush · from kitty')
+  const narrow = await draw({ ...s, bodyColumns: 30 })
+  expect(narrow.at('does-p')).toBe('from kitty')
+  expect(narrow.at('main-skill')).toBe('Last skill: brush · from kitty')
+  // At 200% zoom main keeps its state alone.
+  expect((await draw({ ...s, bodyColumns: 21 })).keys).not.toContain('main-skill')
 })
 
 test('desktop: a helper held by its own work, not started or at rest says which, and asks nothing of you', ENGINE, async ($, on) => {

@@ -24,6 +24,7 @@ import { sayOf } from './roles'
 import { helperOf, modelText, needText } from './selectors'
 import type { HelperView, Limit, PaneView, Plan } from './selectors'
 import { receipt } from './summary'
+import { callLabel, fromPlugin } from './plugins'
 import { kindCounts } from './timeline'
 
 export type DesktopIn = {
@@ -78,7 +79,7 @@ function wordOf(state: State, shown: Shown): Word {
 // Who needs you comes first, then who works, then who waits on something else.
 const RANK: Record<Shown, number> = { running: 1, waiting: 2, pending: 3, idle: 4, done: 5, failed: 5 }
 
-const callText = (r: ToolRow): string => [shortTool(r.tool), r.label].filter(Boolean).join(' ')
+const callText = (r: ToolRow): string => [shortTool(r.tool), callLabel(r)].filter(Boolean).join(' ')
 const failText = (r: ToolRow): string => `${shortTool(r.tool)} failed: ${r.error}`
 const levelColor = (percent: number): string => (percent >= 85 ? 'error' : percent >= 60 ? 'warning' : 'success')
 const callsText = (n: number): string => `${n} call${n === 1 ? '' : 's'}`
@@ -283,6 +284,7 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
               )
             : null}
         </Box>
+        {s.main.lastSkill && !isTiny ? grow(small(`Last skill: ${callLabel(s.main.lastSkill)}`), 'main-skill') : null}
         {plan && (plan.total > 0 || plan.note) ? planRows('main-plan', plan, isWaiting ? undefined : eta) : null}
         {error ? errorRow('main-error', error) : null}
       </Box>
@@ -302,7 +304,7 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
     const isOver = who.shown === 'done' || who.shown === 'failed'
     return (
       <Box key={`details-${a.id}`} flexDirection="column" gap="xs">
-        {small([who.kind, who.model, who.parent && `started by ${who.parent}`].filter(Boolean).join(' · '))}
+        {small([who.kind, who.model, who.plugin && fromPlugin(who.plugin), who.parent && `started by ${who.parent}`].filter(Boolean).join(' · '))}
         <Text size="caption" color="inactive">
           {[context, a.cost ? fmtCost(a.cost) : 'cost unknown', callsText(a.toolCount)].join(' · ')}
         </Text>
@@ -331,6 +333,7 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
     const word = wordOf(who.state, who.shown)
     const last = a.tools[a.tools.length - 1]
     const does = who.state === 'work' && last ? callText(last) : (a.answer ?? [who.kind, who.model].filter(Boolean).join(' · '))
+    const beside = [who.plugin && fromPlugin(who.plugin), !isNarrow && does].filter(Boolean).join(' · ')
     return (
       <Box key={`helper-${a.id}`} flexDirection="column" gap="xs">
         <Box flexDirection="row" gap="sm" alignItems="center">
@@ -348,7 +351,7 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
                   {who.shown === 'failed' && a.endReason ? `Failed: ${a.endReason}` : word.text}
                 </Text>,
               )}
-              {isNarrow ? null : grow(small(does), `does-${a.id}`)}
+              {beside ? grow(small(beside), `does-${a.id}`) : null}
             </Box>
           </Box>
         </Box>

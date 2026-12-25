@@ -19,6 +19,7 @@ import { burnPerHour, runOut } from './forecast'
 import { modelName, shortTool } from './format'
 import { isOpen, shownOf } from './held'
 import type { Shown } from './held'
+import { bareName } from './plugins'
 import type { State } from './robots'
 import { lookOf, roleById } from './roles'
 import type { Role } from './roles'
@@ -197,6 +198,8 @@ export type HelperView = {
   role?: Role
   /** Its role, or its type where it has none. */
   kind: string
+  /** Whose its type is; the type is then without the plugin's name. */
+  plugin?: string
   /** `opus 5.5 · high`. */
   model: string
   /** The type of the helper that started it. */
@@ -219,15 +222,18 @@ export function helperOf(a: AgentRun, list: readonly AgentRun[], track: StepTrac
   const ctxPercent = a.ctxWindow && a.ctxTokens ? Math.round((a.ctxTokens / a.ctxWindow) * 100) : undefined
   const role = roleById(a.role)
   const p = a.progress
+  const type = bareName(a.type, a.plugin)
+  const parent = list.find(x => x.id === a.parentId)
   return {
     state,
     shown,
     look: lookOf(state, { ctxPct: ctxPercent, waitSince: a.waitSince, tools: a.tools }, now),
-    name: a.description || a.type,
+    name: a.description || type,
     role,
-    kind: role?.id ?? a.type,
+    kind: role?.id ?? type,
+    plugin: a.plugin,
     model: modelText(a),
-    parent: list.find(x => x.id === a.parentId)?.type,
+    parent: parent && bareName(parent.type, parent.plugin),
     ctxPercent,
     error: lastErrorOf(a.tools),
     note: (p?.note ?? p?.steps?.[p.done]) || undefined,
