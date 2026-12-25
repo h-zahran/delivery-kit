@@ -109,8 +109,11 @@ export function needsOf(m: MainLoop, list: readonly AgentRun[], now: number): Ne
 // event as a permission, under the names of their tools.
 const ASKED: Record<string, string> = { AskUserQuestion: 'a question', ExitPlanMode: 'a plan' }
 
+/** What such a tool asks of you; undefined for one that needs your permission. */
+export const askedBy = (tool?: string): string | undefined => (tool && Object.hasOwn(ASKED, tool) ? ASKED[tool] : undefined)
+
 /** What is asked of you, after "needs you": `OK for Bash`, `a question`, `a plan`. */
-export const needText = (tool?: string): string => (tool ? (Object.hasOwn(ASKED, tool) ? ASKED[tool] ?? '' : `OK for ${shortTool(tool)}`) : 'your OK')
+export const needText = (tool?: string): string => (tool ? askedBy(tool) ?? `OK for ${shortTool(tool)}` : 'your OK')
 
 // --- main
 

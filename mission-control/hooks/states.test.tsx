@@ -34,7 +34,7 @@ function gate() {
 }
 
 /** A session on Windows (so a sound is a process), its list in `listed`, and all it was heard to do. */
-async function session($: Engine, on: On) {
+async function session($: Engine, on: On, isInteractive = true) {
   const clock = mock.clock(on, { now: 100_000 })
   const listed = new Map<string, AgentInfo>()
   const heard = { sounds: 0, toasts: [] as string[] }
@@ -73,7 +73,7 @@ async function session($: Engine, on: On) {
     const usage = step.isEmpty ? null : { model: 'claude-opus-5-5', input_tokens: 20_000, output_tokens: 10 }
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: step.stop ?? null, usage } as never
   })
-  await $.session.start({ cwd: 'D:/w', surface: 'terminal', isInteractive: true } as unknown as Args<'session.start'>)
+  await $.session.start({ cwd: 'D:/w', surface: isInteractive ? 'terminal' : null, isInteractive } as unknown as Args<'session.start'>)
 
   const settle = async () => {
     await clock.settle()
@@ -465,6 +465,102 @@ test('states: a permission it needs comes before the engine\'s waiting', ENGINE,
   const see = await drawn($)
   expect(see('ag-1-rows')).toContain('NEEDS YOUR OK')
   expect(see('run')).toContain('1 needs you')
+})
+
+// A question is no permission: the card's words and the top row's agree.
+test('states: a question and a plan are named, and not called an OK', ENGINE, async ($, on) => {
+  on('classic.PermissionRequest', () => ({}))
+  const s = await session($, on)
+  await s.spawn('ag-1')
+  await s.spawn('ag-2')
+  await $.classic.PermissionRequest({ tool_name: 'AskUserQuestion', tool_input: {}, agent_id: 'ag-1' } as never)
+  await $.classic.PermissionRequest({ tool_name: 'ExitPlanMode', tool_input: {}, agent_id: 'ag-2' } as never)
+  await s.clock.advance(3_000)
+  const see = await drawn($)
+  expect(see('ag-1-rows')).toContain('! NEEDS YOU  a question')
+  expect(see('ag-2-rows')).toContain('! NEEDS YOU  a plan')
+})
+
+// --- the wait ends when you answer -------------------------------------------------
+
+// No event tells every version of the answer to a dialog. From 2.1.346 on,
+// `$.session.info()` says the session waits no more; 2.1.311 has no such call,
+// and there a wait ends with its tool. The kit refuses the hook there too, at
+// the first call of the test, so one test asks for the others.
+let isTold = false
+test('states: does this version say what the session does?', ENGINE, async ($, on) => {
+  on('session.info', () => ({ value: { transcriptPath: '', state: { status: 'idle' } } }) as never)
+  on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+  try {
+    await $.turn.start({ text: 'go', turnId: 't' })
+    isTold = true
+  } catch (err) {
+    expect(String(err)).toContain('"session.info" is not an event')
+  }
+})
+
+type SessionSays = { status: 'busy' | 'waiting'; waitingFor?: 'permission prompt' }
+const ANSWERED: SessionSays = { status: 'busy' }
+const WAITS: SessionSays = { status: 'waiting', waitingFor: 'permission prompt' }
+
+test('states: once you answer, nobody waits for you, though the command still runs', ENGINE, async ($, on) => {
+  let state = ANSWERED
+  if (isTold) on('session.info', () => ({ value: { transcriptPath: '', state } }) as never)
+  on('classic.PermissionRequest', () => ({}))
+  const s = await session($, on, false)
+  await $.turn.start({ text: 'go', turnId: 't-main' })
+  await s.spawn('ag-1')
+  // The dialog opens a moment before the engine's word: a wait it has not told of stays.
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {} } as never)
+  await s.clock.advance(3_000)
+  expect((await drawn($))('needs')).toContain('Main · OK for Bash')
+  state = WAITS
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {}, agent_id: 'ag-1' } as never)
+  await s.clock.advance(3_000)
+  expect((await drawn($))('needs')).toContain('+1')
+  // Both are answered: the two commands run on, and no call has ended.
+  state = ANSWERED
+  await s.clock.advance(3_000)
+  const see = await drawn($)
+  expect(see('needs') === '').toBe(isTold)
+  expect(see('ag-1-rows').includes('NEEDS YOUR OK')).toBe(!isTold)
+})
+
+// In a terminal one process can hold several conversations, and one that works
+// hides the wait of another: there "busy" does not say that you answered.
+test('states: in a terminal a wait ends with its call, whatever the session says it does', ENGINE, async ($, on) => {
+  if (!isTold) return
+  let state = WAITS
+  on('session.info', () => ({ value: { transcriptPath: '', state } }) as never)
+  on('classic.PermissionRequest', () => ({}))
+  const s = await session($, on)
+  await $.turn.start({ text: 'go', turnId: 't-main' })
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {} } as never)
+  await s.clock.advance(3_000)
+  state = ANSWERED
+  await s.clock.advance(3_000)
+  expect((await drawn($))('needs')).toContain('Main · OK for Bash')
+})
+
+test('states: a dialog that opens as another one is answered still waits for you', ENGINE, async ($, on) => {
+  if (!isTold) return
+  let state = WAITS
+  on('session.info', () => ({ value: { transcriptPath: '', state } }) as never)
+  on('classic.PermissionRequest', () => ({}))
+  const s = await session($, on, false)
+  await $.turn.start({ text: 'go', turnId: 't-main' })
+  await s.spawn('ag-1')
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {} } as never)
+  await s.clock.advance(3_000)
+  // The answer to the first, and a dialog the engine has not told of yet.
+  state = ANSWERED
+  await $.classic.PermissionRequest({ tool_name: 'Edit', tool_input: {}, agent_id: 'ag-1' } as never)
+  await s.clock.advance(1_000)
+  state = WAITS
+  await s.clock.advance(3_000)
+  const see = await drawn($)
+  expect(see('needs')).toContain('OK for Edit')
+  expect(see('needs')).not.toContain('+1')
 })
 
 test('states: from the seventh helper on, one line says the state too', ENGINE, async ($, on) => {

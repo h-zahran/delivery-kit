@@ -13,9 +13,9 @@ export const SOUND_ASSETS: Record<SoundKind, string> = {
   needsYou: 'sounds/needs-you.wav',
 }
 
-/** Claude Code's notifications that ask the person for something (a permission, a question). */
+/** Claude Code's notifications that ask the person for something (a permission, a question), not the ones that tell of the answer. */
 export const isNeedsYou = (notificationType: string | undefined): boolean =>
-  /permission|elicitation/i.test(notificationType ?? '')
+  /permission|elicitation(?!_(?:response|complete))/i.test(notificationType ?? '')
 
 /** Where the session runs: `OS` is Windows_NT on Windows, else `uname -s` says. */
 export function platformOf(osEnv: string | undefined, uname: string | undefined): Platform {

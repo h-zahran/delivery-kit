@@ -76,7 +76,10 @@ The line of MAIN and the band above the prompt count them by the same words.
   tell the mod which of the three.
 - **not started**: Claude Code knows it and has not begun it yet.
 - **idle**, `resting…` on its robot: its turn is over and a message can wake it.
-- **NEEDS YOUR OK**: a tool of its own needs your permission.
+- **NEEDS YOUR OK**: a tool of its own needs your permission. A question or a plan
+  says **NEEDS YOU** and names it. In the desktop app the words go away a second
+  after you answer. In the terminal, and with Claude Code 2.1.311, they stay
+  until the tool ends: there nothing tells the mod for certain that you answered.
 
 `waiting`, `not started` and `idle` are what Claude Code's own list says. The
 mod looks at the list when a helper's turn ends, and every five seconds. A

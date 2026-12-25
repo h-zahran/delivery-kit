@@ -22,7 +22,7 @@ import { crewWords, HELD_WORD, heldOf, isOpen, shownOf } from './held'
 import type { Shown } from './held'
 import { arcs, commentLine, commentRequest, msgOf, pushMsg, pushTalk, turnDigest } from './talk'
 import type { Digest } from './talk'
-import { asksOf, crewOf, helperOf, HIDDEN_TOOLS, lastBatchOf, limitsOf, mainStateOf, mainTrackOf, modelText, needText, paneOf, shownNow, stateOf } from './selectors'
+import { askedBy, asksOf, crewOf, helperOf, HIDDEN_TOOLS, lastBatchOf, limitsOf, mainStateOf, mainTrackOf, modelText, needText, paneOf, shownNow, stateOf } from './selectors'
 import type { Limit } from './selectors'
 import { activityRows, kindCounts, squares } from './timeline'
 
@@ -574,6 +574,31 @@ export const register: Register = (on, options) => {
 
     // Animation ticks only while something works; usage and the agent list every 5 s.
     let beat = 0
+    // The dialogs the engine has said the session waits on, each by its owner and start.
+    let told = new Set<string>()
+    // An answer raises no event that 2.1.311 knows, and a module that names one of
+    // the later versions does not load there. So the beat asks what the session
+    // does: once it waits no more, the dialogs it waited on are answered, though
+    // their calls still run. A dialog it has not told of yet stays. Not in a
+    // terminal: one process can hold several conversations there, one that works
+    // hides the wait of another, and a wait that goes unseen is worse than a late one.
+    const endAnswered = async () => {
+      if (e.isInteractive !== false) return
+      const m = await read($, main)
+      const waits = [{ id: 'main', at: m.waitSince }, ...(await read($, agents)).map(a => ({ id: a.id, at: a.waitSince }))]
+        .filter(w => w.at !== undefined)
+        .map(w => `${w.id} ${w.at}`)
+      if (waits.length === 0) return void told.clear()
+      const status = (await $.session.info()).state?.status
+      if (status === 'waiting') told = new Set(waits)
+      if (status === undefined || status === 'waiting' || told.size === 0) return
+      const answered = told
+      told = new Set()
+      const unwait = <T extends { waitSince?: number }>(id: string, w: T): T =>
+        answered.has(`${id} ${w.waitSince}`) ? { ...w, waitSince: undefined, waitTool: undefined, waitId: undefined } : w
+      await update($, main, m => unwait('main', m))
+      await update($, agents, list => list.map(a => unwait(a.id, a)))
+    }
     // Robots animate on their own (robot-clip.ts); this clock moves the
     // timers once a second, and only while something works and the pane shows.
     $.clock.every(1000, () => {
@@ -584,6 +609,7 @@ export const register: Register = (on, options) => {
           autoOpened = true
           await safe(() => openPane($, false))
         }
+        await safe(endAnswered)
         const m = await read($, main)
         const list = await read($, agents)
         const isWorking = m.isBusy || list.some(a => a.status === 'running')
@@ -725,8 +751,8 @@ export const register: Register = (on, options) => {
 
   // A permission dialog for the person: the robot waits until the asking call settles.
   // The settings hooks run first: one that answered (allow or deny) opened no dialog.
-  // No event says the person answered (the dialog runs inside tool.call's next), so
-  // the wait ends with the asking call, by its tool_use_id where the check named it.
+  // The dialog runs inside tool.call's next, so the wait ends with the asking call,
+  // by its tool_use_id where the check named it, or sooner on the beat (endAnswered).
   on('classic.PermissionRequest', async ($, e, next) => {
     const result = await next(e)
     if (result.decision !== undefined || result.block !== undefined) return result
@@ -1356,9 +1382,9 @@ export const register: Register = (on, options) => {
     const needsBadge = (tool?: string) => (
       <Text>
         <Text bold color={C.ink} backgroundColor={C.warn}>
-          {' '}! NEEDS YOUR OK{' '}
+          {' '}! {askedBy(tool) ? 'NEEDS YOU' : 'NEEDS YOUR OK'}{' '}
         </Text>
-        <Text color={C.warn}> {tool ?? ''}</Text>
+        <Text color={C.warn}> {askedBy(tool) ?? tool ?? ''}</Text>
       </Text>
     )
 

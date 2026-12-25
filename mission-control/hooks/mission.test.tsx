@@ -537,6 +537,10 @@ test('chime: the right player for each system', async () => {
   expect(playersFor('mac', '/x')).toEqual([])
   expect(isNeedsYou('permission_prompt')).toBe(true)
   expect(isNeedsYou('elicitation_dialog')).toBe(true)
+  expect(isNeedsYou('elicitation_url_dialog')).toBe(true)
+  // These two come after the person answered.
+  expect(isNeedsYou('elicitation_response')).toBe(false)
+  expect(isNeedsYou('elicitation_complete')).toBe(false)
   expect(isNeedsYou('idle_prompt')).toBe(false)
 })
 

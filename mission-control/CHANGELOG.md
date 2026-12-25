@@ -32,6 +32,14 @@ All notable changes to the `mission-control` plugin.
   minute of history. A batch with a helper of unknown cost shows no total, and
   one that took no time no longer claims a speed-up of `1.0×`. "Runs out in"
   shows only when the time of the reset is known.
+- **In the desktop app "needs you" ends when you answer.** It stayed until the
+  command you had allowed was over, so a long build looked like a question to
+  you. It now goes a second after your answer. In the terminal, and with Claude
+  Code 2.1.311, it stays as before: there nothing tells the mod for certain that
+  you answered. The "needs you" sound no longer plays after you answered a
+  question from an MCP server.
+- **A question or a plan is no longer called an OK.** The rows of the terminal
+  said `NEEDS YOUR OK AskUserQuestion`; they now say `NEEDS YOU a question`.
 - **After `/clear` the burn starts over.** It went on counting the money of the
   session before.
 - **Money spent by a step that failed is counted.** A helper's step with no
