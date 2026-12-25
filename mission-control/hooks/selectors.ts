@@ -1,0 +1,342 @@
+// What the pane, the band and the working row say, worked out once from the
+// state. A drawing takes its facts from here and keeps to itself how they look:
+// its layout, colors, cuts, bars and keys. So two drawings cannot tell two
+// truths of one session.
+//
+// Pure: no engine, no clock (`now` is handed in), no color, no width.
+//
+// A hook hands in what it has read itself. An atom read in a drawing hook draws
+// that hook again at its every write, so nothing here asks for more than the
+// drawing needs: the band and the working row call the parts they show, and only
+// the pane, which reads everything, calls `paneOf`.
+
+import type { AgentRun, Ask, FileTouch, Held, MainLoop, RunStatus, Sample, StepTrack, ToolRow, Usage } from '../types'
+
+import type { Cost } from './cost'
+import { etaOf, etaPart, isTodoPlan } from './eta'
+import { shortNames } from './fit'
+import { burnPerHour, runOut } from './forecast'
+import { modelName } from './format'
+import { isOpen, shownOf } from './held'
+import type { Shown } from './held'
+import type { State } from './robots'
+import { lookOf, roleById } from './roles'
+import type { Role } from './roles'
+import { batchesOf } from './summary'
+import type { Batch } from './summary'
+
+// --- states
+
+// A dialog the person answers at once is not worth a flash of "needs you".
+const WAIT_SHOWN_MS = 1500
+
+/** Which robot state an agent shows. */
+export function stateOf(a: { status: RunStatus; held?: Held; waitSince?: number; tools: readonly ToolRow[] }, now: number): State {
+  // A permission it needs comes before the engine's word: only the person can end that wait.
+  if (a.status === 'running' && a.waitSince !== undefined && now - a.waitSince > WAIT_SHOWN_MS) return 'wait'
+  const shown = shownOf(a)
+  if (shown === 'done' || shown === 'failed') return shown
+  // Held or resting: the robot sits, and the row says why.
+  if (shown !== 'running') return 'idle'
+  const last = a.tools[a.tools.length - 1]
+  // Between tool calls the model is thinking.
+  return !last || last.status !== 'run' ? 'think' : 'work'
+}
+
+/** The state a count or a row names. One that needs your OK is at work: the drawing has its own words for that wait. */
+export const shownNow = (a: AgentRun, now: number): Shown => (stateOf(a, now) === 'wait' ? 'running' : shownOf(a))
+
+/** The main loop's state: the same rules while its turn runs, else at rest. */
+export const mainStateOf = (m: MainLoop, now: number): State => (m.isBusy ? stateOf({ status: 'running', waitSince: m.waitSince, tools: m.tools }, now) : 'idle')
+
+// --- the crew
+
+export type Crew = {
+  /** Helpers not over: at work, held or resting. The newest first. */
+  open: AgentRun[]
+  /** Their states, in the same order. */
+  states: Shown[]
+  /** Helpers that are over, the newest first. */
+  finished: AgentRun[]
+  /** How many of `finished` ended well, and how many did not. */
+  done: number
+  failed: number
+  /** Helpers that need your OK now. Main is not in it: the band's count, from the clock, has it too. */
+  needsOk: number
+  /** The newest helper at work. */
+  lead?: AgentRun
+  /** Work is still on its way. False when the open ones only rest: the next word is the person's. */
+  isOn: boolean
+}
+
+export function crewOf(list: readonly AgentRun[], now: number): Crew {
+  const open = list.filter(isOpen).reverse()
+  const states = open.map(a => shownNow(a, now))
+  const finished = list.filter(a => !isOpen(a)).reverse()
+  const done = finished.filter(a => a.status === 'done').length
+  return {
+    open,
+    states,
+    finished,
+    done,
+    failed: finished.length - done,
+    needsOk: list.filter(a => stateOf(a, now) === 'wait').length,
+    lead: open.find((_, i) => states[i] === 'running'),
+    isOn: states.some(s => s !== 'idle'),
+  }
+}
+
+// --- main
+
+/** The plan main follows, as `done` of `total`. */
+export type Plan = {
+  done: number
+  /** 0 when a step report named none. */
+  total: number
+  /** What it does now, in its own words. */
+  note?: string
+  /** The steps' names, when it named them; a todo list is counted, not named. */
+  steps: readonly string[]
+  /** The helpers main started for the step it stands at. */
+  crew?: { done: number; total: number }
+}
+
+export type MainView = {
+  state: State
+  /** The robot's look: the state, or a mood over it. */
+  look: State
+  /** The call that runs now. */
+  call?: ToolRow
+  error?: ToolRow
+  plan?: Plan
+  eta?: string
+}
+
+/** The main loop's step track: its todo list's while that is the plan (isTodoPlan), else its step reports'. */
+export const mainTrackOf = (m: { todos?: readonly { status: string }[]; progress?: { total?: number } }, tracks: Record<string, StepTrack>): StepTrack | undefined =>
+  isTodoPlan(m.todos ?? [], m.progress) ? tracks['main:todos'] : tracks.main
+
+/** The last call where it failed. One an ended turn stopped is no error. */
+export function lastErrorOf(tools: readonly ToolRow[]): ToolRow | undefined {
+  const last = tools[tools.length - 1]
+  return last?.status === 'err' && last.error && last.error !== 'stopped' ? last : undefined
+}
+
+function planOf(m: MainLoop, list: readonly AgentRun[]): Plan | undefined {
+  const todos = m.todos ?? []
+  // The todo list is the plan while a todo is open; a finished one gives way to the step plan.
+  if (isTodoPlan(todos, m.progress)) {
+    const now = todos.find(x => x.status === 'in_progress')
+    return { done: todos.filter(x => x.status === 'completed').length, total: todos.length, note: now && (now.activeForm ?? now.content), steps: [] }
+  }
+  const p = m.progress
+  if (!p) return undefined
+  const total = p.total ?? 0
+  const done = Math.min(p.done, total)
+  const steps = p.steps ?? []
+  // Helpers the main loop started since its current step began work for that step.
+  const since = p.since
+  const crew = since !== undefined && done < total ? list.filter(a => !a.parentId && a.startedAt >= since) : []
+  return {
+    done,
+    total,
+    note: (p.note ?? steps[done]) || undefined,
+    steps,
+    ...(crew.length ? { crew: { done: crew.filter(a => !isOpen(a)).length, total: crew.length } } : {}),
+  }
+}
+
+export function mainOf(m: MainLoop, u: { ctxPercent?: number }, list: readonly AgentRun[], tracks: Record<string, StepTrack>, now: number): MainView {
+  const state = mainStateOf(m, now)
+  return {
+    state,
+    look: lookOf(state, { ctxPct: u.ctxPercent, waitSince: m.waitSince, tools: m.tools }, now),
+    call: state === 'work' ? m.tools[m.tools.length - 1] : undefined,
+    error: lastErrorOf(m.tools),
+    plan: planOf(m, list),
+    eta: etaPart(etaOf(mainTrackOf(m, tracks), now)),
+  }
+}
+
+// --- one helper
+
+export type HelperView = {
+  state: State
+  shown: Shown
+  look: State
+  name: string
+  role?: Role
+  /** Its role, or its type where it has none. */
+  kind: string
+  /** `opus 5.5 · high`. */
+  model: string
+  /** The type of the helper that started it. */
+  parent?: string
+  /** Absent before its first answer, and where its window is not known. */
+  ctxPercent?: number
+  error?: ToolRow
+  /** What it says of its step. */
+  note?: string
+  /** Only while it works: nobody knows how long a wait takes. */
+  eta?: string
+}
+
+/** A model and its effort: `opus 5.5 · high`. */
+export const modelText = (a: { model: string; effort?: string }): string => [modelName(a.model).toLowerCase(), a.effort].filter(Boolean).join(' · ')
+
+export function helperOf(a: AgentRun, list: readonly AgentRun[], track: StepTrack | undefined, now: number): HelperView {
+  const state = stateOf(a, now)
+  const shown = shownNow(a, now)
+  const ctxPercent = a.ctxWindow && a.ctxTokens ? Math.round((a.ctxTokens / a.ctxWindow) * 100) : undefined
+  const role = roleById(a.role)
+  const p = a.progress
+  return {
+    state,
+    shown,
+    look: lookOf(state, { ctxPct: ctxPercent, waitSince: a.waitSince, tools: a.tools }, now),
+    name: a.description || a.type,
+    role,
+    kind: role?.id ?? a.type,
+    model: modelText(a),
+    parent: list.find(x => x.id === a.parentId)?.type,
+    ctxPercent,
+    error: lastErrorOf(a.tools),
+    note: (p?.note ?? p?.steps?.[p.done]) || undefined,
+    eta: shown === 'running' ? etaPart(etaOf(track, now)) : undefined,
+  }
+}
+
+// --- batches and names
+
+/** The last batch of two or more; with `isEnded`, the last such that is over. */
+export const lastBatchOf = (batches: readonly Batch[], isEnded = false): Batch | undefined =>
+  [...batches].reverse().find(b => b.ids.length >= 2 && (!isEnded || Boolean(b.endedAt)))
+
+/**
+ * How an owner of a call or a file is named: helpers that ran together by what
+ * tells them apart ("bin", "mods" for "Summarize bin folder"...). An owner is
+ * 'main' or a helper's id; state from 0.3.0 holds the helper's type.
+ */
+export function ownerNames(list: readonly AgentRun[], batches: readonly Batch[]): (owner: string) => string {
+  const names = shortNames(batches.map(b => b.ids.map(id => list.find(a => a.id === id)).filter((a): a is AgentRun => a !== undefined)))
+  return owner => (owner === 'main' || owner === '' ? owner : (names.get(owner) ?? owner))
+}
+
+// --- requests
+
+export type Asks = {
+  /** Open, a partly done one too. */
+  open: Ask[]
+  /** Open ones that main's turn left behind, with no helper at work on them. */
+  late: Ask[]
+  newestClosed?: Ask
+  /** How many closed before it. */
+  earlierClosed: number
+  done: number
+  answered: number
+}
+
+export function asksOf(list: readonly Ask[], m: { isBusy: boolean; turnEndedAt?: number }, crew: readonly { status: RunStatus }[]): Asks {
+  const isOpenAsk = (x: Ask) => x.status === 'open' || x.status === 'partial'
+  const open = list.filter(isOpenAsk)
+  const closed = list.filter(x => !isOpenAsk(x))
+  // `status`, not the state shown: an idle helper may wait for good.
+  const isResting = !m.isBusy && !crew.some(a => a.status === 'running')
+  return {
+    open,
+    late: isResting ? open.filter(x => (m.turnEndedAt ?? 0) > x.at) : [],
+    // Latest closed; on a tie, the later in the list.
+    newestClosed: closed.reduce<Ask | undefined>((best, x) => (!best || (x.doneAt ?? x.at) >= (best.doneAt ?? best.at) ? x : best), undefined),
+    earlierClosed: Math.max(0, closed.length - 1),
+    done: list.filter(x => x.status === 'done').length,
+    answered: list.filter(x => x.status === 'answered').length,
+  }
+}
+
+// --- limits and spend
+
+/** A usage limit; `outMs` only where it runs out before its reset, at this pace. */
+export type Limit = { percent: number; reset?: string; outMs?: number }
+
+export type Limits = {
+  /** Dollars an hour; absent where the samples do not tell. */
+  burn?: Cost
+  /** The burn is worth a figure: a cent an hour or more. */
+  isSpending: boolean
+  fiveHour?: Limit
+  sevenDay?: Limit
+}
+
+export function limitsOf(u: Usage, samples: Sample[], now: number): Limits {
+  const usd = burnPerHour(samples, now)
+  const limit = (kind: 'fiveHour' | 'sevenDay', reset: string | undefined): Limit | undefined => {
+    const percent = u[kind]
+    if (percent === undefined) return undefined
+    const out = runOut(samples, now, kind, reset)
+    return { percent, reset, outMs: out?.beforeReset ? out.etaMs : undefined }
+  }
+  return {
+    burn: usd === undefined ? undefined : { usd, isGuess: u.cost?.isGuess },
+    isSpending: usd !== undefined && usd >= 0.01,
+    fiveHour: limit('fiveHour', u.fiveReset),
+    sevenDay: limit('sevenDay', u.sevenReset),
+  }
+}
+
+// --- activity
+
+/** The engine's own plumbing: never a tool row. */
+export const HIDDEN_TOOLS = /^SubagentHandback$/
+
+/** `owner` is 'main' or a helper's id. */
+export type OwnedCall = ToolRow & { owner: string; isSub: boolean }
+
+/** The calls of main and of every helper in one list, by their start; main's first where two began at once. */
+export const activityOf = (m: MainLoop, list: readonly AgentRun[]): OwnedCall[] =>
+  [
+    ...m.tools.map(r => ({ ...r, owner: 'main', isSub: false })),
+    ...list.flatMap(a => a.tools.map(r => ({ ...r, owner: a.id, isSub: true }))),
+  ]
+    .filter(r => !HIDDEN_TOOLS.test(r.tool))
+    .sort((x, y) => (x.startedAt ?? 0) - (y.startedAt ?? 0))
+
+// --- the whole pane
+
+export type PaneIn = {
+  main: MainLoop
+  agents: AgentRun[]
+  files: readonly FileTouch[]
+  usage: Usage
+  samples: Sample[]
+  asks: readonly Ask[]
+  tracks: Record<string, StepTrack>
+}
+
+export type PaneView = {
+  isWorking: boolean
+  crew: Crew
+  main: MainView
+  asks: Asks
+  limits: Limits
+  /** The last batch, over or not. */
+  batch?: Batch
+  nameOf: (owner: string) => string
+  activity: OwnedCall[]
+  files: { edited: number; read: number }
+}
+
+export function paneOf(s: PaneIn, now: number): PaneView {
+  const crew = crewOf(s.agents, now)
+  const batches = batchesOf(s.agents, now)
+  return {
+    isWorking: s.main.isBusy || crew.lead !== undefined,
+    crew,
+    main: mainOf(s.main, s.usage, s.agents, s.tracks, now),
+    asks: asksOf(s.asks, s.main, s.agents),
+    limits: limitsOf(s.usage, s.samples, now),
+    batch: lastBatchOf(batches),
+    nameOf: ownerNames(s.agents, batches),
+    activity: activityOf(s.main, s.agents),
+    files: { edited: s.files.filter(f => f.kind === 'edit').length, read: s.files.filter(f => f.kind === 'read').length },
+  }
+}

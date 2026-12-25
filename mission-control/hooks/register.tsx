@@ -1,25 +1,28 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, Register, RenderChildren } from 'claude-code'
 
-import type { AgentRun, Ask, Compaction, FileTouch, Held, MainLoop, RunStatus, StepTrack, Todo, ToolRow, Usage, View } from '../types'
+import type { AgentRun, Ask, Compaction, FileTouch, Held, MainLoop, RunStatus, Todo, ToolRow, Usage, View } from '../types'
 
 import { costFrom, fmtCost, sameCost } from './cost'
 import type { Cost } from './cost'
-import { burnPerHour, costSpark, dropCosts, fmtEta, pushSample, runOut } from './forecast'
+import { costSpark, dropCosts, fmtEta, pushSample } from './forecast'
 import { applyStep, parseStep, stepToolArgs, stepToolFullName, withHint } from './progress'
 import { batchesOf, receipt, timeline } from './summary'
 import { addAsk, applyAskCall, ASK_TOOL_FULL, askToolArgs, composeContext, composePlanLine, composePlanRule, composeSection, fromPerson, markAnswered, parseAskCall, shownAsk, takeBack } from './asks'
-import { cellsOf, planParts, shortNames, wrapWords } from './fit'
-import { lookOf, roleById, roleOf, sayOf, shadeOf } from './roles'
+import { cellsOf, planParts, wrapWords } from './fit'
+import { roleOf, sayOf, shadeOf } from './roles'
 import type { PlanTone } from './fit'
 import { isLongTurn, isNeedsYou, platformOf, playersFor, SOUND_ASSETS } from './chime'
 import type { Platform, SoundKind } from './chime'
-import { batchEnded, etaOf, etaPart, isNewPlan, isTodoPlan, pruneTracks, restartSteps, rollCall, todoCount, trackSteps, workingRow } from './eta'
+import { batchEnded, isNewPlan, pruneTracks, restartSteps, rollCall, todoCount, trackSteps, workingRow } from './eta'
 import { normPath, pathKey, treeLines } from './filetree'
+import { fmtAge, fmtReset, fmtTime, fmtTokens, shortTool } from './format'
 import { crewWords, HELD_WORD, heldOf, isOpen, shownOf } from './held'
 import type { Shown } from './held'
 import { arcs, commentLine, commentRequest, msgOf, pushMsg, pushTalk, turnDigest } from './talk'
 import type { Digest } from './talk'
+import { asksOf, crewOf, helperOf, HIDDEN_TOOLS, lastBatchOf, limitsOf, mainStateOf, mainTrackOf, modelText, paneOf, shownNow, stateOf } from './selectors'
+import type { Limit } from './selectors'
 import { activityRows, kindCounts, squares } from './timeline'
 
 import { clipOf, frameAt, spinClip } from './anim'
@@ -63,8 +66,6 @@ const STEP_MATCH = /^mcp__mission-control__step$/
 const ASK_MATCH = /^mcp__mission-control__ask$/
 // Running helpers drawn as full cards; the rest fold to one line.
 const FULL_CARDS = 6
-// The engine's own plumbing: never a tool row.
-const HIDDEN_TOOLS = /^SubagentHandback$/
 // Agents whose tools are an allowlist never see the step tool: no hint for them.
 const NO_HINT = /^(statusline-setup|claude-code-guide|impeccable:|codex:)/
 const TITLE = 'Mission Control'
@@ -72,8 +73,6 @@ const WIDTH = 56
 const KEEP_TOOLS = 40
 const KEEP_FILES = 30
 const KEEP_AGENTS = 60
-// A dialog the person answers at once is not worth a flash of "needs you".
-const WAIT_SHOWN_MS = 1500
 // With nothing running, the clock reads usage every 30 beats (30 s), not every 5.
 const IDLE_USAGE_BEATS = 30
 // The robot column: 7 cells of robot and a gap of 2.
@@ -138,38 +137,6 @@ function labelOf(e: unknown, tool: string): string {
   return ''
 }
 
-const shortTool = (tool: string): string => tool.replace(/^mcp__([^_]+)__/, '$1:')
-
-const fmtTime = (ms: number): string => {
-  const s = Math.max(0, Math.floor(ms / 1000))
-  if (s < 60) return `0:${String(s).padStart(2, '0')}`
-  const m = Math.floor(s / 60)
-  if (m < 60) return `${m}:${String(s % 60).padStart(2, '0')}`
-  return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`
-}
-
-const fmtAge = (ms: number): string => {
-  const m = Math.floor(Math.max(0, ms) / 60000)
-  if (m < 1) return 'now'
-  if (m < 60) return `${m}m`
-  return `${Math.floor(m / 60)}h`
-}
-
-// How long until a limit window resets, from its ISO time.
-const fmtReset = (iso: string | undefined, now: number): string => {
-  if (!iso) return ''
-  const at = Date.parse(iso)
-  if (Number.isNaN(at)) return ''
-  const m = Math.max(0, Math.round((at - now) / 60000))
-  if (m < 60) return `${m}m`
-  const h = Math.floor(m / 60)
-  if (h < 24) return `${h}h${String(m % 60).padStart(2, '0')}`
-  return `${Math.floor(h / 24)}d${h % 24}h`
-}
-
-const fmtTokens = (n: number): string =>
-  n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${Math.round(n)}`
-
 const bar = (pct: number, width: number, full = '━', empty = '╍'): string => {
   const n = Math.round((width * Math.min(100, Math.max(0, pct))) / 100)
   return full.repeat(n) + empty.repeat(Math.max(0, width - n))
@@ -179,17 +146,6 @@ const spark = (values: number[], width: number, top = 100): string => {
   const cells = values.slice(-width).map(v => SPARK[Math.min(SPARK.length - 1, Math.floor((v / top) * SPARK.length))])
   return cells.join('').padEnd(width, ' ')
 }
-
-const modelName = (id: string): string => {
-  const m = /(fable|mythos|opus|sonnet|haiku)-(\d+)(?:-(\d{1,2})(?!\d))?/i.exec(id)
-  if (!m) return id.replace(/^claude-/, '') || '—'
-  const [, family = '', major = '', minor] = m
-  return `${family.charAt(0).toUpperCase()}${family.slice(1).toLowerCase()} ${major}${minor ? '.' + minor : ''}`
-}
-
-/** The main loop's step track: its todo list's while that is the plan (isTodoPlan), else its step reports'. */
-const mainTrackOf = (m: { todos?: readonly { status: string }[]; progress?: { total?: number } }, tr: Record<string, StepTrack>): StepTrack | undefined =>
-  isTodoPlan(m.todos ?? [], m.progress) ? tr['main:todos'] : tr.main
 
 // --- state helpers
 
@@ -469,22 +425,6 @@ async function togglePane($: EngineInterface): Promise<boolean> {
   return true
 }
 
-// Which robot state an agent shows.
-function stateOf(a: { status: RunStatus; held?: Held; waitSince?: number; tools: ToolRow[] }, now: number): State {
-  // A permission it needs comes before the engine's word: only the person can end that wait.
-  if (a.status === 'running' && a.waitSince !== undefined && now - a.waitSince > WAIT_SHOWN_MS) return 'wait'
-  const shown = shownOf(a)
-  if (shown === 'done' || shown === 'failed') return shown
-  // Held or resting: the robot sits, and the row says why.
-  if (shown !== 'running') return 'idle'
-  const last = a.tools[a.tools.length - 1]
-  // Between tool calls the model is thinking.
-  return !last || last.status !== 'run' ? 'think' : 'work'
-}
-
-// The state a count or a row names. One that needs your OK is at work: the pane has its own words for that wait.
-const shownNow = (a: AgentRun, now: number): Shown => (stateOf(a, now) === 'wait' ? 'running' : shownOf(a))
-
 // A line's color: tints mark status and main's crown; the rest is the agent's body color.
 function lineColor(tint: Tint, body: string, isMain: boolean): string {
   if (tint === 'accent') return isMain ? C.gold : body
@@ -654,7 +594,7 @@ export const register: Register = (on, options) => {
           return
         }
         const now = await $.clock.now()
-        const w = list.filter(a => stateOf(a, now) === 'wait').length + (stateOf({ status: m.isBusy ? 'running' : 'idle', waitSince: m.waitSince, tools: m.tools }, now) === 'wait' ? 1 : 0)
+        const w = list.filter(a => stateOf(a, now) === 'wait').length + (mainStateOf(m, now) === 'wait' ? 1 : 0)
         if (w !== lastWaitN) {
           await update($, waitN, () => w)
           lastWaitN = w
@@ -1239,24 +1179,17 @@ export const register: Register = (on, options) => {
     // The pane redraws once a second: a pulse reads better than a slow spinner.
     const spin = t % 2 ? '●' : '○'
 
+    const facts = paneOf({ main: m, agents: list, files: touched, usage: u, samples, asks: askList, tracks: tr }, now)
     // HELPERS draws the held and the resting ones too (their robots sit), each with its own word.
-    const open = list.filter(isOpen).reverse()
-    const openNow = open.map(a => shownNow(a, now))
-    const finished = list.filter(a => !isOpen(a)).reverse()
-    const isWorking = m.isBusy || openNow.includes('running')
+    const { open, finished } = facts.crew
+    const waiting = facts.crew.needsOk
+    const whoName = facts.nameOf
     // The states count more than the noun: a line with no room for both keeps the states.
-    const withNoun = crewWords(openNow, true)
-    const helpersNow = cellsOf(`idle · ${withNoun}`) <= inner - ROBOT_W - 1 ? withNoun : crewWords(openNow)
+    const withNoun = crewWords(facts.crew.states, true)
+    const helpersNow = cellsOf(`idle · ${withNoun}`) <= inner - ROBOT_W - 1 ? withNoun : crewWords(facts.crew.states)
     // Only resting helpers, or none: the next word is the person's.
-    const crewNow = openNow.some(x => x !== 'idle') ? helpersNow : ['waiting for you', helpersNow].filter(Boolean).join(' · ')
-    const waiting = list.filter(a => stateOf(a, now) === 'wait').length
+    const crewNow = facts.crew.isOn ? helpersNow : ['waiting for you', helpersNow].filter(Boolean).join(' · ')
 
-    // Short names for helpers that ran together ("bin", "mods" for "Summarize bin folder"...).
-    const names = shortNames(
-      batchesOf(list, now).map(b => b.ids.map(id => list.find(a => a.id === id)).filter((a): a is AgentRun => a !== undefined)),
-    )
-    // An owner is 'main' or an agent's id; state from 0.3.0 holds the agent's type.
-    const whoName = (owner: string) => (owner === 'main' || owner === '' ? owner : (names.get(owner) ?? owner))
     const whoColor = (owner: string) =>
       owner === 'main' ? C.brand : ((list.find(a => a.id === owner) ?? list.find(a => a.type === owner))?.color ?? C.fg2)
 
@@ -1419,11 +1352,7 @@ export const register: Register = (on, options) => {
         ),
       )
 
-    const errorText = (rows: ToolRow[]) => {
-      const last = rows[rows.length - 1]
-      if (!last || last.status !== 'err' || !last.error || last.error === 'stopped') return undefined
-      return `✗ ${shortTool(last.tool)} · ${last.error}`
-    }
+    const errorText = (r: ToolRow) => `✗ ${shortTool(r.tool)} · ${r.error}`
 
     const toolLog = (key: string, frame: string, rows: ToolRow[]) =>
       rows.slice(-12).map(r =>
@@ -1451,8 +1380,7 @@ export const register: Register = (on, options) => {
     const nextHotkey = () => (++digit <= 9 ? String(digit) : undefined)
 
     // ================= HEADER =================
-    const burn = burnPerHour(samples, now)
-    const burnText = burn === undefined ? '' : `${fmtCost({ usd: burn, isGuess: u.cost?.isGuess })}/h`
+    const { burn, isSpending, fiveHour, sevenDay } = facts.limits
     const lastCompact = compacts[compacts.length - 1]
     const meter = (
       key: string,
@@ -1484,19 +1412,18 @@ export const register: Register = (on, options) => {
     const subRow = (key: string, child: RenderChildren) =>
       cardRow(key, C.frame, line(`${key}-t`, <Text><Text color={C.faint}>{'    ╰ '}</Text>{child}</Text>))
 
-    const forecastRow = (key: string, kind: 'fiveHour' | 'sevenDay', reset?: string) => {
-      const out = runOut(samples, now, kind, reset)
-      if (!out || !out.beforeReset) return null
-      const isSoon = out.etaMs < 30 * 60000
+    const forecastRow = (key: string, { outMs }: Limit) => {
+      if (outMs === undefined) return null
+      const isSoon = outMs < 30 * 60000
       return subRow(
         key,
         <Text bold={isSoon} color={isSoon ? C.bad : C.warn}>
-          runs out in {fmtEta(out.etaMs)} at this pace
+          runs out in {fmtEta(outMs)} at this pace
         </Text>,
       )
     }
 
-    const hdrMeta = `${isWorking ? `${spin} ` : ''}${u.startedAt ? fmtTime(now - u.startedAt) : '0:00'}`
+    const hdrMeta = `${facts.isWorking ? `${spin} ` : ''}${u.startedAt ? fmtTime(now - u.startedAt) : '0:00'}`
     const header = (
       <Box key="hdr" flexDirection="column">
         {cardTop(
@@ -1530,12 +1457,12 @@ export const register: Register = (on, options) => {
               'hdr-money-r',
               burn === undefined ? (
                 <Text color={C.muted}>burn unknown</Text>
-              ) : burn < 0.01 ? (
+              ) : !isSpending ? (
                 <Text color={C.muted}>idle · $0.00/h</Text>
               ) : (
                 <Text>
                   <Text color={C.muted}>burn </Text>
-                  <Text color={C.money}>{burnText}</Text>
+                  <Text color={C.money}>{fmtCost(burn)}/h</Text>
                 </Text>
               ),
             ),
@@ -1557,41 +1484,22 @@ export const register: Register = (on, options) => {
               </Text>
             </Text>,
           )}
-        {u.fiveHour !== undefined &&
-          meter('hdr-5h', '5h', u.fiveHour, C.pace, C.fg, u.fiveReset ? `↻ ${fmtReset(u.fiveReset, now)}` : '')}
-        {u.fiveHour !== undefined && forecastRow('hdr-5h-f', 'fiveHour', u.fiveReset)}
-        {u.sevenDay !== undefined &&
-          meter('hdr-wk', 'wk', u.sevenDay, C.pace, C.fg, u.sevenReset ? `↻ ${fmtReset(u.sevenReset, now)}` : '')}
-        {u.sevenDay !== undefined && forecastRow('hdr-wk-f', 'sevenDay', u.sevenReset)}
+        {fiveHour && meter('hdr-5h', '5h', fiveHour.percent, C.pace, C.fg, fiveHour.reset ? `↻ ${fmtReset(fiveHour.reset, now)}` : '')}
+        {fiveHour && forecastRow('hdr-5h-f', fiveHour)}
+        {sevenDay && meter('hdr-wk', 'wk', sevenDay.percent, C.pace, C.fg, sevenDay.reset ? `↻ ${fmtReset(sevenDay.reset, now)}` : '')}
+        {sevenDay && forecastRow('hdr-wk-f', sevenDay)}
         {cardBottom('hdr', C.frame)}
       </Box>
     )
 
     // ================= MAIN =================
-    const mainState = m.isBusy ? stateOf({ status: 'running', waitSince: m.waitSince, tools: m.tools }, now) : 'idle'
-    const mainLook = lookOf(mainState, { ctxPct: u.ctxPercent, waitSince: m.waitSince, tools: m.tools }, now)
+    const { state: mainState, look: mainLook, call: mainCall, error: mainErr, plan, eta: mainEta } = facts.main
     const mainWaits = mainState === 'wait'
     const mainFrame = mainWaits ? C.warn : m.isBusy ? C.brand : C.frame
-    const mainLast = m.tools[m.tools.length - 1]
-    const todos = m.todos ?? []
-    // The todo list is the plan while a todo is open; a finished one gives way to the step plan.
-    const isTodos = isTodoPlan(todos, m.progress)
-    const todosDone = todos.filter(x => x.status === 'completed').length
-    const todoNow = todos.find(x => x.status === 'in_progress')
-    const mainErr = errorText(m.tools)
-    const mainEta = etaPart(etaOf(mainTrackOf(m, tr), now))
-    const mainMeta = m.model ? `${modelName(m.model).toLowerCase()}${m.effort ? ` · ${m.effort}` : ''}` : ''
-    const mp = m.progress
-    const mpTotal = mp?.total ?? 0
-    const mpDone = Math.min(mp?.done ?? 0, mpTotal)
-    // Helpers the main loop started since its current step began work for that step.
-    const stepSince = mp?.since
-    const stepCrew =
-      stepSince !== undefined && mpDone < mpTotal ? list.filter(a => !a.parentId && a.startedAt >= stepSince) : []
-    const crewDone = stepCrew.filter(a => !isOpen(a)).length
-    const crewText = stepCrew.length ? `${crewDone}/${stepCrew.length} helpers done` : ''
-    const mpSteps = mp?.steps ?? []
-    const mainNote = [mp?.note ?? mpSteps[mpDone], mpSteps.length ? '' : crewText].filter(Boolean).join(' · ')
+    const mainMeta = m.model ? modelText({ model: m.model, effort: m.effort }) : ''
+    const crewText = plan?.crew ? `${plan.crew.done}/${plan.crew.total} helpers done` : ''
+    // The steps' own row ends with the helpers; with no names there is no such row, and the note takes them.
+    const mainNote = [plan?.note, plan?.steps.length ? '' : crewText].filter(Boolean).join(' · ')
     const toneColor = (tone: PlanTone, now: string): string =>
       tone === 'done' ? C.ok : tone === 'now' ? now : tone === 'extra' ? C.run : tone === 'line' ? C.faint : C.muted
     const planRow = (key: string, frame: string, steps: readonly string[], done: number, nowColor: string, extra = '') =>
@@ -1634,7 +1542,7 @@ export const register: Register = (on, options) => {
               <Text bold color={C.warn}>
                 ● waiting for you
               </Text>
-            ) : m.isBusy && mainLast?.status !== 'run' ? (
+            ) : mainState === 'think' ? (
               <Text italic color={C.brand}>
                 thinking…
               </Text>
@@ -1660,11 +1568,11 @@ export const register: Register = (on, options) => {
             'main-2-t',
             mainWaits ? (
               needsBadge(m.waitTool)
-            ) : m.isBusy && mainLast?.status === 'run' ? (
+            ) : mainCall ? (
               <Text>
                 <Text color={C.brand}>{spin} </Text>
-                <Text color={C.fg}>{shortTool(mainLast.tool).padEnd(6)}</Text>
-                <Text color={C.muted}>{fmtTime(now - mainLast.startedAt).padStart(5)}  {mainLast.label}</Text>
+                <Text color={C.fg}>{shortTool(mainCall.tool).padEnd(6)}</Text>
+                <Text color={C.muted}>{fmtTime(now - mainCall.startedAt).padStart(5)}  {mainCall.label}</Text>
               </Text>
             ) : (
               <Text color={C.muted}>
@@ -1676,19 +1584,11 @@ export const register: Register = (on, options) => {
           [
           line(
             'main-3-t',
-            isTodos ? (
+            plan && plan.total > 0 ? (
               <Text>
-                <Text color={C.brand}>{bar((todosDone / todos.length) * 100, 10, '▰', '')}</Text>
-                <Text color={C.faint}>{'▱'.repeat(10 - Math.round((10 * todosDone) / todos.length))}</Text>
-                <Text color={C.fg}>{`${todosDone}/${todos.length}`.padStart(6)}</Text>
-                <Text color={C.fg2}>{todoNow ? ` · ${todoNow.activeForm ?? todoNow.content}` : ''}</Text>
-                {mainEta ? <Text color={C.pace}>{`  ${mainEta}`}</Text> : ''}
-              </Text>
-            ) : mpTotal > 0 ? (
-              <Text>
-                <Text color={C.brand}>{bar((mpDone / mpTotal) * 100, 10, '▰', '')}</Text>
-                <Text color={C.faint}>{'▱'.repeat(Math.max(0, 10 - Math.round((10 * mpDone) / mpTotal)))}</Text>
-                <Text color={C.fg}>{`${mpDone}/${mpTotal}`.padStart(6)}</Text>
+                <Text color={C.brand}>{bar((plan.done / plan.total) * 100, 10, '▰', '')}</Text>
+                <Text color={C.faint}>{'▱'.repeat(10 - Math.round((10 * plan.done) / plan.total))}</Text>
+                <Text color={C.fg}>{`${plan.done}/${plan.total}`.padStart(6)}</Text>
                 <Text color={C.fg2}>{mainNote ? ` · ${mainNote}` : ''}</Text>
                 {mainEta ? <Text color={C.pace}>{`  ${mainEta}`}</Text> : ''}
               </Text>
@@ -1699,34 +1599,23 @@ export const register: Register = (on, options) => {
           ]
           ],
         )}
-        {!isTodos && mpSteps.length > 0 && planRow('main-plan', mainFrame, mpSteps, mpDone, C.brand, crewText)}
-        {mainErr && cardRow('main-err', mainFrame, line('main-err-t', <Text color={C.bad}>{' '.repeat(ROBOT_W)}{mainErr}</Text>))}
+        {plan && plan.steps.length > 0 && planRow('main-plan', mainFrame, plan.steps, plan.done, C.brand, crewText)}
+        {mainErr && cardRow('main-err', mainFrame, line('main-err-t', <Text color={C.bad}>{' '.repeat(ROBOT_W)}{errorText(mainErr)}</Text>))}
         {v.expanded === 'main' && toolLog('main', mainFrame, m.tools)}
         {cardBottom('main', mainFrame)}
       </Box>
     )
 
     // ================= HELPERS =================
-    const typeOf = (id?: string) => list.find(a => a.id === id)?.type
     const runFrame = waiting ? C.warn : C.run
 
     const agentBlock = (a: AgentRun, i: number) => {
-      const state = stateOf(a, now)
-      const isWait = state === 'wait'
-      const shown = shownNow(a, now)
+      const who = helperOf(a, list, tr[a.id], now)
+      const isWait = who.state === 'wait'
       const isExpanded = v.expanded === a.id
-      const ctx = a.ctxWindow && a.ctxTokens ? Math.round((a.ctxTokens / a.ctxWindow) * 100) : undefined
-      const look = lookOf(state, { ctxPct: ctx, waitSince: a.waitSince, tools: a.tools }, now)
-      const parent = typeOf(a.parentId)
-      const role = roleById(a.role)
-      const meta = [role?.id ?? a.type, modelName(a.model).toLowerCase(), a.effort].filter(Boolean).join(' · ')
-      const runMeta2 = [modelName(a.model).toLowerCase(), a.effort].filter(Boolean).join(' · ')
       const mk = markOf(a)
       const key = nextHotkey()
-      const err = errorText(a.tools)
       const p = a.progress
-      // Nobody knows how long a wait takes.
-      const eta = shown === 'running' ? etaPart(etaOf(tr[a.id], now)) : undefined
       const pFill = p?.total ? Math.min(10, Math.round((10 * p.done) / p.total)) : 0
       return (
         <Box key={a.id} flexDirection="column">
@@ -1734,13 +1623,13 @@ export const register: Register = (on, options) => {
           {robotRows(
             `${a.id}-rows`,
             runFrame,
-            robot(`r-${a.id}`, role?.robot ?? a.type, look, a.id, a.color),
+            robot(`r-${a.id}`, who.role?.robot ?? a.type, who.look, a.id, a.color),
             [
             [
             line(
               `${a.id}-1-t`,
               <Text bold color={C.fg}>
-                {a.description || a.type}
+                {who.name}
               </Text>,
             ),
             fixed(
@@ -1760,30 +1649,30 @@ export const register: Register = (on, options) => {
               `${a.id}-2-t`,
               isWait ? (
                 needsBadge(a.waitTool)
-              ) : role ? (
+              ) : who.role ? (
                 <Text>
                   <Text bold color={a.color}>
-                    {role.id}
+                    {who.kind}
                   </Text>
-                  <Text italic color={C.fg2}> “{sayOf(role, shown, look)}”</Text>
-                  {parent ? <Text color={C.muted}> ↳ {parent}</Text> : ''}
+                  <Text italic color={C.fg2}> “{sayOf(who.role, who.shown, who.look)}”</Text>
+                  {who.parent ? <Text color={C.muted}> ↳ {who.parent}</Text> : ''}
                 </Text>
               ) : (
                 <Text color={C.fg2}>
-                  {HELD_WORD[shown] ? `${HELD_WORD[shown]}… · ` : ''}
-                  {meta}
-                  {parent ? <Text color={C.muted}> ↳ {parent}</Text> : ''}
+                  {HELD_WORD[who.shown] ? `${HELD_WORD[who.shown]}… · ` : ''}
+                  {[who.kind, who.model].filter(Boolean).join(' · ')}
+                  {who.parent ? <Text color={C.muted}> ↳ {who.parent}</Text> : ''}
                 </Text>
               ),
             ),
-            ...(role && !isWait ? [fixed(`${a.id}-2-m`, <Text color={C.muted}> {runMeta2}</Text>)] : []),
+            ...(who.role && !isWait ? [fixed(`${a.id}-2-m`, <Text color={C.muted}> {who.model}</Text>)] : []),
             ],
             [
             line(
               `${a.id}-3-t`,
               a.tools.length === 0 ? (
                 <Text italic color={C.muted}>
-                  {shown === 'running' ? 'thinking…' : 'no calls yet'}
+                  {who.shown === 'running' ? 'thinking…' : 'no calls yet'}
                 </Text>
               ) : (
                 <Text>{chips(a.tools, isWait)}</Text>
@@ -1803,8 +1692,8 @@ export const register: Register = (on, options) => {
                   <Text color={a.color}>{bar(p.total ? (p.done / p.total) * 100 : 0, 10, '▰', '')}</Text>
                   <Text color={C.faint}>{'▱'.repeat(10 - pFill)}</Text>
                   <Text color={C.fg}>{`${p.done}/${p.total ?? '?'}`.padStart(6)}</Text>
-                  <Text color={C.fg2}>{(p.note ?? p.steps?.[p.done]) ? ` · ${p.note ?? p.steps?.[p.done]}` : ''}</Text>
-                  {eta ? <Text color={C.pace}>{`  ${eta}`}</Text> : ''}
+                  <Text color={C.fg2}>{who.note ? ` · ${who.note}` : ''}</Text>
+                  {who.eta ? <Text color={C.pace}>{`  ${who.eta}`}</Text> : ''}
                 </Text>,
               ),
             )}
@@ -1816,12 +1705,12 @@ export const register: Register = (on, options) => {
               <Text>
                 <Text>{' '.repeat(ROBOT_W)}</Text>
                 <Text color={C.muted}>ctx </Text>
-                {ctx === undefined ? (
+                {who.ctxPercent === undefined ? (
                   <Text color={C.muted}>{a.ctxTokens ? fmtTokens(a.ctxTokens) : '—'}</Text>
                 ) : (
                   <Text>
                     <Text color={a.color}>{spark(a.ctxHist ?? [], 10)}</Text>
-                    <Text bold color={ctxColor(ctx)}>{`${ctx}%`.padStart(5)}</Text>
+                    <Text bold color={ctxColor(who.ctxPercent)}>{`${who.ctxPercent}%`.padStart(5)}</Text>
                   </Text>
                 )}
               </Text>,
@@ -1834,7 +1723,7 @@ export const register: Register = (on, options) => {
               </Text>,
             ),
           )}
-          {err && cardRow(`${a.id}-err`, runFrame, line(`${a.id}-err-t`, <Text color={C.bad}>{' '.repeat(ROBOT_W)}{err}</Text>))}
+          {who.error && cardRow(`${a.id}-err`, runFrame, line(`${a.id}-err-t`, <Text color={C.bad}>{' '.repeat(ROBOT_W)}{errorText(who.error)}</Text>))}
           {isExpanded && toolLog(a.id, runFrame, a.tools)}
         </Box>
       )
@@ -1844,7 +1733,8 @@ export const register: Register = (on, options) => {
     const shortRow = (a: AgentRun, frame: string) => {
       const isExpanded = v.expanded === a.id
       const mk = markOf(a)
-      const shown = shownNow(a, now)
+      const who = helperOf(a, list, tr[a.id], now)
+      const { shown, role } = who
       const face = shown === 'done' ? '^‿^' : shown === 'failed' ? 'x_x' : shown === 'running' ? '◉‿◉' : '˘_˘'
       const faceColor = shown === 'failed' ? C.bad : tintHex('dim', a.color, a.color, { ok: C.ok, warn: C.warn, bad: C.bad, bg: '#1e1e2e' })
       const time = fmtTime((a.endedAt ?? now) - a.startedAt)
@@ -1862,7 +1752,7 @@ export const register: Register = (on, options) => {
             ),
             line(
               `${a.id}-s-t`,
-              <Text color={a.status === 'failed' ? C.fg : C.fg2}>{a.description || a.type}</Text>,
+              <Text color={a.status === 'failed' ? C.fg : C.fg2}>{who.name}</Text>,
             ),
             fixed(
               `${a.id}-s-r`,
@@ -1887,8 +1777,8 @@ export const register: Register = (on, options) => {
                 `${a.id}-s-mt`,
                 <Text>
                   <Text color={C.faint}>{'      │ '}</Text>
-                  <Text color={C.fg2}>{[roleById(a.role)?.id ?? a.type, modelName(a.model).toLowerCase(), a.effort].filter(Boolean).join(' · ')}</Text>
-                  {roleById(a.role) ? <Text italic color={a.color}> “{sayOf(roleById(a.role)!, shown)}”</Text> : ''}
+                  <Text color={C.fg2}>{[who.kind, who.model].filter(Boolean).join(' · ')}</Text>
+                  {role ? <Text italic color={a.color}> “{sayOf(role, shown)}”</Text> : ''}
                 </Text>,
               ),
             )}
@@ -1941,8 +1831,7 @@ export const register: Register = (on, options) => {
     )
 
     // ================= BATCH =================
-    const batches = batchesOf(list, now)
-    const batch = [...batches].reverse().find(b => b.ids.length >= 2)
+    const { batch } = facts
     const TRACK = Math.max(8, inner - 24)
     const batchMeta = (b: NonNullable<typeof batch>) =>
       b.endedAt
@@ -1973,7 +1862,7 @@ export const register: Register = (on, options) => {
             line(
               `lane-${id}-t`,
               <Text>
-                <Text color={a.color}>{fitTo(names.get(a.id) ?? (a.description || a.type), 14)} </Text>
+                <Text color={a.color}>{fitTo(whoName(a.id), 14)} </Text>
                 <Text color={a.status === 'failed' ? C.bad : a.color}>{lane}</Text>
                 <Text color={C.muted}>{dur.padStart(6)} </Text>
                 <Text color={mk.c}>{mk.t}</Text>
@@ -2019,8 +1908,7 @@ export const register: Register = (on, options) => {
     // ================= DONE =================
     const showAll = v.isDoneAll === true
     const doneLimit = showAll ? finished.length : open.length > 0 ? 3 : 5
-    const okCount = finished.filter(a => a.status === 'done').length
-    const badCount = finished.length - okCount
+    const { done: okCount, failed: badCount } = facts.crew
     const doneCard = finished.length > 0 && (
       <Box key="done" flexDirection="column">
         {cardTop(
@@ -2064,28 +1952,16 @@ export const register: Register = (on, options) => {
 
     // ================= FILES: the figures the tree card shows =================
     const ownerColor = whoColor
-    const filesMeta = `${touched.filter(f => f.kind === 'edit').length} edit · ${touched.filter(f => f.kind === 'read').length} read`
+    const filesMeta = `${facts.files.edited} edit · ${facts.files.read} read`
 
     // ================= REQUESTS =================
-    const isOpenAsk = (x: Ask) => x.status === 'open' || x.status === 'partial'
-    const openAsks = askList.filter(isOpenAsk)
-    const closedAsks = askList.filter(x => !isOpenAsk(x))
-    // Latest closed; on a tie, the later in the list.
-    const newestDone = closedAsks.reduce<Ask | undefined>(
-      (best, x) => (!best || (x.doneAt ?? x.at) >= (best.doneAt ?? best.at) ? x : best),
-      undefined,
-    )
-    const earlierDone = closedAsks.length - (newestDone ? 1 : 0)
-    // Late: still open after a main turn ended, with no helper still running on it (an idle one may wait for good).
-    const isHelperRunning = list.some(a => a.status === 'running')
-    const isLate = (x: Ask) => isOpenAsk(x) && !m.isBusy && !isHelperRunning && (m.turnEndedAt ?? 0) > x.at
-    const lateCount = openAsks.filter(isLate).length
+    const { open: openAsks, late: lateAsks, newestClosed, earlierClosed, done: doneCount, answered: answeredCount } = facts.asks
+    const lateCount = lateAsks.length
     const shownOpen = openAsks.slice(-6)
     const ASK_W = Math.max(10, inner - 2 - 4 - 6)
-    const answeredCount = askList.filter(x => x.status === 'answered').length
-    const asksMeta = `✓${askList.filter(x => x.status === 'done').length}${answeredCount ? ` · ↩${answeredCount}` : ''} · ${openAsks.length} open${lateCount ? ` · ! ${lateCount} late` : ''}`
+    const asksMeta = `✓${doneCount}${answeredCount ? ` · ↩${answeredCount}` : ''} · ${openAsks.length} open${lateCount ? ` · ! ${lateCount} late` : ''}`
     const openAskRows = (x: Ask) => {
-      const late = isLate(x)
+      const late = lateAsks.includes(x)
       const lines = wrapWords(shownAsk(x.text), ASK_W, 2)
       const mark = x.status === 'partial' ? '◐' : late ? '!' : '○'
       const color = late || x.status === 'partial' ? C.warn : C.fg
@@ -2128,29 +2004,29 @@ export const register: Register = (on, options) => {
         {openAsks.length > shownOpen.length &&
           cardRow('asks-older', C.frame, line('asks-older-t', <Text color={C.faint}>  + {openAsks.length - shownOpen.length} older open</Text>))}
         {shownOpen.map(openAskRows)}
-        {newestDone &&
+        {newestClosed &&
           cardRow(
             'ask-done',
             C.frame,
             fixed(
               'ask-done-m',
-              <Text color={newestDone.status === 'done' ? C.ok : C.muted}>
-                {newestDone.status === 'dropped' ? '✗' : newestDone.status === 'answered' ? '↩' : '✓'}{' '}
+              <Text color={newestClosed.status === 'done' ? C.ok : C.muted}>
+                {newestClosed.status === 'dropped' ? '✗' : newestClosed.status === 'answered' ? '↩' : '✓'}{' '}
               </Text>,
             ),
             line(
               'ask-done-t',
               <Text color={C.fg2}>
-                <Text color={C.muted}>{newestDone.id.padEnd(3)} </Text>
-                {shownAsk(newestDone.text)}
+                <Text color={C.muted}>{newestClosed.id.padEnd(3)} </Text>
+                {shownAsk(newestClosed.text)}
               </Text>,
             ),
-            fixed('ask-done-a', <Text color={C.muted}> {fmtAge(now - (newestDone.doneAt ?? newestDone.at)).padStart(4)}</Text>),
+            fixed('ask-done-a', <Text color={C.muted}> {fmtAge(now - (newestClosed.doneAt ?? newestClosed.at)).padStart(4)}</Text>),
           )}
-        {newestDone?.proof &&
-          cardRow('ask-done-p', C.frame, line('ask-done-pt', <Text color={C.muted}>{'    ↳ '}{newestDone.proof}</Text>))}
-        {earlierDone > 0 &&
-          cardRow('asks-earlier', C.frame, line('asks-earlier-t', <Text color={C.faint}>  + {earlierDone} earlier closed</Text>))}
+        {newestClosed?.proof &&
+          cardRow('ask-done-p', C.frame, line('ask-done-pt', <Text color={C.muted}>{'    ↳ '}{newestClosed.proof}</Text>))}
+        {earlierClosed > 0 &&
+          cardRow('asks-earlier', C.frame, line('asks-earlier-t', <Text color={C.faint}>  + {earlierClosed} earlier closed</Text>))}
         {cardBottom('asks', lateCount ? C.warn : C.frame)}
       </Box>
     )
@@ -2190,12 +2066,7 @@ export const register: Register = (on, options) => {
     )
 
     // ================= ACTIVITY =================
-    const allTools = [
-      ...m.tools.map(r => ({ ...r, owner: 'main', isSub: false })),
-      ...list.flatMap(a => a.tools.map(r => ({ ...r, owner: a.id, isSub: true }))),
-    ]
-      .filter(r => !HIDDEN_TOOLS.test(r.tool))
-      .sort((x, y) => (x.startedAt ?? 0) - (y.startedAt ?? 0))
+    const allTools = facts.activity
     // One row of squares: the recent rhythm.
     const cells = squares(allTools.slice(-inner), inner)
     const counts = kindCounts(allTools)
@@ -2402,31 +2273,22 @@ export const register: Register = (on, options) => {
     const now = await $.clock.now()
     const u: Usage = await read($, usage)
     const samples = await read($, hist)
-    const shows = list.map(a => shownNow(a, now))
-    const running = list.filter((_, i) => shows[i] === 'running')
-    const done = shows.filter(s => s === 'done').length
-    const failed = shows.filter(s => s === 'failed').length
+    const { states, done, failed, lead, isOn } = crewOf(list, now)
     // Written by the clock only when it changes: the band never redraws per tick.
     const waiting = await read($, waitN)
     const mm = await read($, main)
-    const late = (await read($, asks)).filter(
-      a => (a.status === 'open' || a.status === 'partial') && !mm.isBusy && !list.some(x => x.status === 'running') && (mm.turnEndedAt ?? 0) > a.at,
-    ).length
+    const late = asksOf(await read($, asks), mm, list).late.length
     const lateText = late ? `  ! ${late} request${late === 1 ? '' : 's'} open` : ''
-    const lead = running[running.length - 1]
-    const burn = burnPerHour(samples, now)
-    const five = u.fiveHour !== undefined ? runOut(samples, now, 'fiveHour', u.fiveReset) : undefined
-    const last = [...batchesOf(list, now)].reverse().find(b => b.ids.length >= 2 && b.endedAt)
+    const { burn, isSpending, fiveHour } = limitsOf(u, samples, now)
+    const last = lastBatchOf(batchesOf(list, now), true)
 
     // A held or resting helper is neither working nor done.
-    const crew = crewWords(shows)
-    const face = waiting ? '◕o◕' : running.length ? '◉‿◉' : crew ? '˘_˘' : failed && !done ? 'x_x' : '^‿^'
+    const crew = crewWords(states)
+    const face = waiting ? '◕o◕' : lead ? '◉‿◉' : crew ? '˘_˘' : failed && !done ? 'x_x' : '^‿^'
     const status = crew || 'all done'
-    // Work is still on its way: the batch has not ended yet.
-    const isCrewOn = shows.some(s => s === 'running' || s === 'waiting' || s === 'pending')
     const counts = `✓${done}${failed ? ` ✗${failed}` : ''}`
     // The band has no room to say "unknown": a figure nobody has is left out.
-    const money = u.cost ? `${fmtCost(u.cost)}${burn !== undefined && burn >= 0.01 ? ` · ${fmtCost({ usd: burn, isGuess: u.cost.isGuess })}/h` : ''}` : ''
+    const money = u.cost ? `${fmtCost(u.cost)}${burn && isSpending ? ` · ${fmtCost(burn)}/h` : ''}` : ''
 
     // Parts that may drop, least important first.
     type Part = { key: string; text: string; node: RenderChildren }
@@ -2445,21 +2307,22 @@ export const register: Register = (on, options) => {
           </Text>
         ),
       })
-    if (isCrewOn && five?.beforeReset)
+    if (isOn && fiveHour?.outMs !== undefined)
       parts.push({
         key: 'five',
-        text: `  │  5h ${Math.round(u.fiveHour ?? 0)}% · out in ${fmtEta(five.etaMs)}`,
+        text: `  │  5h ${Math.round(fiveHour.percent)}% · out in ${fmtEta(fiveHour.outMs)}`,
         node: (
           <Text key="b-five">
             {sep}
             <Text color={C.warn}>
-              5h {Math.round(u.fiveHour ?? 0)}% · out in {fmtEta(five.etaMs)}
+              5h {Math.round(fiveHour.percent)}% · out in {fmtEta(fiveHour.outMs)}
             </Text>
           </Text>
         ),
       })
     const lastPar = last?.parallelism === undefined ? '' : `${last.parallelism.toFixed(1)}×`
-    if (!isCrewOn && last)
+    // While work is on its way, the batch has not ended.
+    if (!isOn && last)
       parts.push({
         key: 'batch',
         text: `  │  last batch ${lastPar}${lastPar ? ' · ' : ''}${fmtTime(last.wallMs)}`,
@@ -2488,7 +2351,7 @@ export const register: Register = (on, options) => {
 
     return (
       <Box flexDirection="row">
-        {running.length > 0 && Client && (
+        {lead && Client && (
           <Box flexShrink={0} width={2}>
             <Client key="mc-spin" module="./robot-clip.ts" props={spinClip(SPIN, C.run)} width={1} height={1} />
           </Box>
@@ -2497,7 +2360,7 @@ export const register: Register = (on, options) => {
           <Text wrap="truncate-end">
             <Text color={C.brand}>◆ </Text>
             <Text color={waiting ? C.warn : (lead?.color ?? C.ok)}>{face} </Text>
-            <Text bold color={running.length ? C.run : crew ? C.muted : C.ok}>
+            <Text bold color={lead ? C.run : crew ? C.muted : C.ok}>
               {status}
             </Text>
             {waiting > 0 && (
