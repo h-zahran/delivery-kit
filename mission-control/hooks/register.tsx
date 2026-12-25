@@ -261,12 +261,20 @@ async function readPipe($: EngineInterface): Promise<PipeRun | null> {
 
 // The age as last drawn: an idle pane is not drawn again by itself, and an old age that stands still is a wrong one.
 let pipeAged = ''
-let pipeReads = 0
+let isPipeRead = false
 async function refreshPipe($: EngineInterface): Promise<void> {
-  // The beat and /mission may read at once, and the folder may change between them: the last to begin counts.
-  const own = ++pipeReads
+  // One at a time: a slow read could end after a newer one and put an old card back. The next beat reads again.
+  if (isPipeRead) return
+  isPipeRead = true
+  try {
+    await takePipe($)
+  } finally {
+    isPipeRead = false
+  }
+}
+
+async function takePipe($: EngineInterface): Promise<void> {
   const next = await readPipe($)
-  if (own !== pipeReads) return
   const age = next ? pipeAge(next.card.at, await $.clock.now()) : ''
   const isOld = age !== pipeAged
   pipeAged = age
