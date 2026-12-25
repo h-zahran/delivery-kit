@@ -640,6 +640,7 @@ test('desktop: narrow, a run keeps its state, its age and its place', ENGINE, as
     // The place has a line of its own there: beside the state, one of the two was cut.
     expect(s.at('pipe-now')).toBe('Commit, no answer yet')
     expect(s.at('pipe-place')).toBe('phase 15 of 20')
+    expect(s.keys.filter(k => k === 'pipe-place')).toHaveLength(1)
   }
 })
 

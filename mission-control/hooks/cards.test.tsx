@@ -31,7 +31,7 @@ test('card: what is no card of version 1 is no card', async () => {
 })
 
 test('card: without a run, a label or a time there is nothing to show', async () => {
-  for (const over of [{ feature: '' }, { feature: 7 }, { feature: '\u200b' }, { label: undefined }, { label: '' }, { at: undefined }, { at: 'yesterday' }, { at: 12 }, { at: '2026-13-45T99:00:00Z' }]) expect(parseCard(file(over))).toBe(undefined)
+  for (const over of [{ feature: '' }, { feature: 7 }, { feature: '\u200b' }, { label: undefined }, { label: '' }, { at: undefined }, { at: 'yesterday' }, { at: 12 }, { at: '2026-12-25' }, { at: '2026-12-25T10:00:00' }, { at: '2026-13-45T99:00:00Z' }]) expect(parseCard(file(over))).toBe(undefined)
 })
 
 test('card: a field or a value a later pipeline adds is skipped, and the card stays', async () => {

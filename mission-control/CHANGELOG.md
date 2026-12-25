@@ -2,6 +2,20 @@
 
 All notable changes to the `mission-control` plugin.
 
+## [Unreleased]
+
+### Added
+
+- **A run of the `pipeline` plugin, in the pane.** After MAIN, in the desktop
+  app and in the terminal: which run, its phase and that phase's number of the
+  twenty, how it stands (a question with no recorded answer, a commit a hook
+  rejected, stopped, done or ended), how many questions wait for its next stop,
+  and how old that news is. A run another session holds, or any run in a short
+  terminal pane, takes two quiet rows. It never says that a run works now, and
+  never counts as someone who needs you: the pipeline writes down that an answer
+  is missing before it asks, and may answer by itself. It is there only when the
+  run left a card, which `pipeline` 1.13.3 and older do not.
+
 ## [0.10.0] - 2026-12-26
 
 ### Highlights
