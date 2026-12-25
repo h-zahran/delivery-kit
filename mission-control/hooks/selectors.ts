@@ -372,10 +372,10 @@ export const pipeAge = (at: number, now: number): string => {
 export function pipeOf(run: PipeRun | null, now: number): PipeView | undefined {
   if (!run) return undefined
   const { card, isOurs } = run
-  const { state, label, position, total, pending } = card
+  // The pipeline names no open question for a run that is over.
+  const { state, label, position, total, pending, gate: open } = card
   const isOver = state === 'done' || state === 'abandoned'
   if (isOver && (now - card.at >= PIPE_OVER_MS || card.at - now > PIPE_SKEW_MS)) return undefined
-  const open = isOver ? undefined : card.gate
   const at = state === 'done' ? 'done' : state === 'abandoned' ? `ended at ${label}` : state === 'stopped' ? `stopped at ${label}` : label
   return {
     feature: card.feature,

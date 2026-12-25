@@ -834,18 +834,20 @@ test('terminal: in a small pane with twenty helpers and a run of the pipeline, w
   const at18 = { ...small, props: { ...small.props, scroll: { offset: 0, bodyRows: 18 } } }
   const parts = async () => {
     const ui = await $.ui.mount(at18)
-    const under = rowsUnder((await ui.drawn()) as Node)
+    const root = (await ui.drawn()) as Node
     await ui.unmount()
-    return under
+    return { under: rowsUnder(root), run: keyed(root, 'pipe-now') }
   }
   await parts()
   await s.leave({ tool: 'Bash', command: 'git push', agentId: 'ag-19' })
   await s.needsOk('Bash', 'ag-19')
   await s.clock.advance(12 * SEC)
-  const under = await parts()
+  const { under, run } = await parts()
   expect(under.get('needs')).toBeLessThan(18)
   expect(under.get('pipe')).toBeGreaterThan(Number(under.get('needs')))
   expect(under.get('pipe')).toBeLessThan(18)
+  // Ours keeps its color where it has no room for a card.
+  expect(run && runOf(run)).toContain('{#f5c542| commit, no answer yet}')
   // It takes two rows, and the next card follows.
   expect(Number(under.get('asks')) - Number(under.get('pipe'))).toBe(2)
   await s.close()

@@ -33,6 +33,8 @@ type and colors, in light and in dark. From top to bottom:
   OK for a tool, an answer to a question, or a plan to approve. You answer in
   the chat.
 - **Main**: what it does now, and where its plan stands.
+- **Pipeline**, only when a run of the `pipeline` plugin left its card: see
+  [below](#a-run-of-the-pipeline).
 - **Helpers**: one row each, who needs you first. Past six, a click shows the rest.
 - **The figures**: context, limits and cost.
 - **Requests, Finished, Activity, Files, Messages** and **Commentary**, folded.
@@ -101,6 +103,33 @@ text. With no name there is no `from`: a skill or a helper type of your own, of
 your project, or of Claude Code itself comes from no plugin. A skill that runs as
 a helper of its own is called by its full name, `/kitty:brush`. The tools of an
 MCP server do not say which plugin brought the server.
+
+## A run of the pipeline
+
+The [pipeline](../pipeline/README.md) plugin leaves a small card in the project,
+`.delivery-kit/cards/pipeline.json`, each time it writes down a change of a run.
+The pane reads it when it opens, and every five seconds while it is in sight. It
+only reads: it never writes there, and it needs nothing else of the plugin.
+
+- **The phase**, by name and by number: `phase 15 of 20`. That is its place in
+  the list, never how much of the work is done.
+- **How the run stands**: `commit, no answer yet`, `rejected by a hook`,
+  `stopped at commit`, `ended at commit` or `done`. `no answer yet` means that no
+  answer is written down. It is not a sign that you are asked now: the pipeline
+  may still be at work before it asks, or may answer by itself. A question on
+  your screen is under **Needs you**, as always.
+- **How old that is**: `updated 5m ago`. A session that crashed leaves its last
+  card behind, so an old one says little about now, and the pane never says that
+  a run works.
+- **Questions that wait** for the run's next stop, when there are any.
+
+A run that another session holds takes two quiet rows, and so does your own in a
+terminal pane under 24 rows. A run that is done or ended goes after an hour.
+
+There is no such part when the project has no card: with `pipeline` 1.13.3 or
+older, where git does not ignore `.delivery-kit/cards/`, or when you started
+Claude Code in another folder than the one the pipeline runs in. A card that is a
+link, or lies behind one, is not read.
 
 ## Cost and context
 
