@@ -4,6 +4,14 @@ All notable changes to the `mission-control` plugin.
 
 ## [Unreleased]
 
+### Highlights
+
+- The desktop app has a pane of its own: robots as pictures, the app's own type
+  and colors, and who needs you at the top.
+- The terminal names who needs you above every card too, and a skill or a
+  helper says which plugin it came from.
+- A figure nobody knows says `unknown` or shows a dash, never a made-up number.
+
 ### Added
 
 - **A pane of its own in the desktop app.** It drew the terminal's characters
