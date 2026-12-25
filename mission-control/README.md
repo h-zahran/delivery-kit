@@ -13,7 +13,8 @@ REQUESTS card, toasts and sounds.
 /plugin install mission-control@delivery-kit
 ```
 
-Tested with Claude Code 2.1.311, the version this repository's CI installs.
+Tested with Claude Code 2.1.311 and 2.1.358, the versions this repository's CI
+installs.
 
 ## Commands
 
@@ -62,6 +63,18 @@ are on by default.
 - Linux needs `paplay`, `pw-play` or `aplay`.
 - With no player, the mod stays quiet. If a sound fails to play once, the
   mod stays quiet for the rest of the session.
+
+## Motion
+
+The robots and the band's small spinner move. If you asked for less motion,
+they stand still: each robot holds one clear pose, and still changes it when
+its helper waits, finishes or fails. The mod follows the **Reduce motion**
+setting in Claude Code's `/config` or, where that is unset, your computer's.
+In the desktop app it follows the app's own motion setting, or your system's.
+
+- Claude Code 2.1.311 does not tell the mod about this choice, so there the
+  robots keep moving. 2.1.358 does.
+- The small dot beside a running timer still blinks once a second.
 
 ## Changes
 

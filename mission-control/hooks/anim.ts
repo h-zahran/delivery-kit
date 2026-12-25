@@ -20,6 +20,8 @@ export type Clip = {
   ms: number
   /** Start offset into `seq`, so agents do not move in lockstep. */
   k0: number
+  /** The frame to hold for a person who asked for less motion. */
+  still: number
 }
 
 /** Base tick: robots' `ticks: 2` frames last 400 ms, `ticks: 4` 800 ms. */
@@ -68,7 +70,12 @@ export function clipOf(
     }
     seq.push(at)
   }
-  return { frames, colors, seq, ms, k0: seed % n }
+  // Held still, a robot shows its state at its clearest: the state's first frame,
+  // or at work the resting one, since the unrolled period opens on a blink.
+  const a = r.anim[state]
+  const pose = (state === 'work' ? a.frames[r.restFrame] : a.frames[0])?.join('\n')
+  const still = Math.max(0, frames.findIndex(f => f.join('\n') === pose))
+  return { frames, colors, seq, ms, k0: seed % n, still }
 }
 
 /** A one-line clip (the band's spinner): each glyph one tick. */
@@ -79,6 +86,7 @@ export function spinClip(glyphs: readonly string[], hex: string, ms = 100): Clip
     seq: glyphs.map((_, i) => i),
     ms,
     k0: 0,
+    still: 0,
   }
 }
 

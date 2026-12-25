@@ -2,6 +2,21 @@
 
 All notable changes to the `mission-control` plugin.
 
+## [Unreleased]
+
+### Fixed
+
+- **The robots stand still for a person who asked for less motion.** They and
+  the band's spinner moved whatever the person had asked for. Now each robot
+  holds one clear pose, open-eyed at work, and still changes it with its state.
+  Nothing changes for anyone who did not ask. Claude Code 2.1.311 does not tell
+  the mod about the choice, so there they move as before. The small dot beside a
+  running timer still blinks once a second.
+
+### Changed
+
+- **Tested on two versions of Claude Code**: 2.1.311, as before, and 2.1.358.
+
 ## [0.9.8] - 2026-11-07
 
 ### Fixed
