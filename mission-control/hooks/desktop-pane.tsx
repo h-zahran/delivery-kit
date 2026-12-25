@@ -21,8 +21,8 @@ import { crewWords } from './held'
 import type { Shown } from './held'
 import type { State } from './robots'
 import { sayOf } from './roles'
-import { helperOf, modelText, needText } from './selectors'
-import type { HelperView, Limit, PaneView, Plan } from './selectors'
+import { helperOf, modelText, needText, pipeRow } from './selectors'
+import type { HelperView, Limit, PaneView, PipeTone, Plan } from './selectors'
 import { receipt } from './summary'
 import { callLabel, fromPlugin } from './plugins'
 import { kindCounts } from './timeline'
@@ -79,6 +79,8 @@ function wordOf(state: State, shown: Shown): Word {
 // Who needs you comes first, then who works, then who waits on something else.
 const RANK: Record<Shown, number> = { running: 1, waiting: 2, pending: 3, idle: 4, done: 5, failed: 5 }
 
+const PIPE_COLOR: Record<PipeTone, string> = { plain: 'text', ask: 'warning', bad: 'error' }
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 const callText = (r: ToolRow): string => [shortTool(r.tool), callLabel(r)].filter(Boolean).join(' ')
 const failText = (r: ToolRow): string => `${shortTool(r.tool)} failed: ${r.error}`
 const levelColor = (percent: number): string => (percent >= 85 ? 'error' : percent >= 60 ? 'warning' : 'success')
@@ -296,6 +298,42 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
       </Box>
     ),
   )
+
+  // --- the pipeline's run: a card for this session's, one quiet row for any other
+
+  const run = facts.pipe
+  const pipeCard =
+    run &&
+    (run.isOurs ? (
+      card(
+        'pipe',
+        'promptBorder',
+        <Box flexDirection="row" gap="sm" alignItems="center">
+          <Text size="heading" weight="semibold">
+            Pipeline
+          </Text>
+          {grow(small(run.feature), 'pipe-run')}
+          {figure(isNarrow ? run.age : `updated ${run.age}`, 'pipe-age')}
+        </Box>,
+        <Box flexDirection="row" gap="sm">
+          {grow(
+            <Text weight="medium" color={PIPE_COLOR[run.tone]} wrap="truncate-end">
+              {capital(run.now)}
+            </Text>,
+            'pipe-now',
+          )}
+          {run.place && !isTiny ? figure(run.place, 'pipe-place') : null}
+        </Box>,
+        run.waits ? note('pipe-waits', run.waits) : null,
+      )
+    ) : (
+      <Box key="pipe" flexDirection="row" gap="sm" paddingX="sm">
+        <Text size="caption" weight="medium">
+          Pipeline
+        </Text>
+        {grow(small(capital(pipeRow(run))), 'pipe-row')}
+      </Box>
+    ))
 
   // --- the helpers
 
@@ -587,6 +625,7 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
     <Box key="desktop" flexDirection="column" gap="md">
       {needsCard}
       {mainCard}
+      {pipeCard}
       {helpersCard}
       {resources}
       {folded}

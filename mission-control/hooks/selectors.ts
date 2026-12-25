@@ -10,13 +10,13 @@
 // drawing needs: the band and the working row call the parts they show, and only
 // the pane, which reads everything, calls `paneOf`.
 
-import type { AgentRun, Ask, FileTouch, Held, MainLoop, RunStatus, Sample, StepTrack, ToolRow, Usage } from '../types'
+import type { AgentRun, Ask, FileTouch, Held, MainLoop, PipeRun, RunStatus, Sample, StepTrack, ToolRow, Usage } from '../types'
 
 import type { Cost } from './cost'
 import { etaOf, etaPart, isTodoPlan } from './eta'
 import { shortNames } from './fit'
 import { burnPerHour, runOut } from './forecast'
-import { modelName, shortTool } from './format'
+import { fmtAge, modelName, shortTool } from './format'
 import { isOpen, shownOf } from './held'
 import type { Shown } from './held'
 import { bareName } from './plugins'
@@ -335,6 +335,61 @@ export const activityOf = (m: MainLoop, list: readonly AgentRun[]): OwnedCall[] 
     .filter(r => !HIDDEN_TOOLS.test(r.tool))
     .sort((x, y) => (x.startedAt ?? 0) - (y.startedAt ?? 0))
 
+// --- the pipeline's run
+
+/** `ask`: a question of the phase has no recorded answer. No drawing says "needs you" for it. */
+export type PipeTone = 'plain' | 'ask' | 'bad'
+
+export type PipeView = {
+  feature: string
+  /** Where the run stood when its card was written: `stopped at commit`. */
+  now: string
+  tone: PipeTone
+  /** `phase 15 of 20`: a place, never how much is done. */
+  place?: string
+  /** `5m ago`: a session that crashed leaves its last card, so no drawing goes without it. */
+  age: string
+  waits?: string
+  /** `another session`, where the card names one that is not this. */
+  whose?: string
+  /** This session holds the run: it gets a card, any other run a row. */
+  isOurs: boolean
+}
+
+// A run that is over is news for an hour. Two clocks may differ by a minute.
+const PIPE_OVER_MS = 60 * 60_000
+const PIPE_SKEW_MS = 60_000
+
+/** How old the card is. A time ahead of the clock tells nothing, and would stay "now" until then. */
+export const pipeAge = (at: number, now: number): string => {
+  if (at - now > PIPE_SKEW_MS) return 'time unknown'
+  const age = fmtAge(now - at)
+  return age === 'now' ? 'just now' : `${age} ago`
+}
+
+export function pipeOf(run: PipeRun | null, now: number): PipeView | undefined {
+  if (!run) return undefined
+  const { card, isOurs } = run
+  const { state, label, position, total, pending } = card
+  const isOver = state === 'done' || state === 'abandoned'
+  if (isOver && (now - card.at >= PIPE_OVER_MS || card.at - now > PIPE_SKEW_MS)) return undefined
+  const isAsked = card.isUnanswered === true && !isOver
+  const at = state === 'done' ? 'done' : state === 'abandoned' ? `ended at ${label}` : state === 'stopped' ? `stopped at ${label}` : label
+  return {
+    feature: card.feature,
+    now: `${at}${state === 'blocked' ? ', rejected by a hook' : isAsked ? ', no answer yet' : ''}`,
+    tone: state === 'blocked' ? 'bad' : isAsked ? 'ask' : 'plain',
+    place: position && total && !isOver ? `phase ${position} of ${total}` : undefined,
+    age: pipeAge(card.at, now),
+    waits: pending ? `${pending} question${pending === 1 ? ' waits' : 's wait'} for the next stop` : undefined,
+    whose: card.session && !isOurs ? 'another session' : undefined,
+    isOurs,
+  }
+}
+
+/** The run in one row, what matters most first: a narrow place cuts the end. */
+export const pipeRow = (p: PipeView): string => [p.now, p.age, p.feature, p.whose].filter(Boolean).join(' · ')
+
 // --- the whole pane
 
 export type PaneIn = {
@@ -345,6 +400,7 @@ export type PaneIn = {
   samples: Sample[]
   asks: readonly Ask[]
   tracks: Record<string, StepTrack>
+  pipe?: PipeRun | null
 }
 
 export type PaneView = {
@@ -360,6 +416,8 @@ export type PaneView = {
   nameOf: (owner: string) => string
   activity: OwnedCall[]
   files: { edited: number; read: number }
+  /** The pipeline's run in this folder, when one left a card worth showing. */
+  pipe?: PipeView
 }
 
 export function paneOf(s: PaneIn, now: number): PaneView {
@@ -376,5 +434,6 @@ export function paneOf(s: PaneIn, now: number): PaneView {
     nameOf: ownerNames(s.agents, batches),
     activity: activityOf(s.main, s.agents),
     files: { edited: s.files.filter(f => f.kind === 'edit').length, read: s.files.filter(f => f.kind === 'read').length },
+    pipe: pipeOf(s.pipe ?? null, now),
   }
 }

@@ -172,6 +172,30 @@ export type Compaction = {
   tokensAfter?: number
 }
 
+/** The pipeline's card as this mod takes it (hooks/cards.ts); its contract is the pipeline's own. */
+export type PipeCard = {
+  /** The session that holds the run; absent when the card names none. */
+  session?: string
+  /** The run. */
+  feature: string
+  /** When the card was written: the run's last recorded change. */
+  at: number
+  /** The current phase's name. */
+  label: string
+  /** Which of the phases it is, 0 before the first; both or none. */
+  position?: number
+  total?: number
+  /** Absent: a word of a later pipeline. */
+  state?: 'recorded' | 'at-gate' | 'blocked' | 'stopped' | 'done' | 'abandoned'
+  /** The phase's question has no recorded answer. No proof that anyone asked it. */
+  isUnanswered?: true
+  /** Questions that wait for the run's next stop. */
+  pending?: number
+}
+
+/** A card and whether this session is the one it names, as last read. */
+export type PipeRun = { card: PipeCard; isOurs: boolean }
+
 export type View = {
   /** The agent whose full tool list is open, or 'main'. */
   expanded: string
@@ -214,6 +238,8 @@ declare module 'claude-code' {
       msgs: Msg[]
       /** The last tool-count milestone a toast announced (every 50). */
       milestone: number
+      /** The pipeline's card of this folder; null when there is none to show. */
+      pipe: PipeRun | null
       /** A batch of helpers ended while main worked: main's next answer plays "done". */
       doneOwed: boolean
     }
