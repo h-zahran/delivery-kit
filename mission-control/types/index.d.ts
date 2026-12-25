@@ -49,6 +49,9 @@ export type ToolRow = {
 
 export type RunStatus = 'running' | 'done' | 'failed' | 'idle'
 
+/** A helper that is not at work, in the engine's own word: not started, held by work of its own, or between turns. */
+export type Held = 'pending' | 'waiting' | 'idle'
+
 export type AgentRun = {
   id: string
   /** The loop that spawned it; absent when the main loop did. */
@@ -62,6 +65,8 @@ export type AgentRun = {
   /** Its role from its mission (roles.ts): robot, color family, what it says. */
   role?: string
   status: RunStatus
+  /** What the engine's list last said of it while it was not at work. For drawing only (held.ts); absent at work. */
+  held?: Held
   /**
    * Joined from the engine's agent list with no agent.spawn, and no teammate:
    * a forked skill such as /code-review. Its idle is its end (its one task is
@@ -70,12 +75,13 @@ export type AgentRun = {
    * the spawned reading.
    */
   forked?: boolean
-  /** Why it ended when that was not a plain answer: error, stopped, refused, ctx full, killed. */
+  /** Why it ended when that was not a plain answer: error, stopped, refused, ctx full, cut off, killed. */
   endReason?: string
   /** First line of its final answer. */
   answer?: string
-  /** The last model step's stop reason. */
+  /** The last model step's stop reason; absent when that step got no answer. */
   lastStop?: string
+  /** When its run began: its spawn, or the wake that began this turn. */
   startedAt: number
   endedAt?: number
   /** Input tokens of its last model step; 0 before the first. */
@@ -86,6 +92,8 @@ export type AgentRun = {
   ctxHist: number[]
   /** Its running total, as the engine's list gives it; absent on an engine that does not (2.1.311). */
   cost?: Cost
+  /** What it had cost when a wake began this run; null when nobody knew. Absent on a first run. */
+  costBefore?: Cost | null
   toolCount: number
   tools: ToolRow[]
   /** When a permission ask for it began; absent when nothing waits. */

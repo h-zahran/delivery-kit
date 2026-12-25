@@ -45,6 +45,28 @@ The mod changes what the model sees, not only what you see:
   each answer and the names of the files edited go to a Haiku call, which
   writes the one-line comment.
 
+## What a helper is doing
+
+The HELPERS card shows every helper that is not over, each with its own word.
+The line of MAIN and the band above the prompt count them by the same words.
+
+- **working**: it thinks or runs a tool.
+- **waiting**: Claude Code holds it: for a shell it left running, for an Agent
+  call it made, or for a plan of its own to be approved. Claude Code does not
+  tell the mod which of the three.
+- **not started**: Claude Code knows it and has not begun it yet.
+- **idle**, `resting…` on its robot: its turn is over and a message can wake it.
+- **NEEDS YOUR OK**: a tool of its own needs your permission.
+
+`waiting`, `not started` and `idle` are what Claude Code's own list says. The
+mod looks at the list when a helper's turn ends, and every five seconds. A
+helper that wakes keeps its robot, its tool log and its cost; its timer starts
+again with the new run.
+
+A helper that failed says why where that is known: `ctx full` when its context
+had no room left, `cut off` when its answer hit the output limit, `stopped`,
+`refused`, `killed`, or plain `error`.
+
 ## Cost and context
 
 Every figure comes from Claude Code. The mod works out no price and no context
@@ -59,7 +81,8 @@ size of its own, and shows no zero for a figure nobody gave it.
 - `—` beside a helper means the same. Claude Code 2.1.311 does not tell the mod
   a helper's cost or the size of its context, so there you see a dash for the
   cost and only the tokens (`ctx 84k`). 2.1.358 tells both.
-- A batch shows a total only when the cost of every helper in it is known.
+- A batch shows a total only when the cost of every helper in it is known. A
+  helper that woke adds what its new run cost, not what it had cost before.
 - The band above the prompt has little room, so it leaves an unknown figure out.
 
 ## Sound
@@ -69,6 +92,9 @@ question), and one when long work is done: a main turn of a minute or more
 that answered, or a batch of helpers that ends while the main loop is idle.
 A batch that ends while the main loop works plays its sound when the main
 loop answers. Esc, an error or a refusal plays no sound.
+
+A helper that answers while a shell of its own still runs counts as ended for
+the sound, and once more when it wakes and ends again.
 
 To turn every sound off, open `/config` and set mission-control's
 **Sounds** row to off. The install screen offers the same option. Sounds

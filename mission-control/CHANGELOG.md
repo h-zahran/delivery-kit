@@ -22,6 +22,21 @@ All notable changes to the `mission-control` plugin.
   session before.
 - **Money spent by a step that failed is counted.** A helper's step with no
   token counts used to add nothing.
+- **A helper that waits says so.** One held by a shell it left running, or by an
+  Agent call of its own, went to DONE for five seconds and then stood there as
+  working. Now its row says `waiting…` at once, its robot sits, and the line of
+  MAIN and the band count it apart: `1 helper working · 1 waiting`. One that
+  Claude Code has not started yet says `not started…`. Neither is counted under
+  "needs you". The sounds, the toasts of a batch and the requests are as they were.
+- **A helper that wakes is the same helper.** It came back as a new robot, with
+  no tools, no context and sometimes another role and color. Now all of that goes
+  on, and only its timer starts again. The "50 tool calls" toast counts right
+  over a wake too, so it can come earlier than before.
+- **A batch does not pay twice for a helper that woke.** Its total took in what
+  the helper had cost before.
+- **An answer cut by the output limit no longer says `ctx full`.** It says
+  `cut off`. `ctx full` is left for a context with no room. A failure after
+  such a step no longer takes the older step's reason.
 
 ### Changed
 
@@ -33,6 +48,8 @@ All notable changes to the `mission-control` plugin.
   place, and its context shows tokens (`ctx 84k`) without a percent. That
   version does not tell the mod either figure, and what stood there was a guess.
   Newer versions, 2.1.346 and up, show both.
+- **The RUNNING card is now HELPERS**, as it also holds helpers that wait or
+  rest.
 - **Tested on two versions of Claude Code**: 2.1.311, as before, and 2.1.358.
 
 ## [0.9.8] - 2026-11-07
