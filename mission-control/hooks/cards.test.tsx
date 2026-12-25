@@ -23,7 +23,7 @@ const said = (over: Record<string, unknown> = {}, isOurs = true, now = NOW) => {
 // --- what is taken from the file ------------------------------------------------
 
 test('card: a full one is taken as it is written', async () => {
-  expect(parseCard(file())).toEqual({ session: 's-1', feature: '061-login', at: NOW - 5 * MIN, label: 'commit', position: 15, total: 20, state: 'at-gate', isUnanswered: true, pending: 2 })
+  expect(parseCard(file())).toEqual({ session: 's-1', feature: '061-login', at: NOW - 5 * MIN, label: 'commit', position: 15, total: 20, state: 'at-gate', gate: 'commit', pending: 2 })
 })
 
 test('card: what is no card of version 1 is no card', async () => {
@@ -37,7 +37,7 @@ test('card: without a run, a label or a time there is nothing to show', async ()
 test('card: a field or a value a later pipeline adds is skipped, and the card stays', async () => {
   const card = parseCard(file({ state: 'waiting-for-moon', gate: 'moon', extra: { a: 1 } }))
   expect(card?.state).toBe(undefined)
-  expect(card?.isUnanswered).toBe(undefined)
+  expect(card?.gate).toBe(undefined)
   expect(card?.feature).toBe('061-login')
 })
 
@@ -66,6 +66,8 @@ test('card: each state has its own words, and none says the run works now', asyn
   const words = (over: Record<string, unknown>) => said({ gate: undefined, ...over })?.now
   expect(words({ state: 'recorded' })).toBe('commit')
   expect(words({ state: 'at-gate', gate: 'commit' })).toBe('commit, no answer yet')
+  // G asks twice, and its label is the first question's word: the one still open has to be named.
+  expect(words({ state: 'at-gate', label: 'implementer', gate: 'review' })).toBe('implementer, no answer yet: review')
   expect(words({ state: 'blocked' })).toBe('commit, rejected by a hook')
   expect(words({ state: 'stopped' })).toBe('stopped at commit')
   expect(words({ state: 'stopped', gate: 'commit' })).toBe('stopped at commit, no answer yet')
@@ -96,6 +98,8 @@ test('card: questions that wait are counted, and none is not said', async () => 
   expect(said({ pending: 2 })?.waits).toBe('2 questions wait for the next stop')
   expect(said({ pending: 0 })?.waits).toBe(undefined)
   expect(said({ pending: undefined })?.waits).toBe(undefined)
+  // A run that is over has no next stop.
+  for (const state of ['done', 'abandoned']) expect(said({ state })?.waits).toBe(undefined)
 })
 
 test('card: another session is named only when the card names one', async () => {
@@ -128,7 +132,7 @@ const CARD = `${DIR}/cards/pipeline.json`
 async function desk($: Engine, on: On, start: { text?: string; isShown?: boolean; isOpen?: boolean } = {}) {
   const clock = mock.clock(on)
   await clock.set(NOW)
-  const world = { root: '/work/app', id: 's-1', text: start.text, isShown: start.isShown ?? true, isOpen: start.isOpen ?? true, writes: 0, looks: 0, stats: {} as Record<string, Stat>, fails: '', reads: 0, asked: [] as string[] }
+  const world = { root: '/work/app', id: 's-1', text: start.text, isShown: start.isShown ?? true, isOpen: start.isOpen ?? true, writes: 0, looks: 0, stats: {} as Record<string, Stat>, fails: '', hold: undefined as Promise<void> | undefined, began: () => {}, reads: 0, asked: [] as string[] }
   on('session.start', () => ({ cwd: '/work/app' }))
   on('session.root', () => ({ value: world.root }))
   on('session.id', () => ({ value: world.id }))
@@ -148,10 +152,13 @@ async function desk($: Engine, on: On, start: { text?: string; isShown?: boolean
     const plain: Stat = { kind: e.path.endsWith('.json') ? 'file' : 'dir' }
     return { value: { size: world.text?.length ?? 0, mtimeMs: 1, isLink: false, ...plain, ...own } } as never
   })
-  on('fs.read', () => {
+  on('fs.read', async () => {
     world.reads++
     if (world.fails) throw new Error(world.fails)
-    return { value: world.text ?? '' } as never
+    const text = world.text ?? ''
+    world.began()
+    await world.hold
+    return { value: text } as never
   })
   await $.session.start({ cwd: '/work/app', surface: 'terminal', isInteractive: true } as unknown as Args<'session.start'>)
   // As the engine does where a pane is open: it asks for a drawing.
@@ -182,12 +189,11 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await words($, surface)).toContain('15m ago')
   })
 
-  test(`card: one of another session is one quiet row (${surface})`, ENGINE, async ($, on) => {
+  test(`card: one of another session is two quiet rows (${surface})`, ENGINE, async ($, on) => {
     const { beat } = await desk($, on, { text: file({ session: 's-2' }) })
     await beat()
     const all = await words($, surface)
-    // Whose it is and how old go before what a narrow place may cut.
-    expect(all).toContain(surface === 'terminal' ? 'PIPELINE another session · 5m ago · commit, no answer yet · 061-login' : 'Pipeline 061-login 5m ago Another session · commit, no answer yet')
+    expect(all).toContain(surface === 'terminal' ? 'PIPELINE 061-login 5m ago another session · commit, no answer yet' : 'Pipeline 061-login 5m ago Another session · commit, no answer yet')
     expect(all).not.toContain('phase 15 of 20')
   })
 
@@ -199,10 +205,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
-test('card: a short terminal pane gives it one row', ENGINE, async ($, on) => {
+test('card: a short terminal pane gives it two rows', ENGINE, async ($, on) => {
   const { beat } = await desk($, on, { text: file() })
   await beat()
-  expect(await words($, 'terminal', 18)).toContain('PIPELINE 5m ago · commit, no answer yet · 061-login')
+  expect(await words($, 'terminal', 18)).toContain('PIPELINE 061-login 5m ago commit, no answer yet')
   expect(await words($, 'terminal', 18)).not.toContain('phase 15 of 20')
 })
 
@@ -214,6 +220,50 @@ test('card: an idle pane is drawn again when the age changes, not at each look',
   expect(world.writes).toBe(0)
   await clock.advance(10_000)
   expect(world.writes).toBe(1)
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`card: a pane left open is drawn again as the card ages, changes, runs out and goes (${surface})`, ENGINE, async ($, on) => {
+    const { beat, clock, world } = await desk($, on, { text: file() })
+    const ui = await $.ui.mount({
+      plugin: 'mission-control', component: 'Pane', requestId: 'mission-control', surface,
+      props: { title: 'Mission Control', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} },
+    } as never)
+    const now = async () => textOf((await ui.drawn()) as Node).replace(/\s+/g, ' ')
+    await beat()
+    expect(await now()).toContain('5m ago')
+    await clock.advance(2 * MIN)
+    expect(await now()).toContain('7m ago')
+    world.text = file({ label: 'done', state: 'done', gate: undefined, pending: 0, at: iso(NOW + 2 * MIN) })
+    await beat()
+    expect(await now()).not.toContain('no answer yet')
+    expect(await now()).toContain('061-login')
+    await clock.advance(HOUR)
+    expect(await now()).not.toContain('061-login')
+    world.text = file({ at: iso(NOW + HOUR) })
+    await beat()
+    expect(await now()).toContain('061-login')
+    world.text = undefined
+    await beat()
+    expect(await now()).not.toContain('061-login')
+    await ui.unmount()
+  })
+}
+
+test('card: a read that comes back late does not take the place of a newer one', ENGINE, async ($, on) => {
+  const { world } = await desk($, on, { text: file({ feature: 'old-run' }), isOpen: false })
+  const mission = () => $.command.run({ command: 'mission', args: '', origin: { kind: 'composer' } } as unknown as Args<'command.run'>)
+  let free = () => {}
+  world.hold = new Promise<void>(done => (free = done))
+  const began = new Promise<void>(done => (world.began = done))
+  const late = mission()
+  await began
+  world.hold = undefined
+  world.text = file({ feature: 'new-run' })
+  await mission()
+  free()
+  await late
+  expect(await words($, 'terminal')).toContain('new-run')
 })
 
 test('card: nothing is read while the pane is not shown', ENGINE, async ($, on) => {

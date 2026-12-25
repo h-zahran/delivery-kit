@@ -17,7 +17,7 @@ const LABEL_CHARS = 40
 const COUNT_MAX = 99
 const AT = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/
 const STATES = ['recorded', 'at-gate', 'blocked', 'stopped', 'done', 'abandoned'] as const
-const GATES = ['clarify', 'implementer', 'review', 'commit', 'push', 'release']
+const GATES = ['clarify', 'implementer', 'review', 'commit', 'push', 'release'] as const
 
 const wordOf = (v: unknown, max: number): string => (typeof v === 'string' ? [...cleanName(v)].slice(0, max).join('') : '')
 const countOf = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= COUNT_MAX ? v : undefined)
@@ -43,6 +43,7 @@ export function parseCard(text: string): PipeCard | undefined {
   const position = countOf(c.position)
   const total = countOf(c.total)
   const state = STATES.find(s => s === c.state)
+  const gate = GATES.find(g => g === c.gate)
   const pending = countOf(c.pending)
   return {
     ...(session ? { session } : {}),
@@ -51,7 +52,7 @@ export function parseCard(text: string): PipeCard | undefined {
     label,
     ...(position !== undefined && total && position <= total ? { position, total } : {}),
     ...(state ? { state } : {}),
-    ...(typeof c.gate === 'string' && GATES.includes(c.gate) ? { isUnanswered: true as const } : {}),
+    ...(gate ? { gate } : {}),
     ...(pending === undefined ? {} : { pending }),
   }
 }

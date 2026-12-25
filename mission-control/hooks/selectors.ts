@@ -352,7 +352,7 @@ export type PipeView = {
   waits?: string
   /** `another session`, where the card names one that is not this. */
   whose?: string
-  /** This session holds the run: it gets a card, any other run a row. */
+  /** This session holds the run: it gets a card, any other run two rows. */
   isOurs: boolean
 }
 
@@ -363,7 +363,9 @@ const PIPE_SKEW_MS = 60_000
 /** How old the card is, after "updated". A time ahead of the clock tells nothing, and would stay "now" until then. */
 export const pipeAge = (at: number, now: number): string => {
   if (at - now > PIPE_SKEW_MS) return 'at an unknown time'
-  const age = fmtAge(now - at)
+  // A run may lie stopped for days: "72h ago" is hard to read.
+  const days = Math.floor((now - at) / (24 * 60 * 60_000))
+  const age = days > 1 ? `${days}d` : fmtAge(now - at)
   return age === 'now' ? 'just now' : `${age} ago`
 }
 
@@ -373,22 +375,22 @@ export function pipeOf(run: PipeRun | null, now: number): PipeView | undefined {
   const { state, label, position, total, pending } = card
   const isOver = state === 'done' || state === 'abandoned'
   if (isOver && (now - card.at >= PIPE_OVER_MS || card.at - now > PIPE_SKEW_MS)) return undefined
-  const isAsked = card.isUnanswered === true && !isOver
+  const open = isOver ? undefined : card.gate
   const at = state === 'done' ? 'done' : state === 'abandoned' ? `ended at ${label}` : state === 'stopped' ? `stopped at ${label}` : label
   return {
     feature: card.feature,
-    now: `${at}${state === 'blocked' ? ', rejected by a hook' : isAsked ? ', no answer yet' : ''}`,
-    tone: state === 'blocked' ? 'bad' : isAsked ? 'ask' : 'plain',
+    now: `${at}${state === 'blocked' ? ', rejected by a hook' : open ? `, no answer yet${open === label ? '' : `: ${open}`}` : ''}`,
+    tone: state === 'blocked' ? 'bad' : open ? 'ask' : 'plain',
     place: position && total && !isOver ? `phase ${position} of ${total}` : undefined,
     age: pipeAge(card.at, now),
-    waits: pending ? `${pending} question${pending === 1 ? ' waits' : 's wait'} for the next stop` : undefined,
+    waits: pending && !isOver ? `${pending} question${pending === 1 ? ' waits' : 's wait'} for the next stop` : undefined,
     whose: card.session && !isOurs ? 'another session' : undefined,
     isOurs,
   }
 }
 
-/** The run in one row. A narrow place cuts the end, so what keeps it from being read wrongly goes first: whose it is, and how old. */
-export const pipeRow = (p: PipeView): string => [p.whose, p.age, p.now, p.feature].filter(Boolean).join(' · ')
+/** The second of the two rows of a run that gets no card. The first has its name and its age. */
+export const pipeRow = (p: PipeView): string => [p.whose, p.now].filter(Boolean).join(' · ')
 
 // --- the whole pane
 

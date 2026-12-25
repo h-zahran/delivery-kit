@@ -261,8 +261,12 @@ async function readPipe($: EngineInterface): Promise<PipeRun | null> {
 
 // The age as last drawn: an idle pane is not drawn again by itself, and an old age that stands still is a wrong one.
 let pipeAged = ''
+let pipeReads = 0
 async function refreshPipe($: EngineInterface): Promise<void> {
+  // The beat and /mission may read at once, and the folder may change between them: the last to begin counts.
+  const own = ++pipeReads
   const next = await readPipe($)
+  if (own !== pipeReads) return
   const age = next ? pipeAge(next.card.at, await $.clock.now()) : ''
   const isOld = age !== pipeAged
   pipeAged = age
@@ -2412,7 +2416,7 @@ export const register: Register = (on, options) => {
     )
 
     // ================= PIPELINE =================
-    // This session's run gets a card; any other run, and a short pane, one row.
+    // This session's run gets a card; any other run, and a short pane, two rows.
     const run = facts.pipe
     const PIPE_COLOR: Record<PipeTone, string> = { plain: C.fg, ask: C.warn, bad: C.bad }
     const isShort = (e.props.scroll?.bodyRows ?? SHORT_ROWS) < SHORT_ROWS
@@ -2445,16 +2449,22 @@ export const register: Register = (on, options) => {
           {cardBottom('pipe', C.frame)}
         </Box>
       ) : (
-        <Box key="pipe" flexDirection="row" width={cols}>
-          {line(
-            'pipe-row',
-            <Text>
-              <Text bold color={C.pace}>
-                {' '}PIPELINE{' '}
-              </Text>
-              <Text color={run.isOurs ? PIPE_COLOR[run.tone] : C.muted}>{pipeRow(run)}</Text>
-            </Text>,
-          )}
+        <Box key="pipe" flexDirection="column">
+          <Box key="pipe-run" flexDirection="row" width={cols}>
+            {line(
+              'pipe-run-t',
+              <Text>
+                <Text bold color={C.pace}>
+                  {' '}PIPELINE{' '}
+                </Text>
+                <Text color={C.fg2}>{run.feature}</Text>
+              </Text>,
+            )}
+            {fixed('pipe-run-r', <Text color={C.muted}>  {run.age} </Text>)}
+          </Box>
+          <Box key="pipe-now" flexDirection="row" width={cols}>
+            {line('pipe-now-t', <Text color={run.isOurs ? PIPE_COLOR[run.tone] : C.muted}> {pipeRow(run)}</Text>)}
+          </Box>
         </Box>
       ))
 

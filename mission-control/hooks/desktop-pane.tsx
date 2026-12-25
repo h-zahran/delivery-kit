@@ -21,7 +21,7 @@ import { crewWords } from './held'
 import type { Shown } from './held'
 import type { State } from './robots'
 import { sayOf } from './roles'
-import { helperOf, modelText, needText } from './selectors'
+import { helperOf, modelText, needText, pipeRow } from './selectors'
 import type { HelperView, Limit, PaneView, PipeTone, Plan } from './selectors'
 import { receipt } from './summary'
 import { callLabel, fromPlugin } from './plugins'
@@ -336,7 +336,7 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
           {grow(small(run.feature), 'pipe-run')}
           {figure(run.age, 'pipe-age')}
         </Box>
-        {note('pipe-now', capital([run.whose, run.now].filter(Boolean).join(' · ')))}
+        {note('pipe-now', capital(pipeRow(run)))}
       </Box>
     ))
 
