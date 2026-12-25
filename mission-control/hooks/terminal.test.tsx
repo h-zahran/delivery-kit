@@ -101,10 +101,20 @@ const linesOf = (n: Node | string, depth = 0): string[] => {
   return [`${pad}${n.type} ${propsOf(n)}`, ...(n.children ?? []).flatMap(c => linesOf(c, depth + 1))]
 }
 
-// `card` keeps one card of the pane, by its key, where a scene changes no other.
+const keyed = (n: Node | string, key: string): Node | undefined => {
+  if (typeof n === 'string') return undefined
+  if (n.props?.key === key) return n
+  for (const c of n.children ?? []) {
+    const hit = keyed(c, key)
+    if (hit) return hit
+  }
+  return undefined
+}
+
+// `card` keeps one card of the pane, or one helper's rows, by its key, where a scene changes no other.
 async function check(scene: string, ui: Drawing, card?: string): Promise<void> {
   const root = (await ui.drawn()) as Node
-  const part = card === undefined ? root : (root.children ?? []).find(c => typeof c !== 'string' && c.props?.key === card)
+  const part = card === undefined ? root : keyed(root, card)
   if (part === undefined) throw new Error(`the pane of "${scene}" has no card "${card}"`)
   const now = linesOf(await withClients(part, ui))
   const was = BASELINE[scene] ?? []
@@ -318,3 +328,456 @@ for (const [columns, rows] of [[100, 4], [30, 1]] as const) {
     await ui.unmount()
   })
 }
+
+// --- the branches the busy session does not reach: each scene fills a session of its own
+
+type Call = { ms?: number; error?: string; until?: Promise<void> }
+
+// The engine beneath the plugin, for one scene: what a call does, how a helper is
+// listed and what usage answers are the scene's to say. The home folder is a
+// made-up one. `figures` gives the usage at a minute of the session.
+async function ownSession($: Engine, on: On, figures?: (minute: number) => object) {
+  const clock = mock.clock(on)
+  await clock.set(START)
+  const listed = new Map<string, object>()
+  const how = new Map<string, Call>()
+  const left: { free: () => void; back: Promise<unknown> }[] = []
+  const step = { tokens: 20_000, stop: 'tool_use' }
+  let helpers = 0
+  let calls = 0
+  let turns = 0
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/pat' : undefined }))
+  on('session.start', () => ({ cwd: '/work/app' }))
+  if (figures) on('session.usage', () => ({ value: { startedAt: START, ...figures((clock.now() - START) / MIN) } as never }))
+  on('agent.list', () => ({ value: [...listed.values()] as never }))
+  on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: `ag-${++helpers}` }))
+  on('prompt.submit', ($, e) => ({ text: e.text }))
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  on('classic.PermissionRequest', () => ({}))
+  on('ui.toast', () => ({ value: undefined }))
+  on('session.compact', ($, e) => ({ messages: e.messages, tokensBefore: 160_000, tokensAfter: 18_000 }) as never)
+  on('session.send', ($, e) => (e.to === 'nobody' ? { isDelivered: false, reason: 'nobody by that name' } : { isDelivered: true }))
+  on('tool.call', async ($, e) => {
+    const { ms, error, until } = how.get(e.tool_use_id ?? '') ?? {}
+    if (ms) await clock.sleep(ms)
+    await until
+    return error ? { result: error, text: error, isError: true } : { result: 'ok' }
+  })
+  on('turn.step', async function* (_, e) {
+    const usage = { model: 'claude-opus-5-5', input_tokens: step.tokens, output_tokens: 10 }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: step.stop, usage } as never
+  })
+
+  const start = (args: object, o: Call): Promise<unknown> => {
+    const id = `c-${++calls}`
+    how.set(id, o)
+    return $.tool.call({ ...args, tool_use_id: id } as never)
+  }
+  const draw = async (target: ReturnType<typeof pane> | ReturnType<typeof band>, name: string, card?: string, press?: string) => {
+    const ui = await $.ui.mount(target as ReturnType<typeof pane>)
+    try {
+      if (press) await ui.press({ key: press })
+      await check(name, ui, card)
+    } finally {
+      await ui.unmount()
+    }
+  }
+  return {
+    clock,
+    // From here the plugin's own clock runs: the engine's list, the usage and who waits are read by it.
+    begin: () => $.session.start({ cwd: '/work/app', surface: 'terminal', isInteractive: true } as unknown as Args<'session.start'>),
+    ask: (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' } } as unknown as Args<'prompt.submit'>),
+    tick: (id: string, status: string, proof: string) => $.tool.call({ tool: 'mcp__mission-control__ask', id, status, proof } as never),
+    report: (args: object) => $.tool.call({ tool: 'mcp__mission-control__step', ...args } as never),
+    turn: () => $.turn.start({ text: 'go', turnId: 't-main' }),
+    spawn: (description: string, type = 'general-purpose', parentAgentId?: string) =>
+      $.agent.spawn({ ...spawnArgs(description, type), ...(parentAgentId ? { parentAgentId } : {}) }),
+    /** What the engine's list has for a helper from now on. */
+    say: (id: string, row: object) => void listed.set(id, { id, description: id, type: 'general-purpose', status: 'running', ...row }),
+    async call(args: object, o: Call = {}) {
+      const back = start(args, o)
+      await clock.settle()
+      await clock.advance(o.ms ?? 0)
+      await back
+    },
+    /** A call that is still out when the scene is drawn. */
+    async leave(args: object) {
+      let free = () => {}
+      const until = new Promise<void>(done => (free = done))
+      left.push({ free, back: start(args, { until }) })
+      await clock.settle()
+    },
+    /** Ends the calls still out: one cut by the end of its test would settle in the next test. */
+    async close() {
+      for (const one of left) one.free()
+      await Promise.all(left.map(one => one.back))
+    },
+    /** One answer of a loop's model. */
+    async think(agentId: string | undefined, o: { tokens?: number; stop?: string; effort?: string } = {}) {
+      Object.assign(step, { tokens: 20_000, stop: 'tool_use' }, o)
+      const one = $.turn.step({ turnId: 's', index: 0, model: 'claude-opus-5-5', messageCount: 1, effort: o.effort, agentId } as never)
+      for await (const _ of one) {
+        // No chunks: the step answers with its result alone.
+      }
+      await one.result
+    },
+    needsOk: (tool_name: string, agent_id?: string) => $.classic.PermissionRequest({ tool_name, tool_input: {}, ...(agent_id ? { agent_id } : {}) } as never),
+    send: (agentId: string | undefined, to: string, text: string) =>
+      $.session.send({ to, text, origin: { kind: 'model' }, ...(agentId ? { agentId } : {}) } as never),
+    compact: (trigger: string) => $.session.compact({ trigger, messages: [{ role: 'user', text: 'hello', toolUses: [] }] } as never),
+    /** A turn ends: a helper's, or main's. */
+    end: (agentId?: string, reason = 'answer') =>
+      $.turn.complete({
+        answer: reason === 'answer' ? 'it is done' : '',
+        durationMs: 1,
+        isAborted: reason === 'aborted',
+        turnId: agentId ? `e-${++turns}` : 't-main',
+        reason,
+        ...(agentId ? { agentId } : {}),
+      } as unknown as Args<'turn.complete'>),
+    /** Draws one card of the pane, after a press where one is named. */
+    pane: (name: string, card: string, press?: string) => draw(pane(46), `${name}: ${card}`, card, press),
+    band: (name: string, columns = 120) => draw(band(columns, 4), name),
+  }
+}
+type Own = Awaited<ReturnType<typeof ownSession>>
+
+function scene(name: string, fill: (s: Own) => Promise<void>, figures?: (minute: number) => object) {
+  test(`terminal baseline: ${name}`, ENGINE, async ($, on) => {
+    const s = await ownSession($, on, figures)
+    try {
+      await fill(s)
+    } finally {
+      await s.close()
+    }
+  })
+}
+
+// Several drawings of one session, in order. All are drawn before one fails the
+// test, so a single run prints each that changed.
+async function drawAll(...draws: (() => Promise<void>)[]) {
+  const failures: string[] = []
+  for (const draw of draws) await draw().catch((err: unknown) => failures.push(err instanceof Error ? err.message : String(err)))
+  if (failures.length > 0) throw new Error(failures.join('\n'))
+}
+
+const TODOS = ['read the code', 'write the form', 'test the form', 'write the docs', 'ship it']
+
+// Two todos of five done in two minutes each, one call still out, and a last call
+// that failed. Opened, MAIN lists the last 12 of its 14 calls.
+scene('main with a todo list, a failed call and its tool log', async s => {
+  await s.turn()
+  await s.think(undefined, { effort: 'high' })
+  for (const done of [0, 1, 2]) {
+    if (done) await s.clock.advance(2 * MIN)
+    const status = (i: number) => (i < done ? 'completed' : i === done ? 'in_progress' : 'pending')
+    await s.call({ tool: 'TodoWrite', todos: TODOS.map((content, i) => ({ content, activeForm: `now: ${content}`, status: status(i) })) })
+  }
+  for (let i = 1; i <= 8; i++) await s.call({ tool: 'Read', file_path: `/work/app/src/part-${i}.ts` })
+  await s.call({ tool: 'Edit', file_path: '/work/app/src/form.tsx' }, { ms: 2 * SEC })
+  await s.leave({ tool: 'Bash', command: 'npm run watch' })
+  await s.call({ tool: 'Bash', command: 'npm test' }, { ms: 3 * SEC, error: 'one test failed\nmore' })
+  await s.clock.advance(4 * SEC)
+  await s.pane('todos', 'main', 'x-main')
+})
+
+// A plan with no step names, so its note counts the helpers of the step at hand:
+// not the one before it, nor the one a helper started.
+scene('main at work on a step with helpers of its own', async s => {
+  await s.turn()
+  await s.report({ done: 0, total: 5 })
+  await s.clock.advance(2 * MIN)
+  await s.report({ done: 1 })
+  await s.spawn('read the code', 'Explore')
+  await s.clock.advance(2 * MIN)
+  await s.end('ag-1')
+  await s.report({ done: 2, note: 'Build it' })
+  await s.spawn('build the form')
+  await s.clock.advance(10 * SEC)
+  await s.spawn('build the page')
+  await s.spawn('build the menu')
+  await s.spawn('find the icons', 'Explore', 'ag-2')
+  await s.clock.advance(20 * SEC)
+  await s.end('ag-2')
+  await s.leave({ tool: 'Bash', command: 'npm run build' })
+  await s.clock.advance(12 * SEC)
+  await s.pane('at work', 'main')
+})
+
+// Eleven requests. The main turn was stopped, so all that was open then is late;
+// the last two came after it. Two closed at one moment, the first of them ticked last.
+// The first lines of the two long ones fill the column, or miss it by a cell.
+scene('late requests, in the pane and on the band', async s => {
+  await s.ask('write the release notes')
+  await s.ask('add a dark theme')
+  await s.ask('fix the login bug')
+  await s.turn()
+  await s.tick('a3', 'done', 'login works')
+  await s.clock.advance(MIN)
+  await s.tick('a2', 'dropped', 'the theme can wait')
+  await s.tick('a1', 'done', 'notes are in')
+  await s.ask('rename the settings page')
+  await s.ask('check the old links')
+  await s.ask('move all help pages over to a new folder, keep every old link alive and say which are gone')
+  await s.clock.advance(61 * MIN)
+  await s.ask('try the new font')
+  await s.tick('a7', 'partial', 'only the headings')
+  await s.ask('make the search box find all words with an accent')
+  await s.clock.advance(5 * MIN)
+  await s.ask('sort the menu')
+  await s.spawn('scan docs', 'Explore')
+  await s.clock.advance(9 * SEC)
+  await s.end('ag-1')
+  await s.end(undefined, 'aborted')
+  await s.clock.advance(MIN)
+  await s.ask('one more thing: the logo')
+  await s.ask('sum up the week')
+  await s.tick('a11', 'partial', 'five days of seven')
+  await s.clock.advance(10 * SEC)
+  await drawAll(
+    () => s.pane('late', 'asks'),
+    () => s.band('late: band'),
+  )
+})
+
+const at = (minutes: number) => new Date(START + minutes * MIN).toISOString()
+
+// The five hours run out in nine minutes and the week in under an hour, both before
+// their reset; part of the cost is a guess, and the context was compacted twice.
+// The band loses the context first, then the forecast, then the counts.
+scene(
+  'limits that run out before their reset, in the pane and on the band',
+  async s => {
+    await s.begin()
+    await s.spawn('scan docs', 'Explore')
+    await s.clock.advance(MIN)
+    await s.compact('manual')
+    await s.clock.advance(3 * MIN)
+    await s.compact('auto')
+    await s.clock.advance(2 * MIN)
+    await drawAll(
+      () => s.pane('limits', 'hdr'),
+      ...[120, 80, 60, 50].map(columns => () => s.band(`limits: band ${columns}`, columns)),
+    )
+  },
+  minute => ({
+    context: { window: 200_000, percent: 64, tokens: 128_000 },
+    rateLimits: [
+      { kind: 'five_hour', percentUsed: 40 + 4 * minute, resetsAt: at(200) },
+      { kind: 'seven_day', percentUsed: 70 + 0.5 * minute, resetsAt: at(76 * 60) },
+    ],
+    cost: { usd: 1 + 0.2 * minute, hasUnknownPrice: true },
+  }),
+)
+
+scene(
+  'a limit that resets before it runs out and no spend, in the pane and on the band',
+  async s => {
+    await s.begin()
+    await s.spawn('scan docs', 'Explore')
+    await s.clock.advance(6 * MIN)
+    await drawAll(
+      () => s.pane('rest', 'hdr'),
+      () => s.band('rest: band'),
+    )
+  },
+  minute => ({
+    context: { window: 200_000, percent: 88, tokens: 176_000 },
+    rateLimits: [{ kind: 'five_hour', percentUsed: 60 + 3 * minute, resetsAt: at(10) }],
+    cost: { usd: 2 },
+  }),
+)
+
+scene(
+  'a cost too young for a burn rate',
+  async s => {
+    await s.begin()
+    await s.turn()
+    await s.clock.advance(10 * SEC)
+    await s.pane('young', 'hdr')
+  },
+  () => ({ context: { window: 200_000, percent: 12, tokens: 24_000 }, rateLimits: [], cost: { usd: 0.5 } }),
+)
+
+// Seven open helpers, one more than there are full cards. The oldest needs an OK
+// while the engine calls it waiting; the next, which has no role, is only waiting.
+// Of the rest, one has no role and gave no total, one was started by it and is short
+// of room, one is at work, one failed its last call, and one more needs an OK.
+// An eighth helper then makes a line of the waiting one.
+scene('seven open helpers, one opened, and an eighth', async s => {
+  await s.begin()
+  const crew = [
+    ['find the config', 'Explore'], ['task two'], ['task three', 'general-purpose', 'ag-1'], ['review the diff', 'general-purpose', 'ag-3'],
+    ['fix the login page'], ['plan the move', 'Plan'], ['build the form'],
+  ] as const
+  for (const [description, type, parent] of crew) {
+    await s.spawn(description, type, parent)
+    await s.clock.advance(7 * SEC)
+  }
+  await s.leave({ tool: 'Bash', command: 'cat ~/.npmrc', agentId: 'ag-1' })
+  await s.needsOk('Bash', 'ag-1')
+  s.say('ag-1', { status: 'waiting' })
+  s.say('ag-2', { status: 'waiting' })
+  await s.report({ done: 2, note: 'Reading on', agentId: 'ag-3' })
+  s.say('ag-4', { contextWindowSize: 200_000, cost: { usd: 0.42 } })
+  await s.think('ag-4', { tokens: 180_000, effort: 'high' })
+  await s.call({ tool: 'Read', file_path: '/work/app/move.md', agentId: 'ag-6' }, { ms: 2 * SEC })
+  await s.call({ tool: 'WebSearch', query: 'move a page', agentId: 'ag-6' }, { ms: 3 * SEC, error: 'no network' })
+  await s.clock.advance(6 * SEC)
+  await s.call({ tool: 'Read', file_path: '/work/app/login.ts', agentId: 'ag-5' }, { ms: 4 * SEC })
+  await s.call({ tool: 'Bash', command: 'npm test', agentId: 'ag-5' }, { error: 'one test failed' })
+  await s.leave({ tool: 'Grep', pattern: 'password', agentId: 'ag-5' })
+  await s.leave({ tool: 'Write', file_path: '/work/app/form.tsx', agentId: 'ag-7' })
+  await s.needsOk('Write', 'ag-7')
+  await s.clock.advance(3 * SEC)
+  await drawAll(
+    () => s.pane('crowd', 'run', 'x-ag-5'),
+    async () => {
+      await s.spawn('test the menu')
+      await s.pane('crowd of eight', 'ag-2')
+    },
+  )
+})
+
+// Eight helpers that ended: six well, one cut off, one stopped. Shut, DONE has five
+// lines; opened, all; beside a helper at work, three.
+scene('eight helpers done, folded, all shown, and beside one at work', async s => {
+  for (let i = 1; i <= 8; i++) {
+    const id = `ag-${i}`
+    await s.spawn(`test part ${i} of it`)
+    await s.clock.advance(i * SEC)
+    if (i === 6 || i === 7) s.say(id, { status: 'completed', cost: { usd: i === 6 ? 0.25 : 12.34 } })
+    if (i === 6 || i === 7) await s.think(id, { stop: i === 6 ? 'max_tokens' : 'end_turn' })
+    await s.end(id, i === 6 ? 'error' : i === 8 ? 'aborted' : 'answer')
+  }
+  await drawAll(
+    () => s.pane('many', 'done'),
+    () => s.pane('many, all', 'done', 'fold-done'),
+    async () => {
+      await s.spawn('scan docs', 'Explore')
+      await s.pane('many, one open', 'done', 'fold-done')
+    },
+  )
+})
+
+// Calls of every kind, by main and two helpers: slow, failed and still out, more
+// than ACTIVITY has rows for. One file has two editors, one folder was only read,
+// and one file lies in the home folder. FILES fills its eight lines beside an open
+// helper, and its sixteen once none is left: with one line more it would open a
+// folder, with one less it would shut one.
+scene('calls of every kind, and the files before and after the helpers end', async s => {
+  const app = (path: string) => ({ file_path: `/work/app/${path}` })
+  await s.begin()
+  await s.turn()
+  await s.spawn('scan docs', 'Explore')
+  await s.spawn('build the form')
+  await s.call({ tool: 'Read', file_path: '/home/pat/notes/plan.md' })
+  await s.call({ tool: 'Edit', ...app('src/login.ts') })
+  await s.call({ tool: 'Bash', command: 'npm run lint' }, { ms: SEC, error: 'lint failed' })
+  await s.call({ tool: 'Bash', command: 'npm run build' }, { ms: 40 * SEC })
+  await s.call({ tool: 'Read', ...app('docs/api.md'), agentId: 'ag-1' }, { ms: 2 * SEC })
+  for (const page of ['guide', 'faq', 'setup']) await s.call({ tool: 'Read', ...app(`docs/${page}.md`), agentId: 'ag-1' })
+  await s.call({ tool: 'WebFetch', url: 'https://example.com/form' }, { ms: 8 * SEC })
+  await s.call({ tool: 'mcp__tracker__list_issues' }, { ms: 3 * SEC })
+  for (const part of ['login', 'form']) await s.call({ tool: 'Read', ...app(`tests/${part}.test.ts`), agentId: 'ag-2' })
+  await s.clock.advance(MIN)
+  await s.call({ tool: 'Write', ...app('src/form/input.tsx') })
+  await s.call({ tool: 'Read', ...app('src/form/field.tsx') })
+  await s.call({ tool: 'Edit', ...app('src/login.ts'), agentId: 'ag-2' })
+  await s.call({ tool: 'Edit', ...app('src/never.ts') }, { error: 'no such file' })
+  await s.call({ tool: 'Skill', skill: 'tidy' })
+  await s.call({ tool: 'WebSearch', query: 'form labels' }, { error: 'no network' })
+  await s.leave({ tool: 'Bash', command: 'npm run watch' })
+  await s.clock.advance(4 * SEC)
+  await s.leave({ tool: 'PowerShell', command: 'Get-Item form', agentId: 'ag-2' })
+  await s.clock.advance(4 * SEC)
+  await s.leave({ tool: 'Grep', pattern: 'label', agentId: 'ag-1' })
+  await s.clock.advance(4 * SEC)
+  await drawAll(
+    () => s.pane('calls', 'activity'),
+    () => s.pane('calls', 'tree'),
+    async () => {
+      for (const id of ['ag-1', 'ag-2']) await s.end(id)
+      await s.call({ tool: 'Read', ...app('docs/intro.md') })
+      await s.pane('calls over', 'tree')
+    },
+  )
+})
+
+// Ten messages, and one that reached nobody. The card has eight rows, and today it
+// keeps the oldest eight.
+scene('messages between helpers', async s => {
+  await s.spawn('scan docs', 'Explore')
+  await s.spawn('build the form')
+  await s.send(undefined, 'ag-1', 'start with the guide')
+  await s.clock.advance(61 * MIN)
+  await s.send('ag-1', 'team-lead', 'the guide names three forms, and each of them has fields the page never shows')
+  await s.clock.advance(4 * MIN)
+  await s.send('ag-1', 'ag-2', 'use the second form')
+  await s.send('ag-2', 'nobody', 'is anyone there')
+  for (let i = 4; i <= 10; i++) {
+    await s.clock.advance(i * SEC)
+    await s.send('ag-2', 'tester', `part ${i} is ready`)
+  }
+  await s.pane('messages', 'msgs')
+})
+
+// Two helpers one after the other, 20 s apart, so together no faster than one, and
+// a main turn that was stopped with one request open. `rests`: the second is idle.
+async function oneByOne(s: Own, rests = false) {
+  await s.ask('fix the login bug')
+  await s.turn()
+  await s.spawn('scan docs', 'Explore')
+  await s.clock.advance(MIN)
+  await s.end('ag-1')
+  await s.clock.advance(20 * SEC)
+  await s.spawn('build the form')
+  await s.call({ tool: 'Bash', command: 'npm test', agentId: 'ag-2' }, { ms: 50 * SEC })
+  if (rests) s.say('ag-2', { status: 'idle' })
+  await s.end('ag-2')
+  await s.end(undefined, 'aborted')
+  await s.clock.advance(30 * SEC)
+}
+
+scene('a batch of two that did not overlap, in the pane and on the band', async s => {
+  await oneByOne(s)
+  await drawAll(
+    () => s.pane('one by one', 'batch'),
+    () => s.band('one by one: band'),
+  )
+})
+
+scene('the band after a batch with one helper at rest', async s => {
+  await oneByOne(s, true)
+  await s.band('one rests: band')
+})
+
+// Main asks for an OK. `beside`: a helper does too; else the one helper is done.
+async function asking(s: Own, beside: boolean) {
+  await s.begin()
+  await s.turn()
+  await s.spawn('build the form')
+  await s.clock.advance(5 * SEC)
+  if (!beside) await s.end('ag-1')
+  await s.leave({ tool: 'Bash', command: 'git push' })
+  await s.needsOk('Bash')
+  if (beside) {
+    await s.leave({ tool: 'Write', file_path: '/work/app/form.tsx', agentId: 'ag-1' })
+    await s.needsOk('Write', 'ag-1')
+  }
+  await s.clock.advance(12 * SEC)
+}
+
+scene('main and a helper need an OK, in the pane and on the band', async s => {
+  await asking(s, true)
+  await drawAll(
+    () => s.pane('two need an OK', 'run'),
+    () => s.band('two need an OK: band'),
+  )
+})
+
+scene('the band while main alone needs an OK', async s => {
+  await asking(s, false)
+  await s.band('main needs an OK: band')
+})
