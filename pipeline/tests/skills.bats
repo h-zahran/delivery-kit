@@ -174,6 +174,40 @@ TEXT
   [ "$n" -ge 11 ] || { echo "only $n field names were read from step 3: $names"; false; }
 }
 
+# Step 4 takes the open question from board's gate, and used to judge gates
+# by a rule of its own beside the script's. Each word it names is one board
+# answers with, produced here, and each one board can answer with is named.
+@test "the status skill reads the open question from board's gate, and names every one" {
+  local s row ph entry want
+  s="$(span "$STATUS" '^4[.] ' '^5[.] ')" || return 1
+  pins_in "$s" 'status step 4' <<'PINS'
+Otherwise read `gate` in step 3's object, which the script judges from this same file, older shapes included: never judge `gates` yourself. It names the question the run is parked at: `clarify` at C; `implementer`, then `review` (commits or pauses), at G; `commit` at K; `push` at L; `release` at O. It says that no answer is recorded, not that the question is on a screen now. A `gate` of null names no question.
+- L, when `gate` is null: `gates.L` holds the push answer, or only a record of stale `commits` entries removed, which is not that answer: L asks then. Where the entry does not show which it is, say so rather than guess.
+- O, when its entry records `ran` and O is not completed: the release command may have run, so a re-entry asks before it runs again.
+PINS
+  absent_in "$s" 'status step 4' <<'OLD'
+parked at that gate when `gates` records no answer
+waiting when `gates.K.answer` is absent
+OLD
+  cd "$BATS_TEST_TMPDIR"
+  bash "$PROG" init 001-demo b main web > /dev/null
+  while IFS='|' read -r ph entry want; do
+    jq --arg p "$ph" --argjson e "$entry" '.current_phase = $p | .gates = (if $e == null then {} else {($p): $e} end)
+      | .config.releaseCommand = "make release"' .delivery-kit/runs/001-demo/progress.json > t.json
+    mv t.json .delivery-kit/runs/001-demo/progress.json
+    row="$(bash "$PROG" board 001-demo | jq -r .gate)"
+    [ "$row" = "$want" ] || { echo "at $ph board says $row, not $want"; false; }
+    [[ $s == *"\`$want\`"*" at $ph"[\;.]* ]] || { echo "step 4 does not name $want at $ph"; false; }
+  done <<'ROWS'
+C|null|clarify
+G|null|implementer
+G|{"answer":"claude"}|review
+K|{"list":true}|commit
+L|null|push
+O|null|release
+ROWS
+}
+
 # What step 3 tells a session to do about this run's own lock, done: the
 # run's own live lock refuses its resume, and the lock-release the skill
 # names frees it, so the resume then takes the lock.

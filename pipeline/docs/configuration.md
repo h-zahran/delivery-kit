@@ -441,7 +441,8 @@ way, so the Base branch, Trailers and Test command lines name their layer too.
 ## The state directory
 
 Everything the pipeline writes lives under `.delivery-kit/` — one run
-directory per feature, plus a lock file. On the first run in a
+directory per feature, a lock file, and [the run's card](#the-runs-card).
+On the first run in a
 repository, pre-flight checks whether `.delivery-kit/` is ignored and,
 if not, offers to append the one line to `.gitignore`, showing exactly
 what it will write. Declining is fine; the files show up as untracked.
@@ -455,6 +456,53 @@ link there would take the run's state and lock wherever it points.
 Pre-flight, and every `progress.sh` command that may write there, stop on
 one and name it. A link you made and did not commit is yours, and a tracked
 regular state file inside a real folder goes to the tracked-state check.
+
+## The run's card
+
+`.delivery-kit/cards/pipeline.json` says how the run stands, in one small
+file, for a program that shows it to you. `progress.sh` writes it after each
+command that changes the run: a phase that starts or ends, an answer, a
+commit, the lock taken or released. The run itself never reads it, and you
+can delete it at any time.
+
+It is written only where git ignores the whole `.delivery-kit/cards/` folder.
+With that folder not ignored, or a file in it tracked, or outside a git
+repository, or with a link on the way to it, there is no card. A card
+that cannot be written changes nothing else: the command answers as it does
+without one, and the last card stays.
+
+| Field | What it holds |
+|---|---|
+| `v` | `1`, the version of this table |
+| `session` | The session that holds the repository lock, or held it when the run let it go. Absent when the lock names none, or a name that is not letters, digits and `._:-`, 128 at most |
+| `feature` | The run |
+| `at` | When this card was written, in UTC: the last recorded change |
+| `phase`, `label` | The current phase's letter and its name, as [the phase reference](phases.md#the-letters) gives them |
+| `position`, `total` | Which of the twenty phases it is: `10` of `20` at H. `0` at pre-flight, `20` once done. A phase's number, never how much of the work is done |
+| `state` | `recorded`, `at-gate`, `blocked`, `stopped`, `done` or `abandoned`; see below |
+| `gate` | The question with no recorded answer: `clarify`, `implementer`, `review`, `commit`, `push` or `release`. Absent when the state file shows none |
+| `pending` | How many [questions that wait](phases.md#questions-that-wait) are open. Absent when the queue cannot be read |
+
+The first `state` that fits is the one written. `abandoned`: you ended the
+run. `done`: it reached DONE. `blocked`: the current phase recorded a commit
+that a hook rejected. `stopped`: no run holds the lock, so a resume is what
+moves it on. `at-gate`: `gate` names a question. `recorded`: none of these.
+
+What a reader must not take it for:
+
+- **Old news looks the same as fresh news.** A session that crashed leaves
+  its last card behind, so show the age of `at`, and never "working now".
+- **`at-gate` is not a question on your screen.** K builds its list before it
+  asks, and `--auto` answers K and L by itself. It says that no answer is
+  recorded yet.
+- **`pending` is not a stop.** Those questions wait for the run's next stop.
+- **A missing field means "not known",** and a later pipeline may add fields
+  and values: skip what you do not know.
+
+There is one card for the repository, as there is one lock. A run that does
+not hold the lock never replaces the holder's card, and with no lock a run
+leaves the card of another run that is still open. The card holds no text of
+a question, a task, a commit or a hook.
 
 ## Values from a tracked file
 

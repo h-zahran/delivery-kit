@@ -2,6 +2,33 @@
 
 All notable changes to the `pipeline` plugin.
 
+## [Unreleased]
+
+### Added
+
+- **A run leaves a card that says how it stands.**
+  `.delivery-kit/cards/pipeline.json` holds the phase and its name, which of
+  the twenty it is, whether the run is at a question, blocked, stopped, done
+  or abandoned, how many questions wait, and when that was recorded.
+  `progress.sh` writes it after each command that changes the run, so a
+  program can show a run without a command and without a copy of the
+  pipeline's rules. It is written only where git ignores its place, it holds
+  no text of a question, a task, a commit or a hook, and a card that cannot
+  be written changes nothing else. `docs/configuration.md`, "The run's card",
+  is its contract.
+- **`progress.sh board` names the question a run is at.** Its new `gate`
+  field is `clarify`, `implementer`, `review`, `commit`, `push`, `release` or
+  null, and the card carries the same answer.
+
+### Changed
+
+- **`pipeline:status` takes that question from `board`.** It used to judge
+  the state file's gates by rules of its own. Two of its answers were wrong:
+  it called a run at O parked where no release command is set, though O then
+  asks nothing, and a completed G with no review answer a run that waits for
+  one. It also says now that a release interrupted midway is asked about
+  again before it runs.
+
 ## [1.13.3] - 2026-11-09
 
 ### Added

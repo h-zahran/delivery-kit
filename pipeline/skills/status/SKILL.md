@@ -56,22 +56,24 @@ and never advances a phase — it reports.
    the stop: a commit a hook rejected, with the hook's output — in H the entry names the
    piece, in a later phase the rejected paths. Report it, with what it names,
    and look no further. The record of failures waved through at J, which
-   `gates.J` also holds, is not such an entry. Otherwise match
-   `current_phase` to one bullet. A `gates.G` that is a plain string, from an
-   older pipeline, is the implementer answer alone, with no `reviewMode`.
-   - C or O: parked at that gate when `gates` records no answer for it.
-   - G: waiting for the implementer question when `gates.G` holds no
-     answer; for the review question (commits or pauses) when G's answer is
-     `claude` and `gates.G.reviewMode` is absent.
-   - K: waiting when `gates.K.answer` is absent — K records its flow choice
-     (`gates.K.list`), and any path outside the feature, before its answer.
-     A `gates.K` that is a plain string is the answer. An answer of `auto`
-     stands only on a re-entry (`--resume`, `--from`, or a resume chosen at
-     the prompt) that also passes `--auto`; on one without it K asks again.
-     The file cannot show which the next re-entry will be; say both.
-   - L: waiting unless `gates.L` holds the push answer; a record of stale
-     `commits` entries removed is not that answer. Where the entry does not
-     show which it is, say so rather than guess.
+   `gates.J` also holds, is not such an entry. Otherwise read `gate` in
+   step 3's object, which the script judges from this same file, older
+   shapes included: never judge `gates` yourself. It names the question the
+   run is parked at: `clarify` at C; `implementer`, then `review` (commits
+   or pauses), at G; `commit` at K; `push` at L; `release` at O. It says
+   that no answer is recorded, not that the question is on a screen now. A
+   `gate` of null names no question. Then match `current_phase` to one
+   bullet, for what `gate` cannot say.
+   - K, with a recorded answer of `auto`: it stands only on a re-entry
+     (`--resume`, `--from`, or a resume chosen at the prompt) that also
+     passes `--auto`; on one without it K asks again. The file cannot show
+     which the next re-entry will be; say both.
+   - L, when `gate` is null: `gates.L` holds the push answer, or only a
+     record of stale `commits` entries removed, which is not that answer: L
+     asks then. Where the entry does not show which it is, say so rather
+     than guess.
+   - O, when its entry records `ran` and O is not completed: the release
+     command may have run, so a re-entry asks before it runs again.
    - H, when G's implementer answer is `handoff`: most likely parked for the
      implementer's report: resume with `/pipeline --resume` and point the
      session at the report file. The file cannot show whether that report
@@ -80,8 +82,8 @@ and never advances a phase — it reports.
      the run stops before each piece's commit, so it is most likely waiting
      at a pause. Name the pause answers recorded under `gates.H.pauses`, and
      say that the file records answers, not a pause that is showing now.
-   - Any phase no bullet above matches, DONE excepted (see step 5): no gate
-     or pause is recorded as waiting. The run may have stopped mid-phase, or
+   - `gate` is null and no bullet above matches, DONE excepted (see step
+     5): no gate or pause is recorded as waiting. The run may have stopped mid-phase, or
      at a question the file records only once it is answered — a cap breach,
      a tracked state file, a missing tool — and resuming re-enters the phase
      and asks that question again. Say that you cannot tell which.

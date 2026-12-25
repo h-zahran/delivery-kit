@@ -302,8 +302,10 @@ Settings go in a `pipeline` block in `.delivery-kit.json`:
 The full key reference is [docs/configuration.md](docs/configuration.md).
 
 Everything the pipeline writes lives under `.delivery-kit/` — one directory per
-run, plus a lock file. On the first run it offers to add that one line to your
-`.gitignore`, showing exactly what it will write. Declining is fine.
+run, a lock file, and a small card that says how the run stands
+([what it holds](docs/configuration.md#the-runs-card)). On the first run it
+offers to add that one line to your `.gitignore`, showing exactly what it will
+write. Declining is fine: the run works the same, without the card.
 
 ## Troubleshooting
 
