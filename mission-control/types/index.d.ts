@@ -1,5 +1,8 @@
-/** A usage sample (mirrors hooks/forecast.ts). */
-export type Sample = { at: number; costUsd: number; fiveHour?: number; sevenDay?: number }
+/** What the engine says something cost so far, its own estimate (mirrors hooks/cost.ts). */
+export type Cost = { usd: number; isGuess?: true }
+
+/** A usage sample (mirrors hooks/forecast.ts). A figure the engine did not give is absent. */
+export type Sample = { at: number; costUsd?: number; fiveHour?: number; sevenDay?: number }
 
 /** What an agent reported through the step tool (mirrors hooks/progress.ts). */
 export type Progress = { done: number; total?: number; note?: string; steps?: string[]; at: number; since?: number }
@@ -75,11 +78,14 @@ export type AgentRun = {
   lastStop?: string
   startedAt: number
   endedAt?: number
+  /** Input tokens of its last model step; 0 before the first. */
   ctxTokens: number
-  ctxMax: number
-  /** Context fill in percent, one per model step, the last 10. */
+  /** Its model's context window, as the engine's list gives it; absent on an engine that does not (2.1.311). */
+  ctxWindow?: number
+  /** Context fill in percent, one per model step while the window is known, the last 10. */
   ctxHist: number[]
-  costUsd: number
+  /** Its running total, as the engine's list gives it; absent on an engine that does not (2.1.311). */
+  cost?: Cost
   toolCount: number
   tools: ToolRow[]
   /** When a permission ask for it began; absent when nothing waits. */
@@ -129,10 +135,12 @@ export type FileTouch = {
 
 export type Usage = {
   startedAt: number
-  ctxPercent: number
+  /** Absent before the first answer, and after a compaction until the next one. */
+  ctxPercent?: number
   /** Tokens in the main context window. */
   ctxTokens?: number
-  costUsd: number
+  /** Absent only where the host keeps no cost ledger. */
+  cost?: Cost
   fiveHour?: number
   sevenDay?: number
   /** ISO times the windows reset. */

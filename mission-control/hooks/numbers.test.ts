@@ -220,10 +220,10 @@ test('S20: tracks of agents no longer listed are dropped, main stays', async () 
 
 test('F10: an idle helper ends at its last activity, so a later helper starts a new batch', async () => {
   const idle = {
-    id: 'a', status: 'idle' as const, startedAt: 0, costUsd: 0.1, toolCount: 1,
+    id: 'a', status: 'idle' as const, startedAt: 0, cost: { usd: 0.1 }, toolCount: 1,
     tools: [{ startedAt: 10_000, endedAt: 120_000 }],
   }
-  const later = { id: 'b', status: 'done' as const, startedAt: 2 * HOUR, endedAt: 2 * HOUR + 60_000, costUsd: 0.2, toolCount: 1 }
+  const later = { id: 'b', status: 'done' as const, startedAt: 2 * HOUR, endedAt: 2 * HOUR + 60_000, cost: { usd: 0.2 }, toolCount: 1 }
   const now = 2 * HOUR + 61_000
   const bs = batchesOf([idle, later], now)
   expect(bs.map(b => b.ids)).toEqual([['a'], ['b']])
@@ -237,10 +237,10 @@ test('F10: an idle helper ends at its last activity, so a later helper starts a 
 })
 
 test('F10: an idle helper with no tools ends where it started; a running one stays open', async () => {
-  const idle = { id: 'a', status: 'idle' as const, startedAt: 5_000, costUsd: 0, toolCount: 0 }
+  const idle = { id: 'a', status: 'idle' as const, startedAt: 5_000, toolCount: 0 }
   const [b] = batchesOf([idle], HOUR)
   expect(b?.endedAt).toBe(5_000)
-  const run = { id: 'r', status: 'running' as const, startedAt: 5_000, costUsd: 0, toolCount: 0 }
+  const run = { id: 'r', status: 'running' as const, startedAt: 5_000, toolCount: 0 }
   expect(batchesOf([run], HOUR)[0]?.endedAt).toBeUndefined()
 })
 

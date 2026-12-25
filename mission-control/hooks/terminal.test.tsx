@@ -128,10 +128,29 @@ type Engine = Parameters<TestBody>[0]
 
 // One session with something in every card: a plan, a request ticked and one
 // open, files, a failed call, and four helpers: working, reporting its steps,
-// done, and failed.
-async function busySession($: Engine, on: On) {
+// done, and failed. `hasFigures` adds what the engine knows of cost, context and
+// limits; without it every such figure is unknown.
+async function busySession($: Engine, on: On, hasFigures = false) {
   const clock = mock.clock(on)
   await clock.set(START)
+  if (hasFigures) {
+    on('session.start', () => ({ cwd: '/work/app' }))
+    on('session.usage', () => ({
+      value: {
+        startedAt: START,
+        context: { window: 200_000, percent: 12, tokens: 24_000 },
+        rateLimits: [{ kind: 'five_hour', percentUsed: 40, resetsAt: new Date(START + 90 * MIN).toISOString() }],
+        cost: { usd: 1 + (clock.now() - START) / (100 * SEC) },
+      },
+    }))
+    // Two of the four: the engine drops a helper that ended, and the pane keeps what it last said.
+    on('agent.list', () => ({
+      value: [
+        { id: 'ag-1', description: 'scan docs', type: 'Explore', status: 'running', contextWindowSize: 1_000_000, cost: { usd: 0.36 } },
+        { id: 'ag-2', description: 'build the form', type: 'general-purpose', status: 'running', contextWindowSize: 200_000, cost: { usd: 0.1, hasUnknownPrice: true } },
+      ] as never,
+    }))
+  }
   let n = 0
   on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: `ag-${++n}` }))
   on('tool.call', ($, e) => (e.tool === 'Bash' ? { result: 'boom: no such file\nmore', isError: true } : { result: 'ok' }))
@@ -151,6 +170,7 @@ async function busySession($: Engine, on: On) {
     } as never
   })
 
+  if (hasFigures) await $.session.start({ cwd: '/work/app', surface: 'terminal', isInteractive: true } as unknown as Args<'session.start'>)
   await $.prompt.submit({ text: 'fix the login bug on the settings page', origin: { kind: 'composer' } } as unknown as Args<'prompt.submit'>)
   await $.prompt.submit({ text: 'then write the docs', origin: { kind: 'composer' } } as unknown as Args<'prompt.submit'>)
   await $.tool.call({ tool: 'mcp__mission-control__ask', id: 'a1', status: 'done', proof: 'login works, tests pass' } as never)
@@ -197,6 +217,22 @@ for (const columns of [46, 70]) {
     await ui.unmount()
   })
 }
+
+for (const card of ['hdr', 'run']) {
+  test(`terminal baseline: the figures the engine knows, the ${card} card`, ENGINE, async ($, on) => {
+    await busySession($, on, true)
+    const ui = await $.ui.mount(pane(46))
+    await check(`figures: ${card}`, ui, card)
+    await ui.unmount()
+  })
+}
+
+test('terminal baseline: the band with the figures the engine knows', ENGINE, async ($, on) => {
+  await busySession($, on, true)
+  const ui = await $.ui.mount(band(120, 4))
+  await check('figures: band', ui)
+  await ui.unmount()
+})
 
 for (const [what, id] of [['finished', 'ag-3'], ['failed', 'ag-4']] as const) {
   test(`terminal baseline: a ${what} helper, opened`, ENGINE, async ($, on) => {

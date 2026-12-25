@@ -12,9 +12,27 @@ All notable changes to the `mission-control` plugin.
   Nothing changes for anyone who did not ask. Claude Code 2.1.311 does not tell
   the mod about the choice, so there they move as before. The small dot beside a
   running timer still blinks once a second.
+- **No zero stands for a figure nobody knows.** Before the first answer, and
+  after a compaction, the pane said the context was `0%` full; now it says
+  `ctx unknown`, with no bar. The burn says `burn unknown` until there is a
+  minute of history. A batch with a helper of unknown cost shows no total, and
+  one that took no time no longer claims a speed-up of `1.0×`. "Runs out in"
+  shows only when the time of the reset is known.
+- **After `/clear` the burn starts over.** It went on counting the money of the
+  session before.
+- **Money spent by a step that failed is counted.** A helper's step with no
+  token counts used to add nothing.
 
 ### Changed
 
+- **Costs and context sizes come from Claude Code, no longer from tables in the
+  mod.** The tables held prices and sizes by hand, so they went out of date with
+  each new model. A cost now reads `~$1.20`, as it is an estimate, and
+  `~$1.20?` when one model in it has no known price.
+- **On Claude Code 2.1.311 a helper's cost is gone**: a dash stands in its
+  place, and its context shows tokens (`ctx 84k`) without a percent. That
+  version does not tell the mod either figure, and what stood there was a guess.
+  Newer versions, 2.1.346 and up, show both.
 - **Tested on two versions of Claude Code**: 2.1.311, as before, and 2.1.358.
 
 ## [0.9.8] - 2026-11-07

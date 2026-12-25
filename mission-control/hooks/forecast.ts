@@ -1,7 +1,15 @@
 // forecast.ts — pure usage-history helpers for the side pane.
 // No imports, no Node APIs, no Date.now(): `now` is always passed in.
 
-export type Sample = { at: number; costUsd: number; fiveHour?: number; sevenDay?: number };
+/** One reading. A figure the engine did not give is absent, never 0. */
+export type Sample = { at: number; costUsd?: number; fiveHour?: number; sevenDay?: number };
+
+/** The readings that hold a cost. */
+const priced = (hist: Sample[]): { at: number; costUsd: number }[] =>
+  hist.filter((s): s is Sample & { costUsd: number } => s.costUsd !== undefined);
+
+/** The history without its costs, for a session whose total started over. The limits are the account's and go on. */
+export const dropCosts = (hist: Sample[]): Sample[] => hist.map(({ costUsd: _, ...rest }) => rest);
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -14,14 +22,14 @@ export const PCT_EPS = 1; // percentage-point change in fiveHour / sevenDay
 export const MIN_SPAN_MS = 5 * MIN;
 export const MIN_RISE = 2;
 
-function pctChanged(a: number | undefined, b: number | undefined): boolean {
+function hasMoved(a: number | undefined, b: number | undefined, eps: number): boolean {
   if (a === undefined || b === undefined) return a !== b;
-  return Math.abs(a - b) >= PCT_EPS;
+  return Math.abs(a - b) >= eps;
 }
 
 /**
  * Append `s` if ≥ minGapMs (default 30 s) since the last sample, or if a value
- * changed meaningfully (cost ±$0.05, either percent ±1 pt, or a percent
+ * changed meaningfully (cost ±$0.05, either percent ±1 pt, or one of them
  * appearing/disappearing). Samples older than the last one are ignored.
  * Returns a new array when appending, otherwise the same `hist` reference.
  * Kept by age: samples more than `maxAgeMs` (default 30 min, the sparkline's
@@ -41,9 +49,9 @@ export function pushSample(
     if (s.at < last.at) return hist;
     const gapOk = s.at - last.at >= minGapMs;
     const changed =
-      Math.abs(s.costUsd - last.costUsd) >= COST_EPS ||
-      pctChanged(last.fiveHour, s.fiveHour) ||
-      pctChanged(last.sevenDay, s.sevenDay);
+      hasMoved(last.costUsd, s.costUsd, COST_EPS) ||
+      hasMoved(last.fiveHour, s.fiveHour, PCT_EPS) ||
+      hasMoved(last.sevenDay, s.sevenDay, PCT_EPS);
     if (!gapOk && !changed) return hist;
   }
   const next = hist.concat([s]);
@@ -57,11 +65,12 @@ const LEVELS = ['▁', '▂', '▃', '▄', '▅', '▆', '▇'] as const;
 /**
  * Spend sparkline: exactly `width` chars. Buckets cover the window ending at
  * `now` (default bucket = 30 min / width). Spend = positive cost deltas between
- * consecutive samples, credited to the later sample's bucket.
- * ' ' = bucket entirely before the first sample, '▁' = no spend,
+ * consecutive samples that hold a cost, credited to the later one's bucket.
+ * ' ' = bucket entirely before the first of them, '▁' = no spend,
  * '▂'..'▇' = spend scaled to the max bucket.
  */
-export function costSpark(hist: Sample[], width: number, now: number, bucketMs?: number): string {
+export function costSpark(all: Sample[], width: number, now: number, bucketMs?: number): string {
+  const hist = priced(all);
   const w = Math.max(0, Math.floor(width));
   if (w === 0) return '';
   const bms = bucketMs && bucketMs > 0 ? bucketMs : (30 * MIN) / w;
@@ -98,14 +107,15 @@ export function costSpark(hist: Sample[], width: number, now: number, bucketMs?:
 
 /**
  * $/h over the last `windowMs` (default 15 min): positive cost deltas between
- * in-window samples, divided by (now − first in-window sample). 0 if fewer than
- * 2 samples in window or under 1 min of span.
+ * in-window samples that hold a cost, divided by (now − the first of them).
+ * undefined, not 0, with fewer than 2 of them or under 1 min of span: a rate
+ * nobody measured yet. 0 is a measured rest.
  */
-export function burnPerHour(hist: Sample[], now: number, windowMs: number = 15 * MIN): number {
+export function burnPerHour(hist: Sample[], now: number, windowMs: number = 15 * MIN): number | undefined {
   const from = now - windowMs;
-  const win = hist.filter((s) => s.at >= from && s.at <= now);
+  const win = priced(hist).filter((s) => s.at >= from && s.at <= now);
   const first = win[0];
-  if (!first || win.length < 2) return 0;
+  if (!first || win.length < 2) return undefined;
   let spent = 0;
   for (let i = 1; i < win.length; i++) {
     const a = win[i - 1];
@@ -115,7 +125,7 @@ export function burnPerHour(hist: Sample[], now: number, windowMs: number = 15 *
     if (d > 0) spent += d;
   }
   const span = now - first.at;
-  if (span < MIN) return 0;
+  if (span < MIN) return undefined;
   return (spent / span) * HOUR;
 }
 
@@ -125,14 +135,14 @@ export function burnPerHour(hist: Sample[], now: number, windowMs: number = 15 *
  * undefined if < 3 samples, under MIN_SPAN_MS of span, a rise under MIN_RISE
  * points (percents are whole numbers: one tick in 30 s is noise), or slope ≤ 0.
  * etaMs is measured from `now` (≥ 0). beforeReset: eta lands before
- * `resetIso`; true when resetIso is absent/unparseable (no reset known).
+ * `resetIso`; absent when that is absent/unparseable, as no reset is known.
  */
 export function runOut(
   hist: Sample[],
   now: number,
   kind: 'fiveHour' | 'sevenDay',
   resetIso?: string,
-): { etaMs: number; beforeReset: boolean } | undefined {
+): { etaMs: number; beforeReset?: boolean } | undefined {
   const from = now - 20 * MIN;
   let pts: { t: number; v: number }[] = [];
   for (const s of hist) {
@@ -161,8 +171,7 @@ export function runOut(
   const remaining = Math.max(0, 100 - last.v);
   const etaMs = Math.max(0, remaining / slope - (now - last.t));
   const resetAt = resetIso ? Date.parse(resetIso) : NaN;
-  const beforeReset = Number.isNaN(resetAt) ? true : now + etaMs < resetAt;
-  return { etaMs, beforeReset };
+  return Number.isNaN(resetAt) ? { etaMs } : { etaMs, beforeReset: now + etaMs < resetAt };
 }
 
 /** 42m, 1h40, 1h05, 2h, 2d3h, 2d; '<1m' under a minute, '0m' for ≤ 0, '∞' if not finite. */
