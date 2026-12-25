@@ -22,7 +22,7 @@ import { crewWords, HELD_WORD, heldOf, isOpen, shownOf } from './held'
 import type { Shown } from './held'
 import { arcs, commentLine, commentRequest, msgOf, pushMsg, pushTalk, turnDigest } from './talk'
 import type { Digest } from './talk'
-import { asksOf, crewOf, helperOf, HIDDEN_TOOLS, lastBatchOf, limitsOf, mainStateOf, mainTrackOf, modelText, paneOf, shownNow, stateOf } from './selectors'
+import { asksOf, crewOf, helperOf, HIDDEN_TOOLS, lastBatchOf, limitsOf, mainStateOf, mainTrackOf, modelText, needText, paneOf, shownNow, stateOf } from './selectors'
 import type { Limit } from './selectors'
 import { activityRows, kindCounts, squares } from './timeline'
 
@@ -1522,6 +1522,34 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
+    // ================= WHO WAITS FOR YOU =================
+    // One row above every card: a small pane shows it before any scroll.
+    const [asker, ...askers] = facts.needs
+    const needsRow = asker && (
+      <Box key="needs" flexDirection="row" width={cols}>
+        {fixed(
+          'needs-b',
+          <Text bold color={C.ink} backgroundColor={C.warn}>
+            {' '}! NEEDS YOU{' '}
+          </Text>,
+        )}
+        {line(
+          'needs-t',
+          <Text color={C.warn}>
+            {' '}
+            {asker.name} · {needText(asker.tool)}
+          </Text>,
+        )}
+        {fixed(
+          'needs-x',
+          <Text color={C.warn}>
+            {askers.length ? ` +${askers.length}` : ''}
+            {fmtTime(now - asker.since).padStart(6)}
+          </Text>,
+        )}
+      </Box>
+    )
+
     // ================= MAIN =================
     const { state: mainState, look: mainLook, call: mainCall, error: mainErr, plan, eta: mainEta } = facts.main
     const mainWaits = mainState === 'wait'
@@ -2273,6 +2301,7 @@ export const register: Register = (on, options) => {
     return (
       <Box flexDirection="column">
         {header}
+        {needsRow}
         {mainBlock}
         {asksCard}
         {helpersCard}
