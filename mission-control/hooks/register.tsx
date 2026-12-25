@@ -1,9 +1,11 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, RenderChildren } from 'claude-code'
+import type { AgentInfo, EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { AgentRun, Ask, Compaction, FileTouch, MainLoop, RunStatus, StepTrack, Todo, ToolRow, Usage, View } from '../types'
 
-import { burnPerHour, costSpark, fmtEta, pushSample, runOut } from './forecast'
+import { costFrom, fmtCost, sameCost } from './cost'
+import type { Cost } from './cost'
+import { burnPerHour, costSpark, dropCosts, fmtEta, pushSample, runOut } from './forecast'
 import { applyStep, parseStep, stepToolArgs, stepToolFullName, withHint } from './progress'
 import { batchesOf, receipt, timeline } from './summary'
 import { addAsk, applyAskCall, ASK_TOOL_FULL, askToolArgs, composeContext, composePlanLine, composePlanRule, composeSection, fromPerson, markAnswered, parseAskCall, shownAsk, takeBack } from './asks'
@@ -33,8 +35,6 @@ const main = atom({ plugin: 'mission-control', key: 'main' } as const, {
 const files = atom({ plugin: 'mission-control', key: 'files' } as const, [])
 const usage = atom({ plugin: 'mission-control', key: 'usage' } as const, {
   startedAt: 0,
-  ctxPercent: 0,
-  costUsd: 0,
 })
 const view = atom({ plugin: 'mission-control', key: 'view' } as const, {
   expanded: '',
@@ -168,8 +168,6 @@ const fmtReset = (iso: string | undefined, now: number): string => {
 const fmtTokens = (n: number): string =>
   n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${Math.round(n)}`
 
-const fmtCost = (usd: number): string => `$${usd < 10 ? usd.toFixed(2) : usd.toFixed(1)}`
-
 const bar = (pct: number, width: number, full = '━', empty = '╍'): string => {
   const n = Math.round((width * Math.min(100, Math.max(0, pct))) / 100)
   return full.repeat(n) + empty.repeat(Math.max(0, width - n))
@@ -190,38 +188,6 @@ const modelName = (id: string): string => {
 /** The main loop's step track: its todo list's while that is the plan (isTodoPlan), else its step reports'. */
 const mainTrackOf = (m: { todos?: readonly { status: string }[]; progress?: { total?: number } }, tr: Record<string, StepTrack>): StepTrack | undefined =>
   isTodoPlan(m.todos ?? [], m.progress) ? tr['main:todos'] : tr.main
-
-// --- rough per-subagent cost: $ per million tokens [input, output, cache read, cache write]
-
-const PRICES: [RegExp, [number, number, number, number]][] = [
-  [/fable|mythos/, [10, 50, 0.25, 12.5]],
-  [/opus-5/, [4, 20, 0.2, 5]],
-  [/opus/, [5, 25, 0.5, 6.25]],
-  [/sonnet/, [2, 10, 0.2, 2.5]],
-  [/haiku/, [1, 5, 0.1, 1.25]],
-]
-
-type TokenUsage = {
-  input_tokens?: number
-  output_tokens?: number
-  cache_read_input_tokens?: number
-  cache_creation_input_tokens?: number
-}
-
-const costOf = (model: string, u: TokenUsage): number => {
-  const [i, o, r, w] = PRICES.find(([re]) => re.test(model.toLowerCase()))?.[1] ?? [4, 20, 0.2, 5]
-  return (
-    ((u.input_tokens ?? 0) * i +
-      (u.output_tokens ?? 0) * o +
-      (u.cache_read_input_tokens ?? 0) * r +
-      (u.cache_creation_input_tokens ?? 0) * w) /
-    1e6
-  )
-}
-
-// Context windows by model; `[1m]` ids and current Opus and Sonnet take a million.
-const windowOf = (model: string): number =>
-  /\[1m\]|fable|mythos|opus-5|sonnet-5/i.test(model) ? 1_000_000 : 200_000
 
 // --- state helpers
 
@@ -261,7 +227,7 @@ const trimAgents = (list: AgentRun[]): AgentRun[] => {
 const sameUsage = (a: Usage, b: Usage): boolean =>
   a.startedAt === b.startedAt &&
   a.ctxPercent === b.ctxPercent &&
-  Math.abs(a.costUsd - b.costUsd) < 0.005 &&
+  sameCost(a.cost, b.cost) &&
   a.fiveHour === b.fiveHour &&
   a.sevenDay === b.sevenDay &&
   a.fiveReset === b.fiveReset &&
@@ -273,9 +239,9 @@ async function refreshUsage($: EngineInterface): Promise<void> {
     const rate = (kind: string) => u.rateLimits.find(r => r.kind === kind)
     const next: Usage = {
       startedAt: u.startedAt,
-      ctxPercent: Math.round(u.context.percent ?? 0),
+      ctxPercent: u.context.percent === undefined ? undefined : Math.round(u.context.percent),
       ctxTokens: u.context.tokens,
-      costUsd: u.cost?.usd ?? 0,
+      cost: costFrom(u.cost),
       fiveHour: rate('five_hour')?.percentUsed,
       sevenDay: rate('seven_day')?.percentUsed,
       fiveReset: rate('five_hour')?.resetsAt,
@@ -285,12 +251,15 @@ async function refreshUsage($: EngineInterface): Promise<void> {
     if (usageStartedAt !== 0 && u.startedAt !== usageStartedAt) autoOpened = false
     usageStartedAt = u.startedAt
     const at = await $.clock.now()
-    const sample = { at, costUsd: next.costUsd, fiveHour: next.fiveHour, sevenDay: next.sevenDay }
+    const sample = { at, costUsd: next.cost?.usd, fiveHour: next.fiveHour, sevenDay: next.sevenDay }
+    // A session that started over counts its cost from zero: the one before is no part of its burn.
+    const held = await read($, usage)
+    if (held.startedAt !== 0 && held.startedAt !== next.startedAt) await update($, hist, dropCosts)
     // The read only skips a no-op write; the write folds into what is there by then.
     const prev = await read($, hist)
     if (pushSample(prev, sample) !== prev) await update($, hist, cur => pushSample(cur, sample))
     // Write only a change: each write redraws the pane and the band.
-    if (sameUsage(await read($, usage), next) && (await read($, usage)).ctxTokens === next.ctxTokens) return
+    if (sameUsage(held, next) && held.ctxTokens === next.ctxTokens) return
     await update($, usage, () => next)
   } catch {
     // No figures yet: keep the last ones.
@@ -312,22 +281,45 @@ const REVIVE_WITHIN_MS = 30 * 60_000
 const isRecentDone = (a: AgentRun, at: number): boolean =>
   a.status === 'done' && a.endedAt !== undefined && at - a.endedAt > REVIVE_AFTER_MS && at - a.endedAt < REVIVE_WITHIN_MS
 
+// A helper's cost and window are the engine's or nobody's. 2.1.311 lists
+// neither, so what a row leaves out changes nothing here and shows as unknown;
+// a price or a window of our own would look like a figure.
+const figuresOf = (a: AgentRun, row: AgentInfo | undefined): Pick<AgentRun, 'cost' | 'ctxWindow'> => ({
+  cost: costFrom(row?.cost) ?? a.cost,
+  ctxWindow: row?.contextWindowSize ?? a.ctxWindow,
+})
+const hasNewFigures = (a: AgentRun, row: AgentInfo | undefined): boolean => {
+  const f = figuresOf(a, row)
+  return !sameCost(f.cost, a.cost) || f.ctxWindow !== a.ctxWindow
+}
+
+async function listedRow($: EngineInterface, id: string): Promise<AgentInfo | undefined> {
+  try {
+    return (await $.agent.list()).find(a => a.id === id)
+  } catch {
+    return undefined
+  }
+}
+
 async function reconcile($: EngineInterface): Promise<void> {
   const list = await read($, agents)
   const at = await $.clock.now()
   if (!list.some(a => isLive(a.status) || isRecentDone(a, at))) return
   const live = await $.agent.list()
   const byId = new Map(live.map(a => [a.id, a.status]))
+  const rows = new Map(live.map(a => [a.id, a]))
   const isRevived = (a: AgentRun, s: string | undefined) =>
     s !== undefined && isRecentDone(a, at) && isLive(statusOf(a, s))
   const changed = list.some(a => {
     const s = byId.get(a.id)
-    return (s !== undefined && statusOf(a, s) !== a.status && isLive(a.status)) || isRevived(a, s)
+    return (s !== undefined && statusOf(a, s) !== a.status && isLive(a.status)) || isRevived(a, s) || hasNewFigures(a, rows.get(a.id))
   })
   if (!changed) return
   await update($, agents, all =>
-    all.map(a => {
-      const s = byId.get(a.id)
+    all.map(held => {
+      const s = byId.get(held.id)
+      const row = rows.get(held.id)
+      const a = hasNewFigures(held, row) ? { ...held, ...figuresOf(held, row) } : held
       if (isRevived(a, s)) return { ...a, status: 'running' as RunStatus, endedAt: undefined }
       if (s === undefined || !isLive(a.status)) return a
       const status = statusOf(a, s)
@@ -369,9 +361,7 @@ async function addRun(
     status: 'running',
     startedAt: at,
     ctxTokens: 0,
-    ctxMax: windowOf(s.model),
     ctxHist: [],
-    costUsd: 0,
     toolCount: 0,
     tools: [],
     ...(s.forked ? { forked: true } : {}),
@@ -545,9 +535,11 @@ async function migrate($: EngineInterface): Promise<void> {
   )
   await safe(() =>
     update($, agents, list =>
-      list.map(a => ({
+      // Up to 0.9.8 a row held `costUsd` and `ctxMax`, worked out from tables of
+      // ours, and a fill history over the second: none of it is the engine's.
+      list.map(({ costUsd, ctxMax, ...a }: AgentRun & { costUsd?: number; ctxMax?: number }) => ({
         ...a,
-        ctxHist: a.ctxHist ?? [],
+        ctxHist: costUsd === undefined && ctxMax === undefined ? (a.ctxHist ?? []) : [],
         color: a.color || C.run,
         tools: fixTools(a.tools, a.startedAt ?? 0),
       })),
@@ -966,7 +958,7 @@ export const register: Register = (on, options) => {
     return started
   }).catch(($, e, next) => next(e))
 
-  // Each model request: a subagent's context fill and rough cost, the main loop's model.
+  // Each model request: a subagent's context fill and cost, the main loop's model.
   on('turn.step', async function* ($, e, next) {
     const result = yield* next(e)
     const owner = e.agentId
@@ -979,13 +971,18 @@ export const register: Register = (on, options) => {
     }
     // A step with no usage still joins, so a fork whose one step failed shows as failed.
     await join($, owner, model)
-    if (!u) return result
-    const ctx =(u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
+    // Read now: the list holds this step's cost already, and drops the helper once its turn ends.
+    const row = await listedRow($, owner)
+    if (!u) {
+      if (row) await safe(() => update($, agents, list => list.map(a => (a.id === owner ? { ...a, ...figuresOf(a, row) } : a))))
+      return result
+    }
+    const ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
     await safe(() =>
       update($, agents, list =>
         list.map(a => {
           if (a.id !== owner) return a
-          const ctxMax = windowOf(model)
+          const figures = figuresOf(a, row)
           return {
             ...a,
             model,
@@ -993,9 +990,8 @@ export const register: Register = (on, options) => {
             status: a.status === 'idle' || a.status === 'done' ? 'running' : a.status,
             endedAt: a.status === 'done' ? undefined : a.endedAt,
             ctxTokens: ctx,
-            ctxMax,
-            ctxHist: [...a.ctxHist, Math.round((ctx / ctxMax) * 100)].slice(-10),
-            costUsd: a.costUsd + costOf(model, u),
+            ...figures,
+            ctxHist: figures.ctxWindow ? [...a.ctxHist, Math.round((ctx / figures.ctxWindow) * 100)].slice(-10) : a.ctxHist,
             lastStop: result.stopReason ?? a.lastStop,
           }
         }),
@@ -1017,6 +1013,9 @@ export const register: Register = (on, options) => {
     }
     await safe(() => update($, compactions, list => [...list, row].slice(-20)))
     await refreshUsage($)
+    // The engine still gives the fill from before here, and drops it once the new
+    // messages are in: until the next answer nobody knows how full the context is.
+    await safe(() => update($, usage, u => ({ ...u, ctxPercent: undefined, ctxTokens: undefined })))
     return result
   }).catch(($, e, next) => next(e))
 
@@ -1330,6 +1329,11 @@ export const register: Register = (on, options) => {
               ? { t: '✗', c: C.bad }
               : { t: 'z', c: C.muted }
 
+    // A helper's cost at the right of its row; a dash where the engine gave none.
+    const costCell = (cost: Cost | undefined, width: number) => (
+      <Text color={cost ? C.money : C.muted}>{(cost ? fmtCost(cost) : '—').padStart(width)}</Text>
+    )
+
     const needsBadge = (tool?: string) => (
       <Text>
         <Text bold color={C.ink} backgroundColor={C.warn}>
@@ -1392,12 +1396,12 @@ export const register: Register = (on, options) => {
 
     // ================= HEADER =================
     const burn = burnPerHour(samples, now)
-    const isIdleMoney = burn < 0.01
+    const burnText = burn === undefined ? '' : `${fmtCost({ usd: burn, isGuess: u.cost?.isGuess })}/h`
     const lastCompact = compacts[compacts.length - 1]
     const meter = (
       key: string,
       label: string,
-      pct: number,
+      pct: number | undefined,
       fill: string,
       pctColor: string,
       right: string,
@@ -1407,13 +1411,18 @@ export const register: Register = (on, options) => {
         C.frame,
         line(
           `${key}-t`,
-          <Text>
-            <Text color={C.muted}>{label.padEnd(4)}</Text>
-            <Text color={fill}>{bar(pct, BAR, '━', '')}</Text>
-            <Text color={C.faint}>{'╍'.repeat(Math.max(0, BAR - Math.round((BAR * Math.min(100, Math.max(0, pct))) / 100)))}</Text>
-            <Text bold color={pctColor}>{`${Math.round(pct)}%`.padStart(5)}</Text>
-            <Text color={C.muted}>{'  '}{right.padStart(8)}</Text>
-          </Text>,
+          // No bar for a figure nobody has: an empty one reads as 0.
+          pct === undefined ? (
+            <Text color={C.muted}>{label.padEnd(4)}unknown</Text>
+          ) : (
+            <Text>
+              <Text color={C.muted}>{label.padEnd(4)}</Text>
+              <Text color={fill}>{bar(pct, BAR, '━', '')}</Text>
+              <Text color={C.faint}>{'╍'.repeat(Math.max(0, BAR - Math.round((BAR * Math.min(100, Math.max(0, pct))) / 100)))}</Text>
+              <Text bold color={pctColor}>{`${Math.round(pct)}%`.padStart(5)}</Text>
+              <Text color={C.muted}>{'  '}{right.padStart(8)}</Text>
+            </Text>
+          ),
         ),
       )
     const subRow = (key: string, child: RenderChildren) =>
@@ -1449,27 +1458,35 @@ export const register: Register = (on, options) => {
           C.frame,
           line(
             'hdr-money-l',
-            <Text>
-              <Text bold color={C.money}>
-                {fmtCost(u.costUsd).padEnd(8)}
-              </Text>
-              <Text color={C.moneyDim}>{costSpark(samples, 18, now)}</Text>
-            </Text>,
-          ),
-          fixed(
-            'hdr-money-r',
-            isIdleMoney ? (
-              <Text color={C.muted}>idle · $0.00/h</Text>
-            ) : (
+            u.cost ? (
               <Text>
-                <Text color={C.muted}>burn </Text>
-                <Text color={C.money}>{fmtCost(burn)}/h</Text>
+                <Text bold color={C.money}>
+                  {fmtCost(u.cost).padEnd(8)}
+                </Text>
+                <Text color={C.moneyDim}>{costSpark(samples, 16, now)}</Text>
               </Text>
+            ) : (
+              <Text color={C.muted}>cost unknown</Text>
             ),
           ),
+          u.cost &&
+            fixed(
+              'hdr-money-r',
+              burn === undefined ? (
+                <Text color={C.muted}>burn unknown</Text>
+              ) : burn < 0.01 ? (
+                <Text color={C.muted}>idle · $0.00/h</Text>
+              ) : (
+                <Text>
+                  <Text color={C.muted}>burn </Text>
+                  <Text color={C.money}>{burnText}</Text>
+                </Text>
+              ),
+            ),
         )}
+        {u.cost?.isGuess && subRow('hdr-guess', <Text color={C.muted}>one model's price is unknown</Text>)}
         {cardRow('hdr-gap', C.frame, line('hdr-gap-t', <Text> </Text>))}
-        {meter('hdr-ctx', 'ctx', u.ctxPercent, ctxColor(u.ctxPercent), ctxColor(u.ctxPercent), u.ctxTokens ? fmtTokens(u.ctxTokens) : '')}
+        {meter('hdr-ctx', 'ctx', u.ctxPercent, ctxColor(u.ctxPercent ?? 0), ctxColor(u.ctxPercent ?? 0), u.ctxTokens ? fmtTokens(u.ctxTokens) : '')}
         {lastCompact &&
           subRow(
             'hdr-cmp',
@@ -1641,7 +1658,7 @@ export const register: Register = (on, options) => {
       const state = stateOf(a, now)
       const isWait = state === 'wait'
       const isOpen = v.expanded === a.id
-      const ctx = a.ctxMax ? Math.round((a.ctxTokens / a.ctxMax) * 100) : 0
+      const ctx = a.ctxWindow && a.ctxTokens ? Math.round((a.ctxTokens / a.ctxWindow) * 100) : undefined
       const look = lookOf(state, { ctxPct: ctx, waitSince: a.waitSince, tools: a.tools }, now)
       const parent = typeOf(a.parentId)
       const role = roleById(a.role)
@@ -1739,15 +1756,21 @@ export const register: Register = (on, options) => {
               <Text>
                 <Text>{' '.repeat(ROBOT_W)}</Text>
                 <Text color={C.muted}>ctx </Text>
-                <Text color={a.color}>{spark(a.ctxHist ?? [], 10)}</Text>
-                <Text bold color={ctxColor(ctx)}>{`${ctx}%`.padStart(5)}</Text>
+                {ctx === undefined ? (
+                  <Text color={C.muted}>{a.ctxTokens ? fmtTokens(a.ctxTokens) : '—'}</Text>
+                ) : (
+                  <Text>
+                    <Text color={a.color}>{spark(a.ctxHist ?? [], 10)}</Text>
+                    <Text bold color={ctxColor(ctx)}>{`${ctx}%`.padStart(5)}</Text>
+                  </Text>
+                )}
               </Text>,
             ),
             fixed(
               `${a.id}-4-r`,
               <Text>
                 <Text color={C.muted}>{`${a.toolCount} tools`.padStart(9)}</Text>
-                <Text color={C.money}>{fmtCost(a.costUsd).padStart(8)}</Text>
+                {costCell(a.cost, 9)}
               </Text>,
             ),
           )}
@@ -1785,7 +1808,7 @@ export const register: Register = (on, options) => {
               <Text>
                 {a.endReason ? <Text color={C.bad}>  {a.endReason}</Text> : ''}
                 <Text color={C.muted}>{time.padStart(6)}</Text>
-                <Text color={C.money}>{fmtCost(a.costUsd).padStart(7)}</Text>
+                {costCell(a.cost, 8)}
                 <Text> </Text>
               </Text>,
             ),
@@ -1916,8 +1939,13 @@ export const register: Register = (on, options) => {
               <Text color={C.fg}>{receipt(batch)}</Text>
             ) : (
               <Text color={C.fg}>
-                {batch.done + batch.failed} of {batch.ids.length} done · {fmtTime(batch.wallMs)} so far ·{' '}
-                <Text color={C.money}>{fmtCost(batch.costUsd)}</Text>
+                {batch.done + batch.failed} of {batch.ids.length} done · {fmtTime(batch.wallMs)} so far
+                {batch.cost && (
+                  <Text>
+                    {' · '}
+                    <Text color={C.money}>{fmtCost(batch.cost)}</Text>
+                  </Text>
+                )}
               </Text>
             ),
           ),
@@ -2336,13 +2364,14 @@ export const register: Register = (on, options) => {
         ? `${idleN} idle`
         : 'all done'
     const counts = `✓${done}${failed ? ` ✗${failed}` : ''}`
-    const money = `${fmtCost(u.costUsd)}${burn >= 0.01 ? ` · ${fmtCost(burn)}/h` : ''}`
+    // The band has no room to say "unknown": a figure nobody has is left out.
+    const money = u.cost ? `${fmtCost(u.cost)}${burn !== undefined && burn >= 0.01 ? ` · ${fmtCost({ usd: burn, isGuess: u.cost.isGuess })}/h` : ''}` : ''
 
     // Parts that may drop, least important first.
     type Part = { key: string; text: string; node: RenderChildren }
     const sep = <Text color={C.faint}>{'  │  '}</Text>
     const parts: Part[] = []
-    if (u.ctxPercent >= 0)
+    if (u.ctxPercent !== undefined)
       parts.push({
         key: 'ctx',
         text: `  │  ctx ▰▰▰▰▰▰ ${u.ctxPercent}%`,
@@ -2368,22 +2397,27 @@ export const register: Register = (on, options) => {
           </Text>
         ),
       })
+    const lastPar = last?.parallelism === undefined ? '' : `${last.parallelism.toFixed(1)}×`
     if (!running.length && last)
       parts.push({
         key: 'batch',
-        text: `  │  last batch ${last.parallelism.toFixed(1)}× · ${fmtTime(last.wallMs)}`,
+        text: `  │  last batch ${lastPar}${lastPar ? ' · ' : ''}${fmtTime(last.wallMs)}`,
         node: (
           <Text key="b-batch">
             {sep}
             <Text color={C.muted}>last batch </Text>
-            <Text bold color={C.ok}>
-              {last.parallelism.toFixed(1)}×
-            </Text>
-            <Text color={C.muted}> · {fmtTime(last.wallMs)}</Text>
+            {lastPar ? (
+              <Text bold color={C.ok}>
+                {lastPar}
+              </Text>
+            ) : (
+              ''
+            )}
+            <Text color={C.muted}>{lastPar ? ' · ' : ''}{fmtTime(last.wallMs)}</Text>
           </Text>
         ),
       })
-    const fixedText = `◆ ${face} ${status}${waiting ? `  ! ${waiting} needs you` : ''}${lateText}  ${counts}  │  ${money}`
+    const fixedText = `◆ ${face} ${status}${waiting ? `  ! ${waiting} needs you` : ''}${lateText}  ${counts}${money ? `  │  ${money}` : ''}`
     const room = (e.props.bodyColumns || 80) - 12
     // Drop the ctx bar first, then the forecast or batch, then the counts.
     let kept = [...parts]
@@ -2422,8 +2456,8 @@ export const register: Register = (on, options) => {
               </Text>
             )}
             {kept.map(p => p.node)}
-            {sep}
-            <Text color={C.money}>{money}</Text>
+            {money ? sep : ''}
+            {money ? <Text color={C.money}>{money}</Text> : ''}
           </Text>
         </Box>
         <Box flexShrink={0} flexDirection="row">

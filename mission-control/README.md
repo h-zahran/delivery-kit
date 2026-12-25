@@ -45,6 +45,23 @@ The mod changes what the model sees, not only what you see:
   each answer and the names of the files edited go to a Haiku call, which
   writes the one-line comment.
 
+## Cost and context
+
+Every figure comes from Claude Code. The mod works out no price and no context
+size of its own, and shows no zero for a figure nobody gave it.
+
+- `~$1.20` is Claude Code's own estimate, at list prices. It is not your bill.
+- `~$1.20?` means one model in it has no known price, so another model's price
+  was used.
+- `unknown` means Claude Code has not said yet. The context reads so before the
+  first answer, and after a compaction until the next answer. `burn` reads so
+  until there is a minute of history.
+- `—` beside a helper means the same. Claude Code 2.1.311 does not tell the mod
+  a helper's cost or the size of its context, so there you see a dash for the
+  cost and only the tokens (`ctx 84k`). 2.1.358 tells both.
+- A batch shows a total only when the cost of every helper in it is known.
+- The band above the prompt has little room, so it leaves an unknown figure out.
+
 ## Sound
 
 The mod plays a short sound when Claude needs you (a permission, a

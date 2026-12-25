@@ -158,18 +158,18 @@ export const MOOD_SAY: Record<Mood, string> = {
 /**
  * The look a robot shows: its state, or a mood over it. A long permission
  * wait makes it nervous; at work, a call that just failed is "ouch", and an
- * almost full context makes it tired.
+ * almost full context makes it tired; a fill nobody knows does not.
  */
 export function lookOf(
   state: State,
-  a: { ctxPct: number; waitSince?: number; tools: readonly { status: string; endedAt?: number }[] },
+  a: { ctxPct: number | undefined; waitSince?: number; tools: readonly { status: string; endedAt?: number }[] },
   now: number,
 ): State {
   if (state === 'wait') return a.waitSince !== undefined && now - a.waitSince >= NERVOUS_MS ? 'nervous' : 'wait'
   if (state !== 'work' && state !== 'think') return state
   // Any call that failed a moment ago, even if a new one already runs.
   if (a.tools.some(t => t.status === 'err' && t.endedAt !== undefined && now - t.endedAt < OUCH_MS)) return 'ouch'
-  if (a.ctxPct >= TIRED_PCT) return 'tired'
+  if (a.ctxPct !== undefined && a.ctxPct >= TIRED_PCT) return 'tired'
   return state
 }
 

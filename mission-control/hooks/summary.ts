@@ -1,6 +1,9 @@
 // Batch summary for the mission-control side pane: groups subagent runs into
 // batches, renders a one-line receipt and per-agent swimlanes.
-// Pure: no imports, no Date.now(), no Node APIs. `now` is always passed in.
+// Pure: no Date.now(), no Node APIs. `now` is always passed in.
+
+import { addCosts, fmtCost } from './cost'
+import type { Cost } from './cost'
 
 /** The subset of AgentRun this module reads (structurally compatible). */
 export type RunLike = {
@@ -8,7 +11,8 @@ export type RunLike = {
   status: 'running' | 'done' | 'failed' | 'idle'
   startedAt: number
   endedAt?: number
-  costUsd: number
+  /** Absent when the engine gave none. */
+  cost?: Cost
   toolCount: number
   /** Its calls; an idle run's work ended with the last of them. */
   tools?: readonly { startedAt: number; endedAt?: number }[]
@@ -23,8 +27,10 @@ export type Batch = {
   endedAt?: number
   wallMs: number
   agentMs: number
-  parallelism: number
-  costUsd: number
+  /** Absent for a batch that took no time: nothing to compare. */
+  parallelism?: number
+  /** Absent when one member's is unknown. */
+  cost?: Cost
   done: number
   failed: number
   running: number
@@ -63,7 +69,7 @@ type Acc = {
   end: number
   open: boolean
   agentMs: number
-  costUsd: number
+  costs: (Cost | undefined)[]
   done: number
   failed: number
   running: number
@@ -77,9 +83,8 @@ function finish(b: Acc): Batch {
     startedAt: b.start,
     wallMs,
     agentMs: b.agentMs,
-    // Zero-length batch: report 1× (no parallel speed-up measurable).
-    parallelism: wallMs > 0 ? b.agentMs / wallMs : 1,
-    costUsd: b.costUsd,
+    parallelism: wallMs > 0 ? b.agentMs / wallMs : undefined,
+    cost: addCosts(b.costs),
     done: b.done,
     failed: b.failed,
     running: b.running,
@@ -99,7 +104,7 @@ export function batchesOf(agents: readonly RunLike[], now: number): Batch[] {
     if (cur === undefined || a.startedAt > cur.end + JOIN_GAP_MS) {
       if (cur !== undefined) out.push(finish(cur))
       cur = {
-        ids: [], start: a.startedAt, end, open: false, agentMs: 0, costUsd: 0,
+        ids: [], start: a.startedAt, end, open: false, agentMs: 0, costs: [],
         done: 0, failed: 0, running: 0, tools: 0,
       }
     }
@@ -107,7 +112,7 @@ export function batchesOf(agents: readonly RunLike[], now: number): Batch[] {
     cur.end = Math.max(cur.end, end)
     cur.open = cur.open || open
     cur.agentMs += end - a.startedAt
-    cur.costUsd += a.costUsd
+    cur.costs.push(a.cost)
     cur.tools += a.toolCount
     if (a.status === 'done') cur.done++
     else if (a.status === 'failed') cur.failed++
@@ -125,23 +130,20 @@ export function fmtDur(ms: number): string {
   return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`
 }
 
-/** One line, at most 44 chars: `3 helpers · 4:12 wall · 2.6× · $1.20`. */
+/** One line, at most 44 chars: `3 helpers · 4:12 wall · 2.6× · ~$1.20`, with no dollars when a cost is unknown. */
 export function receipt(batch: Batch): string {
   const n = batch.ids.length
   const who = `${n} ${n === 1 ? 'helper' : 'helpers'}`
   const wall = `${fmtDur(batch.wallMs)} wall`
   const p = batch.parallelism
-  const par = p >= 1.1 ? `${p < 100 ? p.toFixed(1) : Math.round(p).toString()}×` : ''
-  const cost = Math.max(0, batch.costUsd)
-  const costs = [`$${cost.toFixed(2)}`, `$${Math.round(cost)}`]
-  // Degrade: drop cents, then the × part, then hard-truncate.
-  for (const withPar of par ? [true, false] : [false]) {
-    for (const c of costs) {
-      const line = [who, wall, ...(withPar ? [par] : []), c].join(' · ')
-      if (line.length <= MAX_RECEIPT) return line
-    }
+  const par = p !== undefined && p >= 1.1 ? `${p < 100 ? p.toFixed(1) : Math.round(p).toString()}×` : ''
+  const cost = batch.cost ? [fmtCost(batch.cost)] : []
+  // Degrade: drop the × part, then hard-truncate.
+  for (const more of par ? [[par], []] : [[]]) {
+    const line = [who, wall, ...more, ...cost].join(' · ')
+    if (line.length <= MAX_RECEIPT) return line
   }
-  const last = [who, wall, costs[1] ?? ''].join(' · ')
+  const last = [who, wall, ...cost].join(' · ')
   return last.length <= MAX_RECEIPT ? last : last.slice(0, MAX_RECEIPT - 1) + '…'
 }
 
