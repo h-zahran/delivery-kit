@@ -179,5 +179,7 @@ export function sayOf(role: Role, status: string, look?: State): string {
   if (status === 'done') return role.says.done
   if (status === 'failed') return 'oops…'
   if (status === 'idle') return 'resting…'
+  if (status === 'waiting') return 'waiting…'
+  if (status === 'pending') return 'not started…'
   return role.says.work
 }

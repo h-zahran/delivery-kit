@@ -183,6 +183,9 @@ test('F11: a turn start restarts both main tracks, keeps their marks, and leaves
   expect(out['ag-1']).toBe(tr)
   const helpers = { 'ag-1': tr }
   expect(restartSteps(helpers, 9_000)).toBe(helpers)
+  // A helper's wake restarts its own, and no other.
+  const woke = restartSteps({ main: tr, 'ag-1': tr, 'ag-2': tr }, 9_000, 'ag-1')
+  expect(woke).toEqual({ main: tr, 'ag-1': { ...tr, lastAt: 9_000 }, 'ag-2': tr })
 })
 
 // --- C2: helpers with no progress do not hide the others' ETA

@@ -244,6 +244,36 @@ for (const [what, id] of [['finished', 'ag-3'], ['failed', 'ag-4']] as const) {
   })
 }
 
+// One helper in each state the engine's list has for one that is not at work, beside one that is.
+async function heldSession($: Engine, on: On) {
+  const status: Record<string, string> = {}
+  on('session.start', () => ({ cwd: '/work/app' }))
+  on('agent.list', () => ({ value: Object.entries(status).map(([id, s]) => ({ id, description: id, type: 'Explore', status: s })) as never }))
+  const clock = await busySession($, on)
+  await $.session.start({ cwd: '/work/app', surface: 'terminal', isInteractive: true } as unknown as Args<'session.start'>)
+  await $.agent.spawn(spawnArgs('task five', 'general-purpose'))
+  Object.assign(status, { 'ag-1': 'waiting', 'ag-2': 'idle', 'ag-5': 'pending' })
+  await $.agent.spawn(spawnArgs('check the build', 'general-purpose'))
+  await clock.advance(5 * SEC)
+  await $.turn.complete({ answer: 'all of it is in', durationMs: 1, isAborted: false, turnId: 't-main', reason: 'answer' })
+}
+
+for (const card of ['main', 'run']) {
+  test(`terminal baseline: helpers that wait or rest, the ${card} card`, ENGINE, async ($, on) => {
+    await heldSession($, on)
+    const ui = await $.ui.mount(pane(46))
+    await check(`held: ${card}`, ui, card)
+    await ui.unmount()
+  })
+}
+
+test('terminal baseline: the band with helpers that wait or rest', ENGINE, async ($, on) => {
+  await heldSession($, on)
+  const ui = await $.ui.mount(band(100, 4))
+  await check('held: band', ui)
+  await ui.unmount()
+})
+
 test('terminal baseline: main waits for a permission', ENGINE, async ($, on) => {
   const clock = await busySession($, on)
   await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'git push' } })

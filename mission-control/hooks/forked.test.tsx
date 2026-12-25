@@ -235,7 +235,7 @@ test('forked: a spawned helper is still made by its spawn, and its calls ask for
 // --- a forked skill's idle is its end (feature 048) ---------------------------
 // The engine lists a forked skill that has returned as `idle`: between turns,
 // until a message wakes it. For a helper made by agent.spawn, or a teammate,
-// idle means a message will start its next turn, so it stays in RUNNING,
+// idle means a message will start its next turn, so it stays in HELPERS,
 // resting. A fork's one task is over, so its idle is its end.
 
 const startArgs = { cwd: 'D:/w', surface: 'terminal', isInteractive: true } as unknown as Args<'session.start'>
@@ -291,7 +291,7 @@ test('forked: a fork whose end no turn.complete showed is done once the list cal
 })
 
 for (const woke of ['running', 'waiting', 'pending'] as const) {
-  test(`forked: a fork shown done goes back to RUNNING when the list says ${woke}`, ENGINE, async ($, on) => {
+  test(`forked: a fork shown done goes back to HELPERS when the list says ${woke}`, ENGINE, async ($, on) => {
     const { clock, st, runOf } = await endedFork($, on)
     st.status = 'idle'
     await clock.advance(12_000)
@@ -313,7 +313,7 @@ for (const [ended, shown] of [['completed', 'done'], ['failed', 'failed'], ['kil
   })
 }
 
-test('forked: a helper made by agent.spawn that the list calls idle stays in RUNNING, resting', ENGINE, async ($, on) => {
+test('forked: a helper made by agent.spawn that the list calls idle stays in HELPERS, resting', ENGINE, async ($, on) => {
   const { clock, st, runOf } = await listSession($, on, { id: 'ag-1', description: 'look around', type: 'Explore', status: 'running' })
   await $.agent.spawn({ tool_use_id: 'tu-s', prompt: 'look', description: 'look around', subagentType: 'Explore' } as never)
   await $.tool.call({ tool: 'Grep', pattern: 'x', agentId: 'ag-1' } as never)

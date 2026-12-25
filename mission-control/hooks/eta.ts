@@ -1,6 +1,8 @@
 // Pure ETA math for mission-control: no engine, no clock, no I/O.
 // Every function takes the time it should reason about (`at`, `now`) as an argument.
 
+import { crewWords } from './held'
+
 /** One update that finished `n` steps at `at`; `perStepMs` is each one's share of the wait. */
 export type Mark = { at: number; n: number; perStepMs: number }
 
@@ -147,6 +149,7 @@ export type RowIn = {
  *   `25% · step 2/4 · 4m33s · ~12m left`   (4m33s: time on the current step)
  *   `3 helpers working · ~5m left`          (every helper has an ETA: the slowest)
  *   `3 helpers working · 2 ~5m left (1 unknown)`   (some have none yet)
+ *   `1 helper working · 1 waiting · 1 ~5m left (1 unknown)`   (nobody knows how long one waits)
  * The percent rounds down: 199/200 is 99%, never 100% with a step left.
  */
 export function workingRow(i: RowIn): string | undefined {
@@ -160,10 +163,10 @@ export function workingRow(i: RowIn): string | undefined {
     if (eta) parts.push(eta)
     return parts.join(' · ')
   }
-  const running = i.helpers.filter(h => h.status === 'running')
+  const running = i.helpers.filter(h => h.status === 'running' || h.status === 'waiting' || h.status === 'pending')
   if (running.length === 0) return undefined
-  const parts = [`${running.length} helper${running.length === 1 ? '' : 's'} working`]
-  const etas = running.map(h => etaOf(h.track, i.now))
+  const parts = [crewWords(running.map(h => h.status), true)]
+  const etas = running.map(h => (h.status === 'running' ? etaOf(h.track, i.now) : undefined))
   const long = etas.filter(e => e?.isLong).length
   const known = etas.filter((e): e is Eta => e !== undefined)
   if (long > 0) parts.push(`${long} running long`)
@@ -191,11 +194,12 @@ export function pruneTracks<T>(t: Record<string, T>, ids: readonly string[]): Re
 
 /**
  * At a turn's start: the main loop's tracks restart their current step at `at`
- * (the time between turns was the person's), their measured steps kept.
- * Helpers' tracks are left alone; `t` itself when there is no main track.
+ * (the time between turns was the person's), their measured steps kept. At a
+ * helper's wake, with its id, its own track does (it waited, it did no step).
+ * The other tracks are left alone; `t` itself when there is none to restart.
  */
-export function restartSteps(t: Record<string, StepTrack>, at: number): Record<string, StepTrack> {
-  const keys = Object.keys(t).filter(isMainKey)
+export function restartSteps(t: Record<string, StepTrack>, at: number, helper?: string): Record<string, StepTrack> {
+  const keys = Object.keys(t).filter(k => (helper === undefined ? isMainKey(k) : k === helper))
   if (keys.length === 0) return t
   const out = { ...t }
   for (const k of keys) {

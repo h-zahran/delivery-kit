@@ -80,8 +80,8 @@ test('the pane shows main, a finished helper with its answer and tools, and the 
     await ui.press({ key: 'x-ag-1' })
     expect(await ui.find({ text: /MISSION CONTROL/ })).toBeDefined()
     expect(await ui.find({ text: /FILES/ })).toBeDefined()
-    // Nothing runs: no RUNNING card at all.
-    expect(await ui.find({ text: /RUNNING/ })).toBeUndefined()
+    // Nothing runs: no HELPERS card at all.
+    expect(await ui.find({ text: /HELPERS/ })).toBeUndefined()
     await ui.unmount()
 
     const band = await $.ui.mount({ ...BAND, surface })
@@ -106,7 +106,7 @@ test('a running helper gets a full card; a failed one says why', ENGINE, async (
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   // ag-1 still runs: a card with its type and model.
   expect(await ui.find({ text: /scan docs/ })).toBeDefined()
-  expect(await ui.find({ text: /RUNNING/ })).toBeDefined()
+  expect(await ui.find({ text: /HELPERS/ })).toBeDefined()
   expect(await ui.find({ text: /scout “looking around…”/ })).toBeDefined()
   // ag-2 failed: one line with the reason.
   expect(await ui.find({ text: /x_x/ })).toBeDefined()
@@ -153,7 +153,7 @@ test('TodoWrite fills the todo line under Main', ENGINE, async ($, on) => {
 test('the pane draws an empty crew before anything runs', ENGINE, async ($, on) => {
   mock.clock(on)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ text: /RUNNING/ })).toBeUndefined()
+  expect(await ui.find({ text: /HELPERS/ })).toBeUndefined()
   expect(await ui.find({ text: /nothing touched yet/ })).toBeDefined()
   await ui.unmount()
 })
@@ -232,8 +232,8 @@ test('the busy pane draws at 46, 56 and 70 columns, with the batch and DONE limi
   }
   for (const bodyColumns of [46, 56, 70]) {
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, bodyColumns } })
-    expect(await ui.find({ text: /RUNNING/ })).toBeDefined()
-    // While a helper runs, RUNNING tells the batch; its lanes wait for the end.
+    expect(await ui.find({ text: /HELPERS/ })).toBeDefined()
+    // While a helper runs, HELPERS tells the batch; its lanes wait for the end.
     expect(await ui.find({ text: /BATCH/ })).toBeUndefined()
     expect(await ui.find({ text: /ACTIVITY/ })).toBeDefined()
     // 6 done while one runs: 3 shown, the rest behind "older".
@@ -368,7 +368,7 @@ test('the main loop reports steps: MAIN draws the bar and the request text skips
   await ui.unmount()
 })
 
-test('a helper that ends a turn but still runs comes back to RUNNING', ENGINE, async ($, on) => {
+test('a helper that ends a turn but still runs comes back to HELPERS', ENGINE, async ($, on) => {
   const clock = mock.clock(on)
   on('tool.call', () => ({ result: 'ok' }))
   on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'ag-1' }))
@@ -376,12 +376,12 @@ test('a helper that ends a turn but still runs comes back to RUNNING', ENGINE, a
   await $.agent.spawn(spawnArgs('slow helper'))
   await $.turn.complete({ answer: 'waiting', durationMs: 1, isAborted: false, turnId: 't', agentId: 'ag-1', reason: 'answer' })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ text: /RUNNING/ })).toBeUndefined()
+  expect(await ui.find({ text: /HELPERS/ })).toBeUndefined()
   await ui.unmount()
   await clock.advance(10_000)
   await $.tool.call({ tool: 'Read', file_path: 'D:/Warp/a.md', ...inSub } as never)
   const again = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await again.find({ text: /RUNNING/ })).toBeDefined()
+  expect(await again.find({ text: /HELPERS/ })).toBeDefined()
   await again.unmount()
 })
 

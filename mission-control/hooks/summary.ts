@@ -13,6 +13,8 @@ export type RunLike = {
   endedAt?: number
   /** Absent when the engine gave none. */
   cost?: Cost
+  /** What it had cost before a wake began this run; null when nobody knew. */
+  costBefore?: Cost | null
   toolCount: number
   /** Its calls; an idle run's work ended with the last of them. */
   tools?: readonly { startedAt: number; endedAt?: number }[]
@@ -61,6 +63,16 @@ function lastActivity(a: RunLike): number {
   let at = Math.max(a.startedAt, a.progress?.at ?? 0)
   for (const t of a.tools ?? []) at = Math.max(at, t.endedAt ?? t.startedAt)
   return at
+}
+
+// The engine's total goes on over a helper's wakes, and a batch counts this run
+// alone. A total below the one before started over (a new process): it is all this run's.
+function runCost(a: RunLike): Cost | undefined {
+  const was = a.costBefore
+  if (was === undefined || a.cost === undefined) return a.cost
+  if (was === null) return undefined
+  if (a.cost.usd < was.usd) return a.cost
+  return { usd: a.cost.usd - was.usd, ...(a.cost.isGuess ? { isGuess: true } : {}) }
 }
 
 type Acc = {
@@ -112,7 +124,7 @@ export function batchesOf(agents: readonly RunLike[], now: number): Batch[] {
     cur.end = Math.max(cur.end, end)
     cur.open = cur.open || open
     cur.agentMs += end - a.startedAt
-    cur.costs.push(a.cost)
+    cur.costs.push(runCost(a))
     cur.tools += a.toolCount
     if (a.status === 'done') cur.done++
     else if (a.status === 'failed') cur.failed++
