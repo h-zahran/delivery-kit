@@ -2,10 +2,51 @@
 
 All notable changes to the `pipeline` plugin.
 
-## [Unreleased]
+## [1.14.0] - 2026-12-26
+
+### Fixed
+
+- **A suite with a TODO test is no longer green.** `# TODO`, `#TODO` and
+  `#skip`, in any letter case, were counted as passes unless they were
+  spelled `# skip`. Each stored result now says which counting rules judged
+  it, so a green that an older release recorded is never cited: the suite
+  runs once more after this update.
+- **`--from H` and later refuse a run with no test baseline or no answer at
+  G.** Before, J had nothing to compare a failure with. The message names the
+  phase to go back to. A G left between its two questions is refused too: the
+  review question was skipped. Projects with no test command, handoffs, and runs from
+  older releases pass as before.
+- **A baseline taken after H began is refused**, because it would count this
+  feature's own failures as old ones. `state-set <feature> test_baseline
+  <json> --recover-baseline` still allows it. A blank baseline is refused at
+  any time: record `exit <status>, no output` for a suite that prints nothing.
+- **A session that does not hold the lock cannot write to a run.** `lock-take`
+  refused a second session, but every command after it still wrote. Now each
+  one that writes asks for the lock. `lock-release` and `abandon` no longer
+  act on a run another session holds; `--other-session` is the way out once
+  that session is gone. Without `CLAUDE_CODE_SESSION_ID`, only another run's
+  live lock refuses.
+- **A resume keeps its place.** Pre-flight on a resume moved the recorded
+  phase to `preflight`, so a session that ended there lost where the run was.
+  `--from` lets a run an older release left there back in at the phase it had
+  started. A DONE run entered again still moves.
+- **N tests its own fixes before it pushes them.** It runs the analyzer and
+  the suite, or cites a green result, again on the commit that holds the
+  fixes, at most `maxVerifyIters` rounds, and pushes only a commit so checked.
+- **`pipeline:status` no longer says to release a lock this session holds.**
+  `progress.sh board` now prints `lock.this_session`.
 
 ### Added
 
+- **Clocks that count every attempt and take the owner's time out.**
+  `pipeline-run.json` has a `timing` key: the run's start at pre-flight, each
+  attempt of each phase, each question with the time it was shown and
+  answered, and the time worked without those waits. What was not measured is
+  `null` and named under `gaps`, never 0. The new command is `progress.sh
+  question`; it always exits 0, so a clock never stops a run. `phases.<phase>.seconds` is as it was.
+- **`preflight.sh` prints `startedAt`**, and `init` takes it with `--started`.
+- **`phase-start <feature> DONE` writes `pipeline-run.json`**, so a finished
+  run always has its numbers.
 - **A run leaves a card that says how it stands.**
   `.delivery-kit/cards/pipeline.json` holds the phase and its name, which of
   the twenty it is, whether the run is at a question, blocked, stopped, done
