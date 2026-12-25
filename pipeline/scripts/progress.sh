@@ -12,7 +12,8 @@
 # recorded; suite-key prints a key,
 # suite-record a verdict, suite-lookup a record's path and a summary,
 # tap-check one summary line, and get the value it was asked for. board is
-# JSON, as the contract says: the phase board and the repository lock.
+# JSON, as the contract says: the phase board, the open gate and the
+# repository lock.
 #
 # Everything this file writes lives under .delivery-kit/, and the commit
 # commands write git commits, never a path under it. The state directory is
@@ -61,8 +62,11 @@ die()  { printf 'progress.sh: %s\n' "$*" >&2; exit 1; }
 # caller's environment names a file this process did not make, and an
 # inherited STATE_LOCK would also read as a lock already held.
 SK_SCRATCH='' TEXT_COPY='' TR_MSG='' TR_ERR='' SHOW_MSG='' STATE_VAL='' STATE_LOCK=''
+# The card's (see card_write): its temporary file, whether this command
+# changed something the card reports, and the session a removed lock named.
+CARD_TMP='' CARD_DUE='' CARD_SESSION=''
 on_exit() {
-  rm -f "${SK_SCRATCH:-}" "${TEXT_COPY:-}" "${TR_MSG:-}" "${TR_ERR:-}" "${SHOW_MSG:-}" "${STATE_VAL:-}"
+  rm -f "${SK_SCRATCH:-}" "${TEXT_COPY:-}" "${TR_MSG:-}" "${TR_ERR:-}" "${SHOW_MSG:-}" "${STATE_VAL:-}" "${CARD_TMP:-}"
   if [ -n "${STATE_LOCK:-}" ]; then lock_remove "$STATE_LOCK" || true; fi
 }
 trap on_exit EXIT
@@ -115,6 +119,9 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # The full phase alphabet. DONE is the terminal marker, not a phase a run
 # works in — but phase-start accepts it so a finishing run can record it.
 PHASES=" preflight A B C C.5 D E F F.5 G H H.5 H.7 I J K L M N N.5 O DONE "
+# Each phase's name for a person, in PHASES order: docs/phases.md's names,
+# which a test holds equal to these.
+PHASE_LABELS='probe and decide|extract the seed|specify|clarify|spec quality gate|plan|tasks|analyze|test baseline|implementer|implement|converge|simplify|deep review|analyzer and full suite|commit|push and pull request|pull request comments|re-verify|runtime check|release|done'
 # Word by word, never a substring match: `case "$PHASES" in *" $1 "*)`
 # accepted a run of adjacent names, because "A B" and "C C.5" with their
 # surrounding spaces ARE substrings of the list (measured). An exact
@@ -389,6 +396,7 @@ cmd_phase_start() {
      "$sf" > "$tmp"; then rm -f "$tmp"; die "the write to $sf failed — the state file is unchanged"; fi
   mv "$tmp" "$sf"
   state_unlock
+  CARD_DUE=1
 }
 
 cmd_phase_done() {
@@ -405,6 +413,7 @@ cmd_phase_done() {
      "$sf" > "$tmp"; then rm -f "$tmp"; die "the write to $sf failed — the state file is unchanged"; fi
   mv "$tmp" "$sf"
   state_unlock
+  CARD_DUE=1
 }
 
 # --from <phase> is offered by the resume prompt and validated against
@@ -572,7 +581,7 @@ cmd_commit_add() {
   tmp="$(mktemp "$sf.XXXXXX")" || die "could not make a temporary file beside $sf — nothing recorded"
   if ! jq ${JQB:+"$JQB"} "${jqargs[@]}" "$ENTRY_JQ"' .commits += [entry]' "$sf" > "$tmp"; then rm -f "$tmp"; die "the write to $sf failed — nothing recorded"; fi
   mv "$tmp" "$sf" || { rm -f "$tmp"; die "could not replace $sf — nothing recorded"; }
-  state_unlock
+  card_publish "$feature"
 }
 
 # piece-next names the next piece to build: the first `## Phase <N>:` section
@@ -696,6 +705,13 @@ not_abandoned() {
 # missing, done or abandoned. lock-take and board read both, so the board
 # calls a lock stale exactly when the next lock-take would take it over.
 lock_holder() { jq -r '.feature // empty' "$1" 2>/dev/null || true; }
+# lock_session <lock file> — the session the lock names, or nothing when its
+# id is not a plain name. jq judges it, not bash: a command substitution
+# drops a carriage return and a last line feed, and a name read after that is
+# not the one in the file.
+# shellcheck disable=SC2016 # a jq program: \\A and \\z are its regex's
+LOCK_SESSION_JQ='((.session | strings | select(test("\\A[A-Za-z0-9._:-]{1,128}\\z"))) // "")'
+lock_session() { jqs -s "if length == 1 then .[0] | $LOCK_SESSION_JQ else \"\" end" "$1" 2>/dev/null || true; }
 lock_holder_run() {
   local hs
   [ -n "$1" ] || { printf 'missing'; return 0; }
@@ -740,6 +756,7 @@ cmd_lock_take() {
       '{feature: $f, session: $s, taken_at: $t}' > "$lf" ) 2>/dev/null \
     || die "lost the lock race; run lock-take again"
   state_unlock
+  CARD_DUE=1
 }
 
 cmd_lock_release() {
@@ -750,8 +767,10 @@ cmd_lock_release() {
   [ -f "$lf" ] || { state_unlock; return 0; }
   holder="$(jq -r '.feature // empty' "$lf" 2>/dev/null || true)"
   [ "$holder" = "$feature" ] || die "lock is held by '$holder', not '$feature' — not releasing it"
+  CARD_SESSION="$(lock_session "$lf")"
   rm -f "$lf"
   state_unlock
+  CARD_DUE=1
 }
 
 # abandon <feature> — ends a run for good without finishing it. It records
@@ -784,8 +803,10 @@ cmd_abandon() {
   state_lock "$lf"
   holder="$(jq -r '.feature // empty' "$lf" 2>/dev/null || true)"
   if [ -f "$lf" ] && [ "$holder" = "$feature" ]; then
+    CARD_SESSION="$(lock_session "$lf")"
     rm -f "$lf"
     warn "released the repository lock, which $feature held"
+    CARD_DUE=1
   fi
   state_unlock
 }
@@ -808,13 +829,52 @@ cmd_get() {
   jq ${JQB:+"$JQB"} -r "$q" "$sf"
 }
 
+# GATE_JQ — run_gate: the question the run's current phase is open at, by
+# the state file, or null. One rule, read by board and by the card, so what
+# a run waits on is judged in one place: "clarify" at C and "release" at O
+# while the phase has no entry under gates; "implementer", then "review", at
+# G; "commit" at K; "push" at L. It says that no answer is recorded, never
+# that a question is on the screen: K first builds its list, and --auto
+# answers K and L by itself. A phase already completed asks nothing, and
+# neither does an abandoned run. O asks only where a release command is set:
+# without one it records that and moves on. An empty entry at L is what is
+# left when a joint answer is set aside: L asks again then, completed before
+# or not. Any other entry at L
+# with no answer may record what drop-stale removed, so it names nothing. A plain string is an older
+# pipeline's answer. Any other shape is null, never an error: board answers
+# for every state file validate passes, and validate does not look inside
+# gates or config.
+# shellcheck disable=SC2016 # a jq program: its $ names are jq's
+GATE_JQ='
+  def run_gate:
+    .current_phase as $p
+    | (.gates | if type == "object" then . else null end) as $g
+    | (.config | if type == "object" then .releaseCommand else null end) as $release
+    | if $g == null or (.abandoned // false) != false
+         or (any(.completed_phases[]; . == $p) and ($p != "L" or $g.L != {})) then null
+      else $g[$p] as $e | ($e | type) as $t
+      | if $p == "C" then (if $t == "null" then "clarify" else null end)
+        elif $p == "G" then
+          (if $t == "object" then [$e.answer, $e.reviewMode] elif $t == "string" then [$e, null]
+           elif $t == "null" then [null, null] else [false, null] end) as $a
+          | if $a[0] == null then "implementer"
+            elif $a[0] == "claude" and $a[1] == null then "review" else null end
+        elif $p == "K" then
+          (if $t == "null" or ($t == "object" and $e.answer == null) then "commit" else null end)
+        elif $p == "L" then (if $t == "null" or $e == {} then "push" else null end)
+        elif $p == "O" then
+          (if $t == "null" and ($release | type) == "string" and ($release | test("[^[:space:]]")) then "release" else null end)
+        else null end
+      end;'
+
 # board <feature> — read-only, for pipeline:status, which used to keep its
 # own copy of the phase list: nothing tied that copy to PHASES, and it never
 # looked at the repository lock. It prints one JSON object: `board`, every
 # phase of PHASES in order but DONE (the terminal marker, not a phase a run
 # works in), each `done`, `current` or `pending` — `current` is the phase
 # current_phase names, the one a resume re-enters, even when it is also
-# completed; and `lock`, null when no lock exists, else the holder's
+# completed; `gate`, the question that phase is open at, or null (see
+# GATE_JQ); and `lock`, null when no lock exists, else the holder's
 # `feature`, `session` and `taken_at` as the lock file records them,
 # `readable` (false when the lock is not one JSON object, and then those
 # three are null), `holder_run` and `stale` as lock-take judges them (see
@@ -846,15 +906,111 @@ cmd_board() {
       || lk="$(printf '{"feature":null,"session":null,"taken_at":null,"readable":false,"holder_run":"%s","stale":%s,"this_run":false}' "$run" "$stale")"
   fi
   # shellcheck disable=SC2016 # a jq program: $phases, $lock, $cur and $p are jq's
-  jq ${JQB:+"$JQB"} --arg phases "$PHASES" --argjson lock "$lk" '
+  jq ${JQB:+"$JQB"} --arg phases "$PHASES" --argjson lock "$lk" "$GATE_JQ"'
     .current_phase as $cur | .completed_phases as $done
-    | {feature, current_phase: $cur,
+    | {feature, current_phase: $cur, gate: run_gate,
        board: [$phases | split(" ") | .[] | select(. != "" and . != "DONE") as $p
                | {phase: $p,
                   state: (if $p == $cur then "current"
                           elif any($done[]; . == $p) then "done"
                           else "pending" end)}],
        lock: $lock}' "$sf"
+}
+
+# The card, .delivery-kit/cards/pipeline.json: how the run stands, in one
+# small file for a program that shows it, such as the mission-control pane.
+# It is an extra. The state file and the lock stay the run's memory, nothing
+# here reads the card to decide what the run does, and a card that cannot be
+# written changes neither what a command prints nor how it exits.
+# docs/configuration.md, "The run's card", is its contract.
+#
+# CARD_JQ builds it from the state file. The states, first match wins:
+# abandoned; done; blocked, the current phase's own `failure` entry with the
+# hook's output, as docs/rare-paths.md records one; stopped, no lock held;
+# at-gate, a gate named; recorded. No word of a question, a task, a commit
+# or a hook goes in. What cannot be told is left out: the gate, a session
+# whose id is not a plain name, a queue of questions pending-check would
+# refuse. It reads the file slurped and answers nothing for one that is not
+# a single valid state, as lock-take never looks inside: no card is made.
+# shellcheck disable=SC2016 # a jq program: its $ names are jq's
+CARD_JQ='
+  ($phases | split(" ") | map(select(. != ""))) as $all
+  | if length != 1 then empty else .[0] end
+  | select(type == "object" and (.completed_phases | type) == "array" and (.current_phase | type) == "string")
+  | . as $s | .current_phase as $p
+  | ($all | index($p)) as $i | select($i != null) | (($all | length) - 2) as $total
+  | (.gates | if type == "object" then . else null end) as $g
+  | run_gate as $gate
+  | (if pending_state == "ok" then [($g.pending // [])[] | select(has("answer") | not)] | length
+     else null end) as $pending
+  | (($g // {})[$p] | if type == "object" then .failure else null end
+     | if type == "object" then (.output | type) == "string" else false end) as $failed
+  | {v: 1}
+  + (if $session == "" then {} else {session: $session} end)
+  + {feature: $feature, at: $at, phase: $p, label: ($labels | split("|"))[$i],
+     position: ([$i, $total] | min), total: $total,
+     state: (($s | '"$RUN_END_JQ"') as $end
+             | if $end != "live" then $end elif $failed then "blocked"
+               elif ($live | not) then "stopped" elif $gate != null then "at-gate"
+               else "recorded" end)}
+  + (if $gate == null then {} else {gate: $gate} end)
+  + (if $pending == null then {} else {pending: $pending} end)'
+
+# card_write <feature> — writes the card, or leaves it as it is and says why
+# to nobody. card_publish runs it in a subshell of its own: from the dispatch
+# after a command that changed something, which says so in CARD_DUE, and from
+# commit-add at once, as the commit commands record from a subshell, where
+# CARD_DUE would be lost. set -e is off there, as it is left of an ||, so
+# every step that can fail says what happens then.
+#
+# git decides whether there is a card at all, asked about the card's whole
+# folder: check-ignore answers 0 only when it is ignored, holds no tracked
+# file, is in a repository and is not reached through a link. So a card, its
+# guard and its temporary file never show up in git status and never land
+# outside the repository, and an old guard that is removed whole is never a
+# folder someone committed. The slash at the end makes git take the path as a
+# folder before there is one, and refuse it when it is a link.
+#
+# The guard is the card's own, never the repository lock's: a write killed
+# while it held that one would make the next lock-take refuse for a minute.
+# The lock and the state file are read inside it, so of two writes at once
+# the later one always holds the newer facts. One second at most: a card is
+# not worth a longer wait.
+#
+# A run that does not hold the lock never speaks for the one that does. With
+# no lock at all, the card of another run that is still open stays: ending an
+# old run must not hide the one that waits.
+card_write() {
+  local card="$STATE_ROOT/cards/pipeline.json" sf lf live=false session="$CARD_SESSION" who
+  sf="$(state_file "$1")"; lf="$(lock_file)"
+  [ -f "$sf" ] || exit 0
+  git --no-literal-pathspecs check-ignore -q -- "${card%/*}/" || exit 0
+  if [ -L "$card" ] || { [ -e "$card" ] && [ ! -f "$card" ]; }; then exit 0; fi
+  [ -d "${card%/*}" ] || mkdir -p "${card%/*}" || exit 0
+  PROGRESS_LOCK_TRIES=10 state_lock "$card"
+  if [ -e "$lf" ] || [ -L "$lf" ]; then
+    # Anything but a file is not read: a pipe would hold this command.
+    [ -f "$lf" ] || exit 0
+    # Is it this run's, and whose session? One jq, as this runs at every step.
+    # shellcheck disable=SC2016 # a jq program: $f is jq's
+    who="$(jqs -s --arg f "$1" 'if length == 1 and .[0].feature == $f then "mine " + (.[0] | '"$LOCK_SESSION_JQ"') else "other" end' "$lf")" || exit 0
+    case "$who" in 'mine '*) live=true; session="${who#mine }" ;; *) exit 0 ;; esac
+  elif [ -f "$card" ]; then
+    who="$(jqs '.feature | strings' "$card")" || who=''
+    if [ "$who" != "$1" ] && feature_ok "$who" && [ "$(lock_holder_run "$who")" = live ]; then exit 0; fi
+  fi
+  CARD_TMP="$(mktemp "$card.XXXXXX")" || exit 0
+  jq ${JQB:+"$JQB"} -s --arg feature "$1" --arg phases "$PHASES" --arg labels "$PHASE_LABELS" \
+    --argjson live "$live" --arg session "$session" --arg at "$(now)" \
+    "$GATE_JQ def pending_state: $PENDING_OK_JQ; $CARD_JQ" "$sf" > "$CARD_TMP" || exit 0
+  [ -s "$CARD_TMP" ] || exit 0
+  mv -f "$CARD_TMP" "$card" || exit 0
+}
+# card_publish <feature> — card_write, quietly, and never a reason to stop. A
+# command may still hold its state lock here, and one process holds one.
+card_publish() {
+  state_unlock
+  ( card_write "$1" ) > /dev/null 2>&1 || true
 }
 
 # =============================================================================
@@ -1373,6 +1529,7 @@ state_write() {
   if ! ( validate_file "$tmp" ) > /dev/null; then rm -f "$tmp"; die "the write would leave $f invalid — the state file is unchanged"; fi
   mv "$tmp" "$f" || { rm -f "$tmp"; die "could not replace $f — the state file is unchanged"; }
   if [ "$held" -eq 0 ]; then state_unlock; fi
+  CARD_DUE=1
 }
 
 piece_saved() {
@@ -3791,3 +3948,5 @@ case "$cmd" in
   board)         shift 2; cmd_board "$feature_arg" "$@" ;;
   *) usage ;;
 esac
+# The command is over and has answered: the card is written after it.
+if [ -n "$CARD_DUE" ]; then card_publish "$feature_arg"; fi
