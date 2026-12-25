@@ -155,6 +155,36 @@ listed() { sed -n "s/^$1=\" \\(.*\\) \"\$/\\1/p" "$PROG"; }
   [ "$(jq -r .session "$LOCK")" = one ]
 }
 
+# A lock is a file anyone can write, and lock-take's refusal ends in commands a
+# person copies. So no value from the lock goes into one unless it is a run's
+# name, and none puts a terminal escape on the screen.
+@test "lock-take puts no text from the lock into a command unless it is a run's name" {
+  local h esc n=0
+  esc="$(printf '\033')"
+  for h in 'x; touch PWNED #' 'x$(touch PWNED)' 'x`id`' "x' y" $'x\ntouch PWNED'; do
+    mkdir -p ".delivery-kit/runs/$h" 2> /dev/null || continue
+    cp "$SF" ".delivery-kit/runs/$h/progress.json"
+    jq -n --arg h "$h" --arg s "s${esc}[31m" '{feature: $h, session: $s, taken_at: ("t" + $s)}' > "$LOCK"
+    cp "$LOCK" lock.before
+    as one lock-take "$F" one
+    [ "$status" -eq 1 ] || { echo "a live run's lock was taken over: $h"; false; }
+    [[ "$stderr" != *"lock-release"* ]] || { echo "a command holds the lock's text: $stderr"; false; }
+    [[ "$stderr" == *"names no valid run"*"rm '$LOCK'"* ]] || { echo "no way out is named: $stderr"; false; }
+    [[ "$stderr" != *"$esc"* ]] || { echo "an escape reached the screen"; false; }
+    cmp lock.before "$LOCK"
+    n=$((n + 1))
+  done
+  # A line feed in a folder's name is not possible on every system.
+  [ "$n" -ge 4 ] || { echo "only $n hostile names were tried"; false; }
+  # A name in any language is a run's name, and its command is whole.
+  h=001-ميزة
+  passes two init "$h" b main other
+  jq -n --arg h "$h" '{feature: $h, session: "two", taken_at: "t"}' > "$LOCK"
+  as one lock-take "$F" one
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *"feature: $h"*"progress.sh lock-release $h --other-session"* ]] || { echo "$stderr"; false; }
+}
+
 @test "a lock another run holds stops a session's writes to this run" {
   bash "$PROG" init 002-other b main web > /dev/null
   passes one lock-take 002-other one

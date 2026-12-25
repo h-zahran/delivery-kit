@@ -955,6 +955,7 @@ lock_ours() {
 }
 
 cmd_lock_take() {
+  local holder_s sess_s taken_s
   feature="$1"; session="${2:-}"
   [ -n "$session" ] || die "lock-take needs a session id"
   # A lock under any other id would refuse this session's own next command.
@@ -963,7 +964,7 @@ cmd_lock_take() {
   lf="$(lock_file)"; mkdir -p "$STATE_ROOT"
   state_lock "$lf"
   if [ -f "$lf" ]; then
-    holder="$(lock_holder "$lf")"
+    holder="$(lock_holder "$lf")"; shown holder_s "${holder:-unknown}"
     # The run and session that hold the lock already have it: a resume takes
     # it at pre-flight and again in phase B, and must not stop on its own
     # lock. Nothing is printed and the lock is left as it is.
@@ -976,15 +977,23 @@ cmd_lock_take() {
     if [ "$stale" = true ]; then
       # A crashed session must never lock the repository permanently — that
       # failure mode turns a safety feature into an outage.
-      warn "taking over a stale lock (holder '${holder:-unknown}' has no live run)"
+      warn "taking over a stale lock (holder '$holder_s' has no live run)"
       rm -f "$lf"
     else
       warn "the repository is locked by a live run:"
-      warn "  feature: $holder"
-      warn "  session: $(jq -r '.session // "unknown"' "$lf")"
-      warn "  taken:   $(jq -r '.taken_at // "unknown"' "$lf")"
-      warn "if that session is truly gone, end its hold: progress.sh lock-release $holder --other-session"
-      warn "or remove the lock yourself: rm '$lf'"
+      shown sess_s "$(jqs '.session // "unknown"' "$lf" 2>/dev/null || true)"
+      shown taken_s "$(jqs '.taken_at // "unknown"' "$lf" 2>/dev/null || true)"
+      warn "  feature: $holder_s"
+      warn "  session: $sess_s"
+      warn "  taken:   $taken_s"
+      # These lines are copied into a shell, and anyone can write a lock: only
+      # a run's name, which holds nothing a shell reads, goes into a command.
+      if feature_ok "$holder"; then
+        warn "if that session is truly gone, end its hold: progress.sh lock-release $holder --other-session"
+        warn "or remove the lock yourself: rm '$lf'"
+      else
+        warn "the lock names no valid run: look at it, and if no session holds it, remove it yourself: rm '$lf'"
+      fi
       exit 1
     fi
   fi
