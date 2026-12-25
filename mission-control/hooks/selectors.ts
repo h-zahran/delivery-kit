@@ -16,7 +16,7 @@ import type { Cost } from './cost'
 import { etaOf, etaPart, isTodoPlan } from './eta'
 import { shortNames } from './fit'
 import { burnPerHour, runOut } from './forecast'
-import { modelName } from './format'
+import { modelName, shortTool } from './format'
 import { isOpen, shownOf } from './held'
 import type { Shown } from './held'
 import type { State } from './robots'
@@ -85,6 +85,32 @@ export function crewOf(list: readonly AgentRun[], now: number): Crew {
     isOn: states.some(s => s !== 'idle'),
   }
 }
+
+// --- who waits for the person
+
+/** One loop that asked for a permission and still waits. */
+export type Need = {
+  /** 'main' or a helper's id. */
+  owner: string
+  name: string
+  /** The tool it asked for. */
+  tool?: string
+  since: number
+}
+
+/** Main and the helpers whose robot shows a wait for you, the longest wait first. */
+export function needsOf(m: MainLoop, list: readonly AgentRun[], now: number): Need[] {
+  const needs = list.filter(a => stateOf(a, now) === 'wait').map(a => ({ owner: a.id, name: a.description || a.type, tool: a.waitTool, since: a.waitSince ?? now }))
+  if (mainStateOf(m, now) === 'wait') needs.unshift({ owner: 'main', name: 'Main', tool: m.waitTool, since: m.waitSince ?? now })
+  return needs.sort((x, y) => x.since - y.since)
+}
+
+// Measured on 2.1.311 and 2.1.358: a question and a plan come through the same
+// event as a permission, under the names of their tools.
+const ASKED: Record<string, string> = { AskUserQuestion: 'a question', ExitPlanMode: 'a plan' }
+
+/** What is asked of you, after "needs you": `OK for Bash`, `a question`, `a plan`. */
+export const needText = (tool?: string): string => (tool ? (Object.hasOwn(ASKED, tool) ? ASKED[tool] ?? '' : `OK for ${shortTool(tool)}`) : 'your OK')
 
 // --- main
 
@@ -314,6 +340,8 @@ export type PaneIn = {
 
 export type PaneView = {
   isWorking: boolean
+  /** Who waits for the person, the longest wait first. */
+  needs: Need[]
   crew: Crew
   main: MainView
   asks: Asks
@@ -330,6 +358,7 @@ export function paneOf(s: PaneIn, now: number): PaneView {
   const batches = batchesOf(s.agents, now)
   return {
     isWorking: s.main.isBusy || crew.lead !== undefined,
+    needs: needsOf(s.main, s.agents, now),
     crew,
     main: mainOf(s.main, s.usage, s.agents, s.tracks, now),
     asks: asksOf(s.asks, s.main, s.agents),

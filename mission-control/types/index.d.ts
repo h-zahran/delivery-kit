@@ -169,6 +169,10 @@ export type View = {
   /** True: DONE shows every agent, not only the newest few. */
   isDoneAll?: boolean
   isBandHidden: boolean
+  /** Desktop: the parts below the figures that are open, by name. */
+  sections?: string[]
+  /** Desktop: every open helper shows, not only the first few. */
+  isHelpersAll?: boolean
   /** Which tab of the pane shows. */
   tab?: 'live' | 'timeline' | 'files'
 }

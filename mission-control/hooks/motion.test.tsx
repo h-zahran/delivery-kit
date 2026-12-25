@@ -75,19 +75,19 @@ const play = async (ui: Moving, key: string, ms: number, ticks: number) => {
   return seen
 }
 
-// Each moving part, on each surface that draws one.
+// Each moving part, on each surface that draws one. The desktop's robots are
+// pictures that stand still (desktop-robot.test.ts).
 const PARTS = [
-  { what: 'a robot in the pane', site: PANE, key: 'r-ag-1-c' },
-  { what: "the band's spinner", site: BAND, key: 'mc-spin' },
+  { what: 'a robot in the pane', site: PANE, key: 'r-ag-1-c', surfaces: ['terminal'] },
+  { what: "the band's spinner", site: BAND, key: 'mc-spin', surfaces: ['terminal', 'desktop'] },
 ] as const
-const SURFACES = ['terminal', 'desktop'] as const
 
-for (const { what, site, key } of PARTS) {
+for (const { what, site, key, surfaces } of PARTS) {
   test(`motion: ${what} plays its frames in order, from its own start`, ENGINE, async ($, on) => {
     mock.clock(on)
     on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'ag-1' }))
     await $.agent.spawn(spawnArgs('scan docs'))
-    for (const surface of SURFACES) {
+    for (const surface of surfaces) {
       const ui = (await $.ui.mount({ ...site, surface } as never)) as unknown as Moving
       const clip = await clipFor(ui, key)
       const ticks = clip.seq.length + 2
@@ -102,7 +102,7 @@ for (const { what, site, key } of PARTS) {
     mock.clock(on)
     on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'ag-1' }))
     await $.agent.spawn(spawnArgs('scan docs'))
-    for (const surface of SURFACES) {
+    for (const surface of surfaces) {
       const ui = (await $.ui.mount({ ...site, surface } as never)) as unknown as Moving
       const clip = await clipFor(ui, key)
       await ui.advance(clip.ms * 3)

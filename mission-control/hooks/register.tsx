@@ -6,6 +6,7 @@ import type { AgentRun, Ask, Compaction, FileTouch, Held, MainLoop, RunStatus, T
 import { costFrom, fmtCost, sameCost } from './cost'
 import type { Cost } from './cost'
 import { costSpark, dropCosts, fmtEta, pushSample } from './forecast'
+import { desktopPane } from './desktop-pane'
 import { applyStep, parseStep, stepToolArgs, stepToolFullName, withHint } from './progress'
 import { batchesOf, receipt, timeline } from './summary'
 import { addAsk, applyAskCall, ASK_TOOL_FULL, askToolArgs, composeContext, composePlanLine, composePlanRule, composeSection, fromPerson, markAnswered, parseAskCall, shownAsk, takeBack } from './asks'
@@ -1194,8 +1195,37 @@ export const register: Register = (on, options) => {
       owner === 'main' ? C.brand : ((list.find(a => a.id === owner) ?? list.find(a => a.type === owner))?.color ?? C.fg2)
 
     // A refused write is caught here, as on the band: a press never rejects.
-    const toggle = (id: string) =>
-      void update($, view, prev => ({ ...prev, expanded: prev.expanded === id ? '' : id })).catch(() => undefined)
+    const look = (to: (v: View) => Partial<View>) => void update($, view, prev => ({ ...prev, ...to(prev) })).catch(() => undefined)
+    const toggle = (id: string) => look(prev => ({ expanded: prev.expanded === id ? '' : id }))
+
+    // The app draws with pictures and its own type; every other surface with characters.
+    if (e.surface === 'desktop') {
+      return desktopPane(
+        $.ui.resolve(e),
+        {
+          facts,
+          main: m,
+          agents: list,
+          files: touched,
+          usage: u,
+          tracks: tr,
+          compactions: compacts,
+          talk: isTalkOn ? talkLines : undefined,
+          messages,
+          view: v,
+          bodyColumns: e.props.bodyColumns || WIDTH,
+          placement: e.props.placement,
+          now,
+        },
+        {
+          toggle,
+          toggleSection: id =>
+            look(({ sections = [] }) => ({ sections: sections.includes(id) ? sections.filter(x => x !== id) : [...sections, id] })),
+          showHelpers: () => look(prev => ({ isHelpersAll: !prev.isHelpersAll })),
+          showFinished: () => look(prev => ({ isDoneAll: !prev.isDoneAll })),
+        },
+      )
+    }
 
     // --- cards: a rounded frame drawn as cells, its title and meta in the top border
 

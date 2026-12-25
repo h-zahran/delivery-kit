@@ -228,4 +228,10 @@ test('integration: a refused view write rejects no press, on the band or in the 
     expect(await pressed(pane, key)).toBe('ok')
   }
   await pane.unmount()
+  const app = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  for (const key of ['x-main', 'x-ag-1', 's-finished']) {
+    expect(await app.find({ key })).toBeDefined()
+    expect(await pressed(app, key)).toBe('ok')
+  }
+  await app.unmount()
 })

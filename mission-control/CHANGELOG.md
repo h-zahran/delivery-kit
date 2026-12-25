@@ -4,6 +4,16 @@ All notable changes to the `mission-control` plugin.
 
 ## [Unreleased]
 
+### Added
+
+- **A pane of its own in the desktop app.** It drew the terminal's characters
+  there. Now the robots are pictures, the type and the colors are the app's own,
+  and light and dark both read well. Who needs you comes first and says for what:
+  an OK for a tool, a question or a plan. Six helpers show, and a click shows the
+  rest. Requests, finished helpers, activity, files and messages are folded, each
+  with its counts. A minimized pane is one robot and one line. The robots there
+  stand still for everyone. Nothing changes in the terminal or in the editors.
+
 ### Fixed
 
 - **The robots stand still for a person who asked for less motion.** They and

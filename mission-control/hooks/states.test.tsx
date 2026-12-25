@@ -247,25 +247,33 @@ test('states: a helper that waits holds back no other helper\'s end, and is held
 
 // --- the word a helper's row shows ---------------------------------------------
 
+// Where each surface says it.
+const PLACES = {
+  terminal: { helper: 'ag-1-rows', word: 'waiting…', finished: 'done', crew: 'main-rows', counts: '1 helper waiting', needs: 'run' },
+  desktop: { helper: 'helper-ag-1', word: 'Waiting', finished: 'section-finished', crew: 'helpers-meta', counts: '1 waiting', needs: 'needs' },
+} as const
+
 for (const surface of SURFACES) {
-  test(`states: ${surface}: a helper that waits on its own work says so at once, in HELPERS and not in DONE`, ENGINE, async ($, on) => {
+  test(`states: ${surface}: a helper that waits on its own work says so at once, among the helpers and not the finished`, ENGINE, async ($, on) => {
+    const at = PLACES[surface]
     const s = await session($, on)
     await s.spawn('ag-1')
     await s.clock.advance(20_000)
-    expect((await drawn($, surface))('ag-1-rows')).not.toContain('waiting')
+    expect((await drawn($, surface))(at.helper)).toContain('fix the login page')
+    expect((await drawn($, surface))(at.helper)).not.toContain(at.word)
     await s.end('ag-1', 'waiting')
     for (const _ of ['at once', 'after two looks at the list']) {
       const see = await drawn($, surface)
-      expect(see('ag-1-rows')).toContain('waiting…')
-      expect(see('done')).not.toContain('fix the login page')
-      expect(see('main-rows')).toContain('1 helper waiting')
+      expect(see(at.helper)).toContain(at.word)
+      expect(see(at.finished)).not.toContain('fix the login page')
+      expect(see(at.crew)).toContain(at.counts)
       // Nothing here waits for the person.
-      expect(see('main-rows')).not.toContain('for you')
-      expect(see('run')).not.toContain('needs you')
+      expect(see(at.crew)).not.toContain('for you')
+      expect(see(at.needs)).not.toMatch(/needs you/i)
       await s.clock.advance(12_000)
     }
     await s.spawn('ag-1', { isWake: true, prompt: '<task-notification>' })
-    expect((await drawn($, surface))('ag-1-rows')).not.toContain('waiting')
+    expect((await drawn($, surface))(at.helper)).not.toContain(at.word)
   })
 }
 

@@ -30,6 +30,19 @@ const BAND = {
   props: { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 4, bodyColumns: 120, scroll: { offset: 0, bodyRows: 4 }, view: {} },
 } as const
 const SURFACES = ['terminal', 'desktop'] as const
+// Where each surface writes a figure, and its words for one that nobody has.
+const HEADER = {
+  terminal: { ctx: 'hdr-ctx', money: 'hdr-money', noCtx: 'ctx unknown', noCost: 'cost unknown', noPace: 'burn unknown' },
+  desktop: { ctx: 'res-ctx', money: 'res-cost', noCtx: 'Contextunknown', noCost: 'Est. costunknown', noPace: 'pace unknown' },
+} as const
+/** The figures of `ag-1`: a row of its card, or on the desktop its opened details. */
+async function helperFigures(ui: Drawing & { press: (t: { key: string }) => Promise<unknown> }, surface: (typeof SURFACES)[number]): Promise<string> {
+  if (surface === 'terminal') return row(ui, 'ag-1-4')
+  await ui.press({ key: 'x-ag-1' })
+  const text = await row(ui, 'details-ag-1')
+  await ui.press({ key: 'x-ag-1' })
+  return text
+}
 
 type Engine = Parameters<TestBody>[0]
 type Node = { type: string; props?: Record<string, unknown>; children?: (Node | string)[] }
@@ -146,12 +159,13 @@ for (const surface of SURFACES) {
     usageIs(on, () => ({ cost: { usd: 0 } }))
     await begin($)
     const ui = await $.ui.mount({ ...PANE, surface })
-    const ctx = await row(ui, 'hdr-ctx')
-    expect(ctx).toContain('ctx unknown')
+    const at = HEADER[surface]
+    const ctx = await row(ui, at.ctx)
+    expect(ctx).toContain(at.noCtx)
     expect(ctx).not.toMatch(/%|╍|━/)
-    const money = await row(ui, 'hdr-money')
+    const money = await row(ui, at.money)
     expect(money).toContain('$0.00')
-    expect(money).toContain('burn unknown')
+    expect(money).toContain(at.noPace)
     expect(money).not.toContain('/h')
     await ui.unmount()
   })
@@ -162,10 +176,11 @@ for (const surface of SURFACES) {
     usageIs(on, () => ({ percent: 12, tokens: 24_000 }))
     await begin($)
     const ui = await $.ui.mount({ ...PANE, surface })
-    const money = await row(ui, 'hdr-money')
-    expect(money).toContain('cost unknown')
+    const at = HEADER[surface]
+    const money = await row(ui, at.money)
+    expect(money).toContain(at.noCost)
     expect(money).not.toContain('$')
-    expect(await row(ui, 'hdr-ctx')).toMatch(/12%.*24k/)
+    expect(await row(ui, at.ctx)).toMatch(/12%.*24k/)
     await ui.unmount()
   })
 }
@@ -287,20 +302,20 @@ for (const surface of SURFACES) {
     usd = 0.2
     await step()
     const ui = await $.ui.mount({ ...PANE, surface })
-    const line = await row(ui, 'ag-1-4')
+    const line = await helperFigures(ui, surface)
     expect(line).toContain('~$0.20')
     expect(line).toContain('50%')
     await ui.unmount()
   })
 
-  test(`helper on ${surface}: with no cost and no window from the engine, a dash and the tokens it did report`, ENGINE, async ($, on) => {
+  test(`helper on ${surface}: with no cost and no window from the engine, that is said, beside the tokens it did report`, ENGINE, async ($, on) => {
     const { step } = await helper($, on, () => ({}))
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect(await row(ui, 'ag-1-4')).toMatch(/ctx — .*—/)
+    const isDesktop = surface === 'desktop'
+    expect(await helperFigures(ui, surface)).toMatch(isDesktop ? /context unknown · cost unknown/ : /ctx — .*—/)
     await step()
-    const line = await row(ui, 'ag-1-4')
-    expect(line).toContain('ctx 84k')
-    expect(line).toMatch(/—\s*│?\s*$/)
+    const line = await helperFigures(ui, surface)
+    expect(line).toMatch(isDesktop ? /84k tokens of context · cost unknown/ : /ctx 84k.*—\s*│?\s*$/)
     expect(line).not.toMatch(/[%$]/)
     await ui.unmount()
   })
