@@ -614,31 +614,41 @@ jobs:
   # not CI and not scripts/run-suite.sh.
   #
   # It needs no account and no key. Measured 2026-11-07 with the npm package
-  # at the version pinned below: HOME an empty folder, the environment
+  # at the first version pinned below: HOME an empty folder, the environment
   # emptied to PATH alone, all 147 tests passed in about 15 s, and a planted
   # failing test made it exit 1. So the job holds no secret and asks for none.
   #
   # ubuntu only, for now. The test files simulate the other platforms' paths
   # and shells themselves, and run here too; this job has not been measured
   # on macOS or Windows.
+  #
+  # Two versions, one job each. The older is the oldest the plugin supports: a
+  # prop that version does not know blanks the whole pane there, so a drawing
+  # is only safe once it has been drawn on it. The newer has what the older
+  # lacks, such as telling a robot that the person asked for less motion.
+  # Both legs report whatever the other does: which version broke is the news.
   mission-control:
-    name: mission-control tests
+    name: mission-control tests (Claude Code ${{ matrix.claude-code }})
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        claude-code: ['2.1.311', '2.1.358']
     # About 15 s of tests, measured locally; the npm download is network time
     # no run has measured yet. 10 minutes catches a hang and nothing else.
     timeout-minutes: 10
     # PINNED, for the reason jq and shellcheck are: a version nobody chose is
-    # a version nobody can match. 2.1.311 is the package's `stable` dist-tag
-    # on 2026-11-07 and the version measured green above; the node version is
-    # the one that installed it. The step after the install refuses any other
-    # Claude Code, by name.
+    # a version nobody can match. 2.1.311 was the package's `stable` dist-tag
+    # on 2026-11-07 and is the version measured green above; 2.1.358 was its
+    # `latest` on 2026-12-25. The node version is the one that installed the
+    # first. The step after the install refuses any other Claude Code, by name.
     #
     # What is NOT pinned by a checksum: npm checks each package against the
     # integrity the registry records for it, and the executable arrives as a
     # per-platform optional package of the same version. No hash of our own
     # stands beside those, as one does for jq; that is the registry's word.
     env:
-      CLAUDE_CODE_VERSION: '2.1.311'
+      CLAUDE_CODE_VERSION: ${{ matrix.claude-code }}
       NODE_VERSION: '24.22.2'
     steps:
       - uses: actions/checkout@v7
@@ -692,6 +702,17 @@ jobs:
           if [ "${failed:-1}" -ne 0 ] || [ "${passed:--1}" -ne "${ran% *}" ]; then
             echo "::error title=failed tests::mission-control: ${passed:-?} of ${ran% *} passed, ${failed:-?} failed"
             exit 1
+          fi
+          # Whether a robot stands still can be asked only where the kit can say
+          # "less motion", and 2.1.311's cannot: its tests take another branch,
+          # and pass. So everywhere else the branch must have run, on both
+          # surfaces and for both moving parts; each prints this line once.
+          if [ "$CLAUDE_CODE_VERSION" != '2.1.311' ]; then
+            still="$(grep -c '^ *motion: less motion tested, ' "$out" || true)"
+            if [ "$still" -ne 4 ]; then
+              echo "::error title=motion untested::the less-motion tests reported $still of 4 drawings on Claude Code $CLAUDE_CODE_VERSION"
+              exit 1
+            fi
           fi
           exit "$rc"
 
