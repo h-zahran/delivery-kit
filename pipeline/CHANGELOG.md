@@ -26,6 +26,9 @@ All notable changes to the `pipeline` plugin.
   act on a run another session holds; `--other-session` is the way out once
   that session is gone. Without `CLAUDE_CODE_SESSION_ID`, only another run's
   live lock refuses.
+- **`lock-take` puts no text from the lock file into a command it prints**
+  unless it is a run's name, and prints the rest with no terminal escape. A
+  lock is a file anyone can write, and those lines are meant to be copied.
 - **A resume keeps its place.** Pre-flight on a resume moved the recorded
   phase to `preflight`, so a session that ended there lost where the run was.
   `--from` lets a run an older release left there back in at the phase it had
