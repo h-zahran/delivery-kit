@@ -2434,9 +2434,13 @@ export const register: Register = (on, options) => {
             'pipe-now',
             C.frame,
             line('pipe-now-t', <Text color={PIPE_COLOR[run.tone]}>{run.now}</Text>),
-            run.place && fixed('pipe-now-r', <Text color={C.muted}> {run.place}</Text>),
           )}
-          {cardRow('pipe-run', C.frame, line('pipe-run-t', <Text color={C.fg2}>{run.feature}</Text>))}
+          {cardRow(
+            'pipe-run',
+            C.frame,
+            line('pipe-run-t', <Text color={C.fg2}>{run.feature}</Text>),
+            run.place && fixed('pipe-run-r', <Text color={C.muted}>  {run.place}</Text>),
+          )}
           {run.waits && cardRow('pipe-waits', C.frame, line('pipe-waits-t', <Text color={C.muted}>{run.waits}</Text>))}
           {cardBottom('pipe', C.frame)}
         </Box>

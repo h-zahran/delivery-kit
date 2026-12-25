@@ -778,8 +778,79 @@ scene('main and a helper need an OK, in the pane and on the band', async s => {
   )
 })
 
+// A disk with the card of a pipeline's run, and a pane that is open. `$.session.id()` is s-1.
+function withRun(on: On, over: object = {}) {
+  const card = JSON.stringify({ v: 1, session: 's-1', feature: '061-login', at: new Date(START).toISOString().replace('.000Z', 'Z'), label: 'commit', position: 15, total: 20, state: 'at-gate', gate: 'commit', pending: 2, ...over })
+  on('session.root', () => ({ value: '/work/app' }))
+  on('session.id', () => ({ value: 's-1' }))
+  on('ui.panes', () => ({ value: [{ id: 'mission-control', isShown: true, isPlaced: true }] as never }))
+  on('fs.stat', (_, e) => ({ value: { kind: e.path.endsWith('.json') ? 'file' : 'dir', size: card.length, mtimeMs: 1, isLink: false } as never }))
+  on('fs.read', () => ({ value: card }) as never)
+}
+
+const RUNS: Record<string, object> = {
+  'a run of the pipeline': {},
+  'a run a hook rejected, no question open': { state: 'blocked', gate: undefined, pending: 0 },
+  'a run of another session': { session: 's-2', state: 'stopped', gate: undefined },
+}
+for (const [name, over] of Object.entries(RUNS)) {
+  test(`terminal baseline: ${name}`, ENGINE, async ($, on) => {
+    withRun(on, over)
+    const s = await ownSession($, on)
+    await s.begin()
+    // Drawn once, as an open pane is: from then on the mod looks for a card.
+    await (await $.ui.mount(pane(46))).unmount()
+    await s.clock.advance(5 * MIN)
+    await s.pane(name, 'pipe')
+  })
+}
+
 // A small dock, 44 columns by 18 rows, and more helpers than it can hold: who waits
 // for you is on the screen before any scroll.
+/** How many rows of the screen each part of the pane begins under. */
+const rowsUnder = (root: Node): Map<unknown, number> => {
+  const under = new Map<unknown, number>()
+  // Gives how high a part is: in a column the parts stand one under the other, in a row side by side.
+  const walk = (n: Node | string, at: number): number => {
+    if (typeof n === 'string') return 1
+    const { key, height, flexDirection } = n.props ?? {}
+    if (key !== undefined && !under.has(key)) under.set(key, at)
+    let own = 0
+    for (const c of n.type === 'Text' ? [] : (n.children ?? [])) own = flexDirection === 'column' ? own + walk(c, at + own) : Math.max(own, walk(c, at))
+    return typeof height === 'number' ? height : Math.max(1, own)
+  }
+  walk(root, 0)
+  return under
+}
+
+test('terminal: in a small pane with twenty helpers and a run of the pipeline, who waits for you and the run are in sight', ENGINE, async ($, on) => {
+  withRun(on)
+  const s = await ownSession($, on)
+  await s.begin()
+  await s.ask('fix the login bug')
+  await s.turn()
+  for (let i = 1; i <= 20; i++) await s.spawn(`part ${i}`)
+  const small = pane(44)
+  const at18 = { ...small, props: { ...small.props, scroll: { offset: 0, bodyRows: 18 } } }
+  const parts = async () => {
+    const ui = await $.ui.mount(at18)
+    const under = rowsUnder((await ui.drawn()) as Node)
+    await ui.unmount()
+    return under
+  }
+  await parts()
+  await s.leave({ tool: 'Bash', command: 'git push', agentId: 'ag-19' })
+  await s.needsOk('Bash', 'ag-19')
+  await s.clock.advance(12 * SEC)
+  const under = await parts()
+  expect(under.get('needs')).toBeLessThan(18)
+  expect(under.get('pipe')).toBeGreaterThan(Number(under.get('needs')))
+  expect(under.get('pipe')).toBeLessThan(18)
+  // It takes one row, and the next card follows.
+  expect(Number(under.get('asks')) - Number(under.get('pipe'))).toBe(1)
+  await s.close()
+})
+
 test('terminal: in a small pane with twenty helpers, the one that waits for you is in sight', ENGINE, async ($, on) => {
   const s = await ownSession($, on, () => ({
     context: { window: 200_000, percent: 71, tokens: 142_000 },

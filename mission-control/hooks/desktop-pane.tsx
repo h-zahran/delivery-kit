@@ -21,7 +21,7 @@ import { crewWords } from './held'
 import type { Shown } from './held'
 import type { State } from './robots'
 import { sayOf } from './roles'
-import { helperOf, modelText, needText, pipeRow } from './selectors'
+import { helperOf, modelText, needText } from './selectors'
 import type { HelperView, Limit, PaneView, PipeTone, Plan } from './selectors'
 import { receipt } from './summary'
 import { callLabel, fromPlugin } from './plugins'
@@ -299,7 +299,7 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
     ),
   )
 
-  // --- the pipeline's run: a card for this session's, one quiet row for any other
+  // --- the pipeline's run: a card for this session's, two quiet lines for any other
 
   const run = facts.pipe
   const pipeCard =
@@ -322,16 +322,21 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
             </Text>,
             'pipe-now',
           )}
-          {run.place && !isTiny ? figure(run.place, 'pipe-place') : null}
+          {run.place && !isNarrow ? figure(run.place, 'pipe-place') : null}
         </Box>,
+        run.place && isNarrow ? note('pipe-place', run.place) : null,
         run.waits ? note('pipe-waits', run.waits) : null,
       )
     ) : (
-      <Box key="pipe" flexDirection="row" gap="sm" paddingX="sm">
-        <Text size="caption" weight="medium">
-          Pipeline
-        </Text>
-        {grow(small(capital(pipeRow(run))), 'pipe-row')}
+      <Box key="pipe" flexDirection="column" gap="xs" paddingX="sm">
+        <Box flexDirection="row" gap="sm">
+          <Text size="caption" weight="medium">
+            Pipeline
+          </Text>
+          {grow(small(run.feature), 'pipe-run')}
+          {figure(run.age, 'pipe-age')}
+        </Box>
+        {note('pipe-now', capital([run.whose, run.now].filter(Boolean).join(' · ')))}
       </Box>
     ))
 

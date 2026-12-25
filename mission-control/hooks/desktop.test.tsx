@@ -7,7 +7,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 import type { Args, On } from 'claude-code'
 
-import type { AgentRun, Ask, Compaction, FileTouch, MainLoop, Msg, Sample, StepTrack, TalkLine, ToolRow, Usage, View } from '../types'
+import type { AgentRun, Ask, Compaction, FileTouch, MainLoop, Msg, PipeCard, PipeRun, Sample, StepTrack, TalkLine, ToolRow, Usage, View } from '../types'
 import { desktopPane } from './desktop-pane'
 import type { Acts, DesktopIn } from './desktop-pane'
 import { paneOf } from './selectors'
@@ -45,6 +45,11 @@ const loop = (over: Partial<MainLoop> = {}): MainLoop => ({ isBusy: true, turnSt
 const ask = (id: string, over: Partial<Ask> = {}): Ask => ({ id, text: `ask ${id}`, status: 'open', at: NOW - 5 * MIN, ...over })
 const touch = (path: string, over: Partial<FileTouch> = {}): FileTouch => ({ path, kind: 'edit', at: NOW - MIN, owner: 'main', editors: ['main'], ...over })
 
+const pipe = (over: Partial<PipeCard> = {}, isOurs = true): PipeRun => ({
+  card: { session: 's-1', feature: '061-login', at: NOW - 5 * MIN, label: 'commit', position: 15, total: 20, state: 'at-gate', isUnanswered: true, pending: 2, ...over },
+  isOurs,
+})
+
 type Session = {
   main?: MainLoop
   agents?: AgentRun[]
@@ -53,6 +58,7 @@ type Session = {
   samples?: Sample[]
   asks?: Ask[]
   tracks?: Record<string, StepTrack>
+  pipe?: PipeRun
   compactions?: Compaction[]
   talk?: TalkLine[]
   messages?: Msg[]
@@ -72,7 +78,7 @@ const inputOf = (s: Session): DesktopIn => {
   const asks = s.asks ?? []
   const tracks = s.tracks ?? {}
   return {
-    facts: paneOf({ main, agents, files, usage, samples: s.samples ?? [], asks, tracks }, NOW),
+    facts: paneOf({ main, agents, files, usage, samples: s.samples ?? [], asks, tracks, pipe: s.pipe ?? null }, NOW),
     main,
     agents,
     files,
@@ -214,7 +220,12 @@ const SHAPES: Record<string, Session> = {
     bodyColumns: 30,
     view: { expanded: 'p1' },
   },
-  minimized: { ...FULL, bodyColumns: 24, placement: 'widget' },
+  'a run of the pipeline': { ...FULL, pipe: pipe() },
+  'a run a hook rejected, narrow': { pipe: pipe({ state: 'blocked', isUnanswered: undefined, feature: 'صفحة-الدخول' }), bodyColumns: 30 },
+  'a run, as at 200% zoom': { pipe: pipe(), bodyColumns: 21 },
+  'a run of another session': { pipe: pipe({ feature: 'صفحة-الدخول' }, false) },
+  'a run of another session, narrow': { pipe: pipe({}, false), bodyColumns: 21 },
+  minimized: { ...FULL, bodyColumns: 24, placement: 'widget', pipe: pipe() },
   'minimized, nothing yet': { bodyColumns: 24, placement: 'widget' },
   'a seat of a later version': { ...FULL, placement: 'somewhere-new' },
 }
@@ -602,6 +613,58 @@ test('desktop: the finished helpers show the newest five, then all', ENGINE, asy
   expect(few.at('more-finished')).toBe('Show 3 more')
   const all = await draw({ agents, view: { sections: ['finished'], isDoneAll: true } })
   expect(all.keys.filter(k => k.startsWith('helper-'))).toHaveLength(8)
+})
+
+// --- the pipeline's run
+
+test('desktop: this session\'s run is a card after main, with its words in cells of their own', ENGINE, async ($, on) => {
+  const draw = studio($, on)
+  const s = await draw({ ...FULL, pipe: pipe() })
+  const cards = s.keys.filter(k => ['needs', 'main', 'pipe', 'helpers'].includes(k))
+  expect(cards).toEqual(['needs', 'main', 'pipe', 'helpers'])
+  expect(s.at('pipe-run')).toBe('061-login')
+  expect(s.at('pipe-age')).toBe('updated 5m ago')
+  expect(s.at('pipe-now')).toBe('Commit, no answer yet')
+  expect(s.at('pipe-place')).toBe('phase 15 of 20')
+  expect(s.at('pipe-waits')).toBe('2 questions wait for the next stop')
+  // It counts for nobody who waits: main and the helpers' own asks are all there are.
+  expect(s.at('needs')).not.toContain('ommit')
+  expect(s.pictures).toEqual((await draw(FULL)).pictures)
+})
+
+test('desktop: narrow, a run keeps its state, its age and its place', ENGINE, async ($, on) => {
+  const draw = studio($, on)
+  for (const bodyColumns of [43, 30, 21]) {
+    const s = await draw({ pipe: pipe(), bodyColumns })
+    expect(s.at('pipe-age')).toBe('5m ago')
+    // The place has a line of its own there: beside the state, one of the two was cut.
+    expect(s.at('pipe-now')).toBe('Commit, no answer yet')
+    expect(s.at('pipe-place')).toBe('phase 15 of 20')
+  }
+})
+
+test('desktop: a run\'s name in a right-to-left script stays out of the other words\' line', ENGINE, async ($, on) => {
+  const draw = studio($, on)
+  for (const isOurs of [true, false]) {
+    const s = await draw({ pipe: pipe({ feature: 'صفحة-الدخول' }, isOurs) })
+    expect(s.at('pipe-run')).toBe('صفحة-الدخول')
+    expect(s.at('pipe-now')).not.toContain('صفحة')
+  }
+})
+
+test('desktop: the color says what state a run is in, and another session\'s has none', ENGINE, async ($, on) => {
+  const draw = studio($, on)
+  const color = async (p: PipeRun) => {
+    let hit: unknown
+    walk((await draw({ pipe: p })).root, n => {
+      if (n.props?.key === 'pipe-now') walk(n, t => (hit = t.type === 'Text' ? t.props?.color : hit))
+    })
+    return hit
+  }
+  expect(await color(pipe())).toBe('warning')
+  expect(await color(pipe({ state: 'blocked' }))).toBe('error')
+  expect(await color(pipe({ state: 'recorded', isUnanswered: undefined }))).toBe('text')
+  expect(await color(pipe({ state: 'blocked' }, false))).toBe('inactive')
 })
 
 // --- small and narrow
