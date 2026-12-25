@@ -360,9 +360,9 @@ export type PipeView = {
 const PIPE_OVER_MS = 60 * 60_000
 const PIPE_SKEW_MS = 60_000
 
-/** How old the card is. A time ahead of the clock tells nothing, and would stay "now" until then. */
+/** How old the card is, after "updated". A time ahead of the clock tells nothing, and would stay "now" until then. */
 export const pipeAge = (at: number, now: number): string => {
-  if (at - now > PIPE_SKEW_MS) return 'time unknown'
+  if (at - now > PIPE_SKEW_MS) return 'at an unknown time'
   const age = fmtAge(now - at)
   return age === 'now' ? 'just now' : `${age} ago`
 }
@@ -387,8 +387,8 @@ export function pipeOf(run: PipeRun | null, now: number): PipeView | undefined {
   }
 }
 
-/** The run in one row, what matters most first: a narrow place cuts the end. */
-export const pipeRow = (p: PipeView): string => [p.now, p.age, p.feature, p.whose].filter(Boolean).join(' · ')
+/** The run in one row. A narrow place cuts the end, so what keeps it from being read wrongly goes first: whose it is, and how old. */
+export const pipeRow = (p: PipeView): string => [p.whose, p.age, p.now, p.feature].filter(Boolean).join(' · ')
 
 // --- the whole pane
 

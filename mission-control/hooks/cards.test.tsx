@@ -88,7 +88,7 @@ test('card: it always says how old it is, and a time ahead of the clock is no "n
   expect(age(3 * HOUR)).toBe('3h ago')
   expect(age(72 * HOUR)).toBe('3d ago')
   expect(age(-30_000)).toBe('just now')
-  expect(age(-10 * MIN)).toBe('time unknown')
+  expect(age(-10 * MIN)).toBe('at an unknown time')
 })
 
 test('card: questions that wait are counted, and none is not said', async () => {
@@ -186,7 +186,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const { beat } = await desk($, on, { text: file({ session: 's-2' }) })
     await beat()
     const all = await words($, surface)
-    expect(all).toContain('ommit, no answer yet · 5m ago · 061-login · another session')
+    // Whose it is and how old go before what a narrow place may cut.
+    expect(all).toContain(surface === 'terminal' ? 'PIPELINE another session · 5m ago · commit, no answer yet · 061-login' : 'Pipeline 061-login 5m ago Another session · commit, no answer yet')
     expect(all).not.toContain('phase 15 of 20')
   })
 
@@ -201,7 +202,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 test('card: a short terminal pane gives it one row', ENGINE, async ($, on) => {
   const { beat } = await desk($, on, { text: file() })
   await beat()
-  expect(await words($, 'terminal', 18)).toContain('commit, no answer yet · 5m ago · 061-login')
+  expect(await words($, 'terminal', 18)).toContain('PIPELINE 5m ago · commit, no answer yet · 061-login')
   expect(await words($, 'terminal', 18)).not.toContain('phase 15 of 20')
 })
 
@@ -285,10 +286,10 @@ test('card: it goes when its file goes, when it cannot be read, and in another f
 test('card: after /clear the same card is of another session', ENGINE, async ($, on) => {
   const { beat, world } = await desk($, on, { text: file() })
   await beat()
-  expect(await words($, 'desktop')).not.toContain('another session')
+  expect(await words($, 'desktop')).not.toContain('Another session')
   world.id = 's-9'
   await beat()
-  expect(await words($, 'desktop')).toContain('another session')
+  expect(await words($, 'desktop')).toContain('Another session')
 })
 
 test('card: /mission reads it at once', ENGINE, async ($, on) => {

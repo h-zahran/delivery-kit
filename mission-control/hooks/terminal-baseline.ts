@@ -1048,4 +1048,22 @@ export const BASELINE: Record<string, readonly string[]> = {
     " [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#737a94|ctx }{#5fd38d|━━━}{#4a4f63|╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍}{bold #5fd38d|  12%}{#737a94|       24k}}]][flexShrink=0|{#5a5f73| │}]]",
     " {#5a5f73 wrap=truncate-end|╰──────────────────────────────────────────╯}",
   ],
+  "a run of the pipeline: pipe": [
+    "Box column",
+    " [row width=44|{#5a5f73|╭─ }{bold #6ea8ff|PIPELINE} {#5a5f73|──────────────────────}[row| {#737a94|5m ago} ]{#5a5f73|─╮}]",
+    " [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#f5c542|commit, no answer yet}}]][flexShrink=0|{#5a5f73| │}]]",
+    " [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#a9b1d6|061-login}}][flexShrink=0|{#737a94|  phase 15 of 20}]][flexShrink=0|{#5a5f73| │}]]",
+    " [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#737a94|2 questions wait for the next stop}}]][flexShrink=0|{#5a5f73| │}]]",
+    " {#5a5f73 wrap=truncate-end|╰──────────────────────────────────────────╯}",
+  ],
+  "a run a hook rejected, no question open: pipe": [
+    "Box column",
+    " [row width=44|{#5a5f73|╭─ }{bold #6ea8ff|PIPELINE} {#5a5f73|──────────────────────}[row| {#737a94|5m ago} ]{#5a5f73|─╮}]",
+    " [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#ff6b6b|commit, rejected by a hook}}]][flexShrink=0|{#5a5f73| │}]]",
+    " [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#a9b1d6|061-login}}][flexShrink=0|{#737a94|  phase 15 of 20}]][flexShrink=0|{#5a5f73| │}]]",
+    " {#5a5f73 wrap=truncate-end|╰──────────────────────────────────────────╯}",
+  ],
+  "a run of another session: pipe": [
+    "[row width=44|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{bold #6ea8ff| PIPELINE }{#737a94|another session · 5m ago · stopped at commit · 061-login}}]]",
+  ],
 }
