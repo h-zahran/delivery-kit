@@ -114,10 +114,12 @@ only reads: it never writes there, and it needs nothing else of the plugin.
 - **The phase**, by name and by number: `phase 15 of 20`. That is its place in
   the list, never how much of the work is done.
 - **How the run stands**: `commit, no answer yet`, `commit, rejected by a hook`,
-  `stopped at commit`, `ended at commit` or `done`. `no answer yet` means that no
-  answer is written down. It is not a sign that you are asked now: the pipeline
-  may still be at work before it asks, or may answer by itself. Only a question
-  that Claude Code puts on your screen is under **Needs you**.
+  `stopped at commit`, `ended at commit` or `done`. One phase asks twice; at its
+  second question the card names the question and not the phase:
+  `no answer yet: review`. `no answer yet` means that no answer is written down.
+  It is not a sign that you are asked now: the pipeline may still be at work
+  before it asks, or may answer by itself. Only a question that Claude Code puts
+  on your screen is under **Needs you**.
 - **How old that is**: `updated 5m ago`. A session that crashed leaves its last
   card behind, so an old one says little about now, and the pane never says that
   a run works.
