@@ -48,8 +48,13 @@ claude plugin test ./mission-control
 ```
 
 It needs no login and no API key. CI runs it in the `mission-control tests`
-job, on the Claude Code version that job pins in
-`.github/workflows/ci.yml`; an older Claude Code may not have the command.
+jobs, one for each Claude Code version that `.github/workflows/ci.yml` pins
+there; an older Claude Code may not have the command.
+
+One of those tests compares the terminal's drawing with a recorded one,
+`mission-control/hooks/terminal-baseline.ts`. When you change what the terminal
+shows, that test fails and prints the new drawing. The header of
+`mission-control/hooks/terminal.test.tsx` says how to record it.
 
 The tag above is the readable one, and it is deliberately NOT the commit
 the workflow pins. CI fetches an immutable commit, because an upstream
