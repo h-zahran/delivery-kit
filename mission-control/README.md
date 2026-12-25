@@ -41,7 +41,8 @@ type and colors, in light and in dark. From top to bottom:
 Minimized, the pane is one robot and one line: how many need you, or what the
 main loop does.
 
-The terminal and the editors draw the same facts with characters.
+The terminal and the editors draw the same facts with characters. There one row
+above the cards says who needs you, and for what.
 
 ## What it adds to Claude
 

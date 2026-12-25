@@ -999,6 +999,9 @@ export const BASELINE: Record<string, readonly string[]> = {
   "one rests: band": [
     "[row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#b48cff|◆ }{#5fd38d|˘_˘ }{bold #737a94|1 idle}{bold #f5c542|  ! 1 request open}{#5fd38d|  ✓1}{#4a4f63|  │  }{#737a94|last batch }{bold #5fd38d|0.8×}{#737a94| · 2:10}}][flexShrink=0 row| [Button* key=mc-open label=open hotkey=o plain|] [Button* key=mc-hide label=✕ plain role=dismiss|]]]",
   ],
+  "two need an OK: needs": [
+    "[row width=44|[flexShrink=0|{bold #1a1b26 backgroundColor=#f5c542| ! NEEDS YOU }][flexGrow=1 flexShrink=1|{wrap=truncate-end|{#f5c542| Main · OK for Bash}}][flexShrink=0|{#f5c542| +1  0:12}]]",
+  ],
   "two need an OK: run": [
     "Box column",
     " [row width=44|{#f5c542|╭─ }{bold #4fd6e8|HELPERS}{#4fd6e8| 1} {#f5c542|──────────────}[row| {bold #f5c542|! 1 needs you} ]{#f5c542|─╮}]",

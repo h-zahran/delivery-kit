@@ -12,7 +12,11 @@ All notable changes to the `mission-control` plugin.
   an OK for a tool, a question or a plan. Six helpers show, and a click shows the
   rest. Requests, finished helpers, activity, files and messages are folded, each
   with its counts. A minimized pane is one robot and one line. The robots there
-  stand still for everyone. Nothing changes in the terminal or in the editors.
+  stand still for everyone.
+- **Who needs you, at the top of the pane, in the terminal too.** One row above
+  every card names who has waited longest and what is asked: `OK for Bash`,
+  `a question` or `a plan`. `+1` counts the others. Before, a helper that waited
+  could be below the edge of a small pane.
 
 ### Fixed
 

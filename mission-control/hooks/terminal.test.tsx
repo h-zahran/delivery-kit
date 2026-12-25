@@ -772,9 +772,50 @@ async function asking(s: Own, beside: boolean) {
 scene('main and a helper need an OK, in the pane and on the band', async s => {
   await asking(s, true)
   await drawAll(
+    () => s.pane('two need an OK', 'needs'),
     () => s.pane('two need an OK', 'run'),
     () => s.band('two need an OK: band'),
   )
+})
+
+// A small dock, 44 columns by 18 rows, and more helpers than it can hold: who waits
+// for you is on the screen before any scroll.
+test('terminal: in a small pane with twenty helpers, the one that waits for you is in sight', ENGINE, async ($, on) => {
+  const s = await ownSession($, on, () => ({
+    context: { window: 200_000, percent: 71, tokens: 142_000 },
+    rateLimits: ['five_hour', 'seven_day'].map(kind => ({ kind, percentUsed: 80, resetsAt: new Date(START + 60 * MIN).toISOString() })),
+    cost: { usd: 3 },
+  }))
+  await s.begin()
+  await s.ask('fix the login bug')
+  await s.turn()
+  await s.compact('auto')
+  for (let i = 1; i <= 20; i++) await s.spawn(`part ${i}`)
+  const site = pane(44)
+  const rows = async (): Promise<{ key: unknown; text: string }[]> => {
+    const ui = await $.ui.mount(site)
+    const cards = ((await ui.drawn()) as Node).children ?? []
+    await ui.unmount()
+    // The header is a card of plain rows; what waits for you follows it.
+    return cards.slice(0, 2).flatMap(card => {
+      if (typeof card === 'string') return []
+      const parts = card.props?.key === 'hdr' ? (card.children ?? []) : [card]
+      return parts.map(p => ({ key: typeof p === 'string' ? undefined : p.props?.key, text: runOf(p) }))
+    })
+  }
+  expect((await rows()).some(r => r.key === 'needs')).toBe(false)
+  await s.leave({ tool: 'Bash', command: 'git push', agentId: 'ag-19' })
+  await s.needsOk('Bash', 'ag-19')
+  await s.clock.advance(12 * SEC)
+  const seen = await rows()
+  const at = seen.findIndex(r => r.key === 'needs')
+  expect(at).toBeGreaterThan(4)
+  expect(at).toBeLessThan(18)
+  expect(seen[at]?.text).toContain('part 19')
+  expect(seen[at]?.text).toContain('OK for Bash')
+  // It alone waits, so there are no others to count.
+  expect(seen[at]?.text).not.toContain('+')
+  await s.close()
 })
 
 scene('the band while main alone needs an OK', async s => {
