@@ -93,7 +93,7 @@ before it spends it.
 | `releaseCommand` | What the release gate runs, shown exactly before it runs. Unset means there is nothing to publish — the release gate records that and moves on; no command is ever detected or invented for this key. |
 | `devCommand` | The web runtime check's server command; without it the project manifest's script table is tried: `dev`, then `start`, then `serve`. |
 | `implementer` | Pre-answers G's implementer question: `claude` or `handoff`; `ask` restores the stop; unset means ask. A `claude` run still stops at G for the review question. |
-| `maxVerifyIters` | Verification fix-loop cap; a breach stops and asks, and a breach waved through is recorded in the commit message and the pull request. |
+| `maxVerifyIters` | Verification fix-loop cap, at J and again at N; a breach stops and asks. A breach waved through at J is recorded in the commit message and the pull request, and one at N in the pull request. |
 | `suiteReuse` | What a kept suite result must match before F.5, J or N cite it instead of running the test command. `commit`, the default: the files, HEAD's commit and the index, so a suite that reads HEAD's commit message or staged bytes is never told a result that does not hold; the branch's name, tags and other branches (the base among them) are not covered; J commits before its last full-suite run, so N can cite that run when nothing came after it, but N cannot cite J's run once K commits. `files`: the files alone, so N can cite J's run after K commits the files it ran on; for a suite that reads no git state. `off`: nothing is kept or reused, and no base suite run starts. Any other value keeps and reuses nothing, and starts no base suite run. See [reusing a suite run](phases.md#reusing-a-suite-run). |
 
 ## Base branch
@@ -477,7 +477,7 @@ without one, and the last card stays.
 | `session` | The session that holds the repository lock, or held it when the run let it go. Absent when the lock names none, or a name that is not letters, digits and `._:-`, 128 at most |
 | `feature` | The run |
 | `at` | When this card was written, in UTC: the last recorded change |
-| `phase`, `label` | The current phase's letter and its name, as [the phase reference](phases.md#the-letters) gives them |
+| `phase`, `label` | The current phase's letter and its name, as [the phase reference](phases.md#the-letters) gives them. Pre-flight while a resume runs it |
 | `position`, `total` | Which of the twenty phases it is: `10` of `20` at H. `0` at pre-flight, `20` once done. A phase's number, never how much of the work is done |
 | `state` | `recorded`, `at-gate`, `blocked`, `stopped`, `done` or `abandoned`; see below |
 | `gate` | The question with no recorded answer: `clarify`, `implementer`, `review`, `commit`, `push` or `release`. Absent when the state file shows none |

@@ -34,9 +34,12 @@ setup() {
 
 p() { bash "$PROG" "$@"; }
 
-# started [session] — run 001-demo, its state file made and its lock taken.
+# started [session] — run 001-demo, its state file made and its lock taken,
+# with the two records H and every later phase ask for: the test baseline and
+# G's answer.
 started() {
   p init "$F" "$F" main other > /dev/null
+  state '.test_baseline = "1 ok" | .gates.G = {"answer": "handoff"}'
   p lock-take "$F" "${1:-session-one}"
 }
 
@@ -157,6 +160,26 @@ gate_of() { p board "$F" | jq -c .gate; }
   card_is '.state == "recorded"'
 }
 
+# A resume runs pre-flight on a run that keeps its place, and the owner is at
+# no question while it does.
+@test "while a resume runs pre-flight, the card says pre-flight, and then the run's place again" {
+  started
+  p phase-start "$F" K
+  card_is '.phase == "K" and .state == "at-gate" and .gate == "commit"'
+  p phase-start "$F" preflight
+  card_is '.phase == "preflight" and .position == 0 and .state == "recorded" and (has("gate") | not)'
+  [ "$(jq -r .current_phase "$SF")" = K ]
+  p phase-done "$F" preflight
+  card_is '.phase == "K" and .state == "at-gate" and .gate == "commit"'
+  # A hook's refusal belongs to its own phase.
+  state '.current_phase = "H" | .gates.H = {"failure": {"output": "no"}}'
+  p phase-start "$F" preflight
+  card_is '.phase == "preflight" and .state == "recorded"'
+  # A pre-flight that stops leaves the place, which is what a resume moves on.
+  p lock-release "$F"
+  card_is '.phase == "H" and .state == "blocked"'
+}
+
 @test "a failure of another phase, or a record of another shape, does not block" {
   started
   p state-set "$F" gates H '{"failure":{"output":"old"}}'
@@ -253,6 +276,8 @@ gate_of() { p board "$F" | jq -c .gate; }
   started
   state '.config.releaseCommand = "make release"'
   for ph in C:clarify G:implementer K:commit L:push O:release; do
+    # At G the question is open until it is answered; after it, it is answered.
+    case "$ph" in G:*) state 'del(.gates.G)' ;; K:*) state '.gates.G = {"answer": "handoff"}' ;; esac
     p phase-start "$F" "${ph%%:*}"
     [ "$(gate_of)" = "\"${ph#*:}\"" ] || { echo "$ph: board says $(gate_of)"; false; }
     card_is ".gate == \"${ph#*:}\" and .state == \"at-gate\""
@@ -305,7 +330,7 @@ gates_are() {
 }
 
 @test "a completed phase asks nothing, and neither does an abandoned run" {
-  p init "$F" b main other > /dev/null
+  started
   p phase-start "$F" K
   [ "$(gate_of)" = '"commit"' ]
   p phase-done "$F" K
@@ -521,8 +546,11 @@ SH
   p phase-start "$F" H
   cp "$CARD" before.json
   p init 002-demo b main other > /dev/null
-  p phase-start 002-demo B
-  p state-set 002-demo gates C '"none"'
+  # Since 1.14.0 it is refused each write but its own end.
+  run p phase-start 002-demo B
+  [ "$status" -eq 1 ]
+  run p state-set 002-demo gates C '"none"'
+  [ "$status" -eq 1 ]
   p abandon 002-demo
   cmp before.json "$CARD"
   # A lock that cannot be read names no holder: nothing is claimed about it.

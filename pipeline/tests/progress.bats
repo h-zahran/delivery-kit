@@ -461,6 +461,223 @@ setup() {
   [[ "$output" == *"no artefact rule admits it"* ]]
 }
 
+# --- what phase H and the ones after it stand on -------------------------------
+# J calls a failure "not ours" when the baseline holds it, and H reads G's
+# answer to know who builds. `--from H` was accepted with neither recorded.
+
+# ready <feature> — the two records a run has once F.5 and G are done.
+ready() {
+  bash "$PROG" state-set "$1" test_baseline '"12 ok, 0 not ok"'
+  bash "$PROG" state-set "$1" gates G '{"answer":"claude","reviewMode":"commits"}'
+}
+# edit <jq program> — the state file of 001-demo, changed by hand.
+edit() {
+  jq "$1" .delivery-kit/runs/001-demo/progress.json > t.json
+  mv t.json .delivery-kit/runs/001-demo/progress.json
+}
+# starts <phase> / no_start <phase> <fragment> — phase-start on 001-demo; a
+# refusal leaves the state file as it was, byte for byte.
+starts() {
+  run bash "$PROG" phase-start 001-demo "$1"
+  [ "$status" -eq 0 ] || { echo "phase-start $1 was refused: $output"; return 1; }
+}
+no_start() {
+  local sf=.delivery-kit/runs/001-demo/progress.json
+  cp "$sf" "$BATS_TEST_TMPDIR/before.json"
+  run bash "$PROG" phase-start 001-demo "$1"
+  [ "$status" -eq 1 ] || { echo "phase-start $1 was accepted, expected: $2"; return 1; }
+  [[ "$output" == *"$2"* ]] || { echo "phase-start $1 lacks '$2': $output"; return 1; }
+  cmp -s "$sf" "$BATS_TEST_TMPDIR/before.json" || { echo "a refused phase-start $1 wrote the state file"; return 1; }
+}
+
+@test "every phase from H to O needs the test baseline and G's answer, at phase-start and at from-validate" {
+  bash "$PROG" init 001-demo b main web
+  printf 'tasks' > tasks.md
+  edit '.artifacts.tasks = "tasks.md" | .completed_phases = ["H.5","H.7","I","J","K","L","M","N","N.5","O"]'
+  # The phases, from the script's own list, so one added later is asked too.
+  local p late=false seen=0
+  # shellcheck disable=SC1090
+  for p in $(sed -n 's/^PHASES=" \(.*\) "$/\1/p' "$PROG"); do
+    [ "$p" != H ] || late=true
+    [ "$p" != DONE ] || break
+    if [ "$late" = false ]; then starts "$p"; continue; fi
+    seen=$((seen + 1))
+    no_start "$p" "needs the test baseline"
+    run bash "$PROG" from-validate 001-demo "$p"
+    [ "$status" -eq 1 ] || { echo "from-validate $p accepted a run with no baseline"; false; }
+    [[ "$output" == *"needs the test baseline"* ]] || { echo "from-validate $p: $output"; false; }
+  done
+  [ "$seen" -eq 11 ] || { echo "asked $seen phases"; false; }
+  bash "$PROG" state-set 001-demo test_baseline '"12 ok, 0 not ok"'
+  no_start H "needs G's answer"
+  no_start O "needs G's answer"
+  run bash "$PROG" from-validate 001-demo H
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"needs G's answer"* ]] || { echo "$output"; false; }
+  ready 001-demo
+  run bash "$PROG" from-validate 001-demo H
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  starts H
+  starts O
+}
+
+@test "phase-start DONE needs neither record, so a finished run can always close" {
+  bash "$PROG" init 001-demo b main web
+  starts DONE
+}
+
+@test "a blank baseline and an answer that is neither claude nor handoff are missing" {
+  bash "$PROG" init 001-demo b main web
+  ready 001-demo
+  local v
+  for v in '""' '"  \n"' 'null' '{}' '[]' '0' 'true'; do
+    edit ".test_baseline = $v"
+    no_start H "needs the test baseline" || { echo "baseline $v"; false; }
+  done
+  edit '.test_baseline = "x"'
+  for v in 'null' '""' '"yes"' '"claudette"' '{}' '{"answer":""}' '{"answer":"ask"}' '{"answer":null,"reviewMode":"commits"}' '["claude"]' 'true'; do
+    edit ".gates.G = $v"
+    no_start H "needs G's answer" || { echo "answer $v"; false; }
+  done
+  edit 'del(.gates.G)'
+  no_start H "needs G's answer"
+}
+
+@test "a suite that printed nothing cannot be recorded as a blank baseline" {
+  bash "$PROG" init 001-demo b main web
+  local v
+  for v in '""' '" \n "'; do
+    run bash "$PROG" state-set 001-demo test_baseline "$v"
+    [ "$status" -ne 0 ] || { echo "accepted $v"; false; }
+    [[ "$output" == *"exit status"* ]] || { echo "says no way on: $output"; false; }
+  done
+  bash "$PROG" state-set 001-demo gates G '{"answer":"handoff"}'
+  bash "$PROG" state-set 001-demo test_baseline '"exit 0, no output"'
+  starts H
+}
+
+@test "G's answer is read in any letter case" {
+  bash "$PROG" init 001-demo b main web
+  ready 001-demo
+  edit '.gates.G = {answer: "Claude", reviewMode: "commits"}'
+  starts H
+  edit '.gates.G = {answer: "HANDOFF"}'
+  starts H
+}
+
+@test "a run 1.13.3 left at preflight goes back in at the phase it had started" {
+  bash "$PROG" init 001-demo b main web
+  ready 001-demo
+  edit '.current_phase = "preflight" | .completed_phases = ["H", "I"] | .timestamps.J = {started: "2026-12-01T10:00:00Z"}'
+  bash "$PROG" from-validate 001-demo J
+  run bash "$PROG" from-validate 001-demo K
+  [ "$status" -ne 0 ] || { echo "a phase never started was accepted"; false; }
+  # Any other current phase is the place itself.
+  edit '.current_phase = "I"'
+  run bash "$PROG" from-validate 001-demo J
+  [ "$status" -ne 0 ] || { echo "the reach rule is wider than the fault"; false; }
+}
+
+@test "a G left between its two questions is not a way past the review question" {
+  bash "$PROG" init 001-demo b main web
+  ready 001-demo
+  local v
+  for v in '{"answer":"claude"}' '"claude"' '{"answer":"claude","reviewMode":null}' '{"answer":"claude","reviewMode":""}' '{"answer":"claude","reviewMode":"pending"}'; do
+    edit ".gates.G = $v"
+    no_start H "needs G's second answer" || { echo "answer $v"; false; }
+  done
+  edit '.gates.G.reviewMode = "pauses"'
+  starts H
+  # H has begun on an older release: its answer is not asked for again.
+  edit '.gates.G = {answer: "claude"}'
+  starts I
+}
+
+@test "the records older runs, handoff runs and runs with no test command hold are accepted" {
+  bash "$PROG" init 001-demo b main web
+  ready 001-demo
+  local v
+  # An object is what four runs of 2026 recorded as their baseline.
+  for v in '{"passed":12,"failed":0}' '"no test command: no suite ran"'; do
+    edit ".test_baseline = $v"
+    starts H || { echo "baseline $v"; false; }
+  done
+  for v in '"handoff (owner)"' '{"answer":"handoff"}' '"claude"' '"claude (owner, 2026-08-21; plan Decision 7)"' '"claude — pre-answered"' '{"answer":"claude"}'; do
+    edit ".gates.G = $v"
+    # A run that finished G before the review question existed holds claude alone.
+    case "$v" in *claude*) edit '.completed_phases = ["G"]' ;; esac
+    starts H || { echo "answer $v"; false; }
+  done
+  # B recorded that the project has no test command: there is no result to miss.
+  edit '.test_baseline = "" | .gates.B = {testCommand: "none"}'
+  starts H
+}
+
+@test "a baseline missing after H began is never to be taken from the present tree" {
+  bash "$PROG" init 001-demo b main web
+  bash "$PROG" state-set 001-demo gates G '{"answer":"claude"}'
+  no_start H "--from F.5"
+  local how
+  for how in '.timestamps.H = {started: "2026-12-20T10:00:00Z"}' '.completed_phases = ["H"]' '.commits = [{sha: "x", kind: "piece"}]'; do
+    edit '.timestamps = {} | .completed_phases = [] | .commits = []'
+    edit "$how"
+    no_start J "would hide this feature's own failures" || { echo "after: $how"; false; }
+    [[ "$output" == *"--recover-baseline"* ]] || { echo "names no way out: $output"; false; }
+    [[ "$output" != *"--from F.5"* ]] || { echo "sends the run back to F.5: $output"; false; }
+  done
+}
+
+@test "state-set never replaces the baseline once H began, but by --recover-baseline" {
+  local sf=.delivery-kit/runs/001-demo/progress.json
+  bash "$PROG" init 001-demo b main web
+  # Before H, F.5 may run as often as it likes.
+  bash "$PROG" state-set 001-demo test_baseline '"first"'
+  bash "$PROG" state-set 001-demo test_baseline '"second"'
+  bash "$PROG" state-set 001-demo gates G '{"answer":"claude","reviewMode":"commits"}'
+  starts H
+  # The same text again is no change.
+  bash "$PROG" state-set 001-demo test_baseline '"second"'
+  run bash "$PROG" state-set 001-demo test_baseline '"3 not ok"'
+  [ "$status" -eq 1 ] || { echo "the baseline was replaced after H began"; false; }
+  [[ "$output" == *"H has begun"* ]] || { echo "$output"; false; }
+  printf '"4 not ok"' > v.json
+  run bash "$PROG" state-set 001-demo test_baseline --json-file v.json
+  [ "$status" -eq 1 ]
+  [ "$(jq -r .test_baseline "$sf")" = second ]
+  # An empty one is not filled in silence either: that is how the feature's
+  # own failures would come to read as older than it.
+  edit '.test_baseline = ""'
+  run bash "$PROG" state-set 001-demo test_baseline '"3 not ok"'
+  [ "$status" -eq 1 ]
+  [ "$(jq -r .test_baseline "$sf")" = "" ]
+  bash "$PROG" state-set 001-demo test_baseline '"3 not ok"' --recover-baseline
+  [ "$(jq -r .test_baseline "$sf")" = "3 not ok" ]
+  bash "$PROG" state-set 001-demo test_baseline --json-file v.json --recover-baseline
+  [ "$(jq -r .test_baseline "$sf")" = "4 not ok" ]
+  # The flag is for that key alone.
+  run bash "$PROG" state-set 001-demo last_task '"x"' --recover-baseline
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"--recover-baseline"* ]] || { echo "$output"; false; }
+}
+
+@test "pre-flight on a resume leaves the phase the run stopped at" {
+  local sf=.delivery-kit/runs/001-demo/progress.json
+  bash "$PROG" init 001-demo b main web
+  starts preflight
+  [ "$(jq -r .current_phase "$sf")" = preflight ]
+  ready 001-demo
+  starts H
+  # The resume: pre-flight records itself, and stops before it ends.
+  starts preflight
+  [ "$(jq -r .current_phase "$sf")" = H ] || { echo "the place was lost: $(jq -r .current_phase "$sf")"; false; }
+  [ -n "$(jq -r '.timestamps.preflight.started // empty' "$sf")" ]
+  bash "$PROG" phase-done 001-demo preflight
+  [ "$(jq -r .current_phase "$sf")" = H ]
+  # Any other phase still moves it, backwards too.
+  starts F.5
+  [ "$(jq -r .current_phase "$sf")" = F.5 ]
+}
+
 @test "lock-take with no session id names the missing argument" {
   bash "$PROG" init 001-demo b main web
   run bash "$PROG" lock-take 001-demo
@@ -502,9 +719,9 @@ setup() {
   # ask-later, pending, answer and pending-check, and to thirty-one with
   # abandon and get, and to thirty-two with board, and to thirty-three with
   # suite-base (feature 053; its internal suite-base-run, started by
-  # suite-base alone, is not listed), edited here rather than pinned by a
+  # suite-base alone, is not listed), and to thirty-four with question, edited here rather than pinned by a
   # second, weaker test beside this one.
-  [[ "$output" == *"<init|branch-cut|read|validate|phase-start|phase-done|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|ask-later|pending|answer|pending-check|abandon|get|board>"* ]]
+  [[ "$output" == *"<init|branch-cut|read|validate|phase-start|phase-done|question|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|ask-later|pending|answer|pending-check|abandon|get|board>"* ]]
 }
 
 @test "validate names the file and the key when completed_phases is not a list" {
@@ -1472,7 +1689,7 @@ board_vs_lock_take() {
   bash "$PROG" init 001-demo b main web
   printf 'not json' > .delivery-kit/lock
   bash "$PROG" board 001-demo > out.json
-  jq -e '.lock == {feature: null, session: null, taken_at: null, readable: false, holder_run: "missing", stale: true, this_run: false}' out.json > /dev/null \
+  jq -e '.lock == {feature: null, session: null, taken_at: null, readable: false, holder_run: "missing", stale: true, this_run: false, this_session: null}' out.json > /dev/null \
     || { echo "lock: $(jq -c .lock out.json)"; false; }
   run bash "$PROG" lock-take 001-demo session-two
   [ "$status" -eq 0 ] || { echo "board said stale, lock-take refused: $output"; false; }
@@ -1577,7 +1794,8 @@ board_vs_lock_take() {
   for c in ${list//|/ }; do
     case "$ok" in *" $c "*) continue ;; esac
     run bash "$PROG" "$c" 001-demo x y z
-    [ "$status" -ne 0 ] || { echo "$c ran on an abandoned run"; false; }
+    # question is refused like the rest, and exits 0: a clock stops no run.
+    { [ "$status" -ne 0 ] || [ "$c" = question ]; } || { echo "$c ran on an abandoned run"; false; }
     [[ "$output" == *"run '001-demo' was abandoned: an abandoned run is ended, and $c is refused on it"* ]] \
       || { echo "$c: $output"; false; }
     n=$((n + 1))

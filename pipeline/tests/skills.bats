@@ -107,12 +107,14 @@ exactly() {
    `unreadable` means the holder's state file could not be read: never
    present that holder as a live run; say its state file is unreadable,
    and that `lock-take` will not take the lock over.
-   A lock that is not `stale` makes every `lock-take` refuse, this run's
-   own resume included. When `this_run` is true, a session of this run
-   holds it, and `/pipeline --resume` stops at pre-flight on that lock:
-   say so. If that session is still working, let it finish; once it is
-   gone, the next action is
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/progress.sh" lock-release <feature>`
+   A lock that is not `stale` makes `lock-take` refuse every session but
+   the one that holds it. When `this_run` and `this_session` are both
+   true, this session holds it: resume, and release nothing. When
+   `this_run` is true and `this_session` is false, another session of this
+   run holds it (null: this session has no id, so nothing tells whose it is), and `/pipeline --resume` stops at pre-flight on that lock:
+   say so. If that session is still working, let it finish; once the
+   owner says it is gone, the next action is
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/progress.sh" lock-release <feature> --other-session`
    and then the resume. Otherwise, another run's lock or one that names
    no holder, this run cannot resume until that lock is released or the
    owner removes it: say so.
@@ -208,24 +210,34 @@ O|null|release
 ROWS
 }
 
-# What step 3 tells a session to do about this run's own lock, done: the
-# run's own live lock refuses its resume, and the lock-release the skill
-# names frees it, so the resume then takes the lock.
-@test "the status skill's lock-release frees a lock this run holds, which refuses its own resume" {
+# What step 3 tells a session to do about this run's own lock, done. The
+# session that holds it resumes with nothing released: until 1.13.3 the skill
+# told it to release first. Another session of the run is refused, by
+# lock-take and by a plain lock-release, and the command the skill names frees
+# the lock.
+@test "the status skill's lock-release frees a lock a session that is gone left, and only that one" {
   local s
   s="$(span "$STATUS" '^3[.] ' '^4[.] ')" || return 1
-  [[ $s == *'`bash "${CLAUDE_PLUGIN_ROOT}/scripts/progress.sh" lock-release <feature>` and then the resume.'* ]] \
+  [[ $s == *'`bash "${CLAUDE_PLUGIN_ROOT}/scripts/progress.sh" lock-release <feature> --other-session` and then the resume.'* ]] \
     || { echo "step 3 no longer names lock-release before the resume"; false; }
   cd "$BATS_TEST_TMPDIR"
   bash "$PROG" init 001-demo b main web > /dev/null
-  bash "$PROG" lock-take 001-demo crashed-session
+  CLAUDE_CODE_SESSION_ID=crashed-session bash "$PROG" lock-take 001-demo crashed-session
+  CLAUDE_CODE_SESSION_ID=crashed-session bash "$PROG" board 001-demo > board.json
+  jq -e '.lock.this_run and .lock.this_session' board.json > /dev/null \
+    || { echo "its own session: $(jq -c .lock board.json)"; false; }
+  run env CLAUDE_CODE_SESSION_ID=crashed-session bash "$PROG" lock-take 001-demo crashed-session
+  [ "$status" -eq 0 ] || { echo "its own session could not resume: $output"; false; }
+  export CLAUDE_CODE_SESSION_ID=resuming-session
   bash "$PROG" board 001-demo > board.json
-  jq -e '.lock.this_run == true and .lock.stale == false' board.json > /dev/null \
+  jq -e '.lock.this_run == true and .lock.this_session == false and .lock.stale == false' board.json > /dev/null \
     || { echo "lock: $(jq -c .lock board.json)"; false; }
+  run bash "$PROG" lock-release 001-demo
+  [ "$status" -ne 0 ] || { echo "a plain lock-release freed another session's lock"; false; }
   run bash "$PROG" lock-take 001-demo resuming-session
   [ "$status" -ne 0 ] && [[ "$output" == *"locked by a live run"* ]] \
     || { echo "this run's own lock did not refuse its resume: $output"; false; }
-  bash "$PROG" lock-release 001-demo
+  bash "$PROG" lock-release 001-demo --other-session
   run bash "$PROG" lock-take 001-demo resuming-session
   [ "$status" -eq 0 ] || { echo "the resume could not take the lock after lock-release: $output"; false; }
 }

@@ -65,6 +65,12 @@
 # shellcheck disable=SC2034 # read by bats from this file's environment, not here
 BATS_TEST_TIMEOUT=60
 
+# A suite run from inside a Claude Code session inherits that session's id, and
+# one run in CI has none. progress.sh reads the id to tell whose lock it is, so
+# a test would pass in one place and fail in the other. A test about the lock's
+# owner sets the id itself.
+unset CLAUDE_CODE_SESSION_ID
+
 # The repository root is the root of the git checkout containing the suite,
 # and it must hold the marketplace manifest. The old implementation walked
 # parent directories until a manifest appeared, and that walk had no boundary

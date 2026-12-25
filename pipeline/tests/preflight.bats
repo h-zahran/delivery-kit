@@ -75,6 +75,10 @@ commit_staged() {
     commit -q -m "$m" "$@"
 }
 
+# timeless <report> — the report without its startedAt, for a test that two
+# probes report the same: they can begin in two different seconds.
+timeless() { printf '%s\n' "$1" | sed '/^  "startedAt": "/d'; }
+
 # seed — one empty commit in the current repository, so branches can exist.
 seed() {
   commit_staged seed --allow-empty
@@ -147,7 +151,7 @@ stub() {
   [ "$(jq -r '[.projectType, .speckit.present, .tree.runsLive] | map(tostring) | join(" ")' <<<"$top")" = "web true true" ]
   probe --dir "$T/src/deep" --base-branch main
   [ "$status" -eq 0 ] || { echo "subfolder: exit $status: $stderr"; false; }
-  [ "$output" = "$top" ] || { echo "top:       $top"; echo "subfolder: $output"; false; }
+  [ "$(timeless "$output")" = "$(timeless "$top")" ] || { echo "top:       $top"; echo "subfolder: $output"; false; }
   # --spec-dir is relative to the top, so a folder there is taken from anywhere.
   refused "'specs/002-taken' already exists (--spec-dir)" --dir "$T/src/deep" --base-branch main --spec-dir specs/002-taken
 }
@@ -2821,7 +2825,7 @@ judge_big() {
   printf '%s\n' '{"commitTrailers":["Team: one","Task: T-12 (second part)"],"baseBranchOverride":"integration","baseBranch":"configured","projectType":"web"}' > "$BATS_TEST_TMPDIR/v.json"
   probe --dir "$T" --values-file "$BATS_TEST_TMPDIR/v.json"
   [ "$status" -eq 0 ] || { echo "$stderr"; false; }
-  [ "$output" = "$by_flags" ] || { echo "file: $output"; echo "flags: $by_flags"; false; }
+  [ "$(timeless "$output")" = "$(timeless "$by_flags")" ] || { echo "file: $output"; echo "flags: $by_flags"; false; }
   # An override hides the configured base, so that key is compared alone too.
   # This repository has no origin/HEAD, so the configured base is the base.
   probe --dir "$T" --base-branch configured
@@ -2831,7 +2835,7 @@ judge_big() {
   printf '%s\n' '{"baseBranch":"configured"}' > "$BATS_TEST_TMPDIR/v.json"
   probe --dir "$T" --values-file "$BATS_TEST_TMPDIR/v.json"
   [ "$status" -eq 0 ] || { echo "$stderr"; false; }
-  [ "$output" = "$by_flags" ] || { echo "file: $output"; echo "flags: $by_flags"; false; }
+  [ "$(timeless "$output")" = "$(timeless "$by_flags")" ] || { echo "file: $output"; echo "flags: $by_flags"; false; }
   # Every key is optional, and an empty object changes nothing.
   printf '{}\n' > "$BATS_TEST_TMPDIR/v.json"
   probe --dir "$T" --values-file "$BATS_TEST_TMPDIR/v.json"
@@ -3289,4 +3293,23 @@ judge_big() {
   probe --dir "$T" --values-file "$BATS_TEST_TMPDIR/v.json"
   [ "$status" -eq 1 ] || { echo "accepted: $output"; false; }
   [[ "$stderr" == *'holds a control or hidden character, or is not text (the baseBranchOverride key)' ]] || { echo "$stderr"; false; }
+}
+
+@test "startedAt is the time the probe began, not the time it ended" {
+  # A git that takes its time: a stamp taken at the end would be late by it.
+  local d="$BATS_TEST_TMPDIR/slow-git" real before got now
+  real="$(command -v git)"
+  mkdir -p "$d"
+  printf '#!/bin/sh\n[ -f "%s/slept" ] || { : > "%s/slept"; sleep 3; }\nexec "%s" "$@"\n' "$d" "$d" "$real" > "$d/git"
+  chmod +x "$d/git"
+  before="$(date -u +%s)"
+  PATH="$d:$PATH" probe --dir "$FIX/web" --base-branch main
+  now="$(date -u +%s)"
+  [ "$status" -eq 0 ] || { echo "$stderr"; false; }
+  [ -f "$d/slept" ] || { echo "the slow git was not used"; false; }
+  got="$(jq -r '.startedAt' <<<"$output" | tr -d '\r')"
+  [[ "$got" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { echo "startedAt is '$got'"; false; }
+  got="$(jq -n --arg s "$got" '$s | fromdate')"
+  { [ "$got" -ge "$before" ] && [ "$got" -le "$((now - 2))" ]; } \
+    || { echo "began at $before, ended at $now, startedAt is $got"; false; }
 }

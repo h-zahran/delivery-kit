@@ -2,7 +2,8 @@
 
 The pipeline skill sends the run to one section of this page when that
 section's path happens, and only then. Each section but "K and L as one
-stop" and "No test command", which were written here, is the skill's own text, moved here word
+stop", "No test command" and the last paragraph of "The git stop", which were
+written here, is the skill's own text, moved here word
 for word to keep the skill small, so it still
 speaks from where it stood: "that block" and "This block" are the
 pre-flight probe block; "this decision walk" is pre-flight's decision
@@ -120,6 +121,9 @@ remote could not be READ, so a "no git remote" reason names a cause
 nobody established. Report that the run stops for git, and say
 nothing about a remote. The recording follows the timing every state
 write follows (see the missing-tool rule).
+
+On a resume, take the lock before the answer is recorded, and release it with
+the stop: every command that writes refuses a session without it.
 
 ## A state file from an older pipeline
 
@@ -350,7 +354,8 @@ stops, names the tracked state file, shows every answer recorded under
 `gates`, and waits for the developer to confirm them, once, for all of
 them; `--auto` never collapses this stop. Exit 1 means untracked, and
 the run goes on; any other exit status is a hard failure, never read as
-untracked. The confirmation is recorded under `gates.trackedState`, and
+untracked. The confirmation is recorded under `gates.trackedState` once
+this session holds the lock, and
 a recorded confirmation never suppresses the next re-entry's stop — the
 file travels with the repository, and a yes written into it is a yes
 nobody at the next keyboard gave. Without the confirmation the run goes

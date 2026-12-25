@@ -34,6 +34,9 @@ STUB
   export PATH="$STUBS:$PATH"
   printf '1000\n' > "$CLOCK"
   bash "$PROG" init "$F" "$F" main other > /dev/null
+  # What a run has recorded by phase I: phase-start refuses I without them.
+  bash "$PROG" state-set "$F" test_baseline '"12 ok, 0 not ok"'
+  bash "$PROG" state-set "$F" gates G '{"answer":"claude","reviewMode":"commits"}'
 }
 
 at() { printf '%s\n' "$1" > "$CLOCK"; }

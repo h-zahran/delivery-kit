@@ -113,7 +113,7 @@ the layers" in `${CLAUDE_PLUGIN_ROOT}/docs/configuration.md`.
 | `releaseCommand` | unset | Phase O's exact command |
 | `devCommand` | unset | N.5 web strategy's server |
 | `implementer` | unset | Pre-answers G's implementer question: `claude` or `handoff`; `ask` restores the stop. It never pre-answers the review question |
-| `maxVerifyIters` | 5 | Phase J cap |
+| `maxVerifyIters` | 5 | Phase J and N cap |
 | `suiteReuse` | `commit` | What a kept suite result must match: `commit` (files, HEAD's commit and index), `files`, or `off` |
 
 `null` means *work it out* — of the MERGED result, not of a layer, where
@@ -232,8 +232,13 @@ through 10 keep the numbers they have always had.
 7. **Lock:** take it with `progress.sh lock-take <feature> <session>`, the session id `$CLAUDE_CODE_SESSION_ID` holds.
    On a fresh run the feature has no name yet — the lock is taken in
    Phase B, immediately after `init` creates the state file, and
-   nothing before B holds it. On a resume, take it here, before
-   anything else runs. A refusal names the holding run and the removal
+   nothing before B holds it. On a resume this item comes straight after
+   item 11, or after the answer at item 8 that makes this one, and before
+   `phase-start`: every command that writes refuses a session without the lock.
+   An answer given before the lock is held is kept aside, and recorded once
+   it is. At a stop release it last; for a reply that comes later, take it,
+   record, release. `--other-session` ends another session's hold: only on
+   the owner's word that it is gone. A refusal names the holding run and the removal
    command — surface both and stop; `locked by another write` means a
    claim is in progress: wait about a minute and rerun. The script takes
    over stale locks (no state file, or state DONE or abandoned) by
@@ -241,7 +246,7 @@ through 10 keep the numbers they have always had.
 8. **Live run** (`tree.runsLive` true) with no `--resume`: offer the
    resume prompt for each run `tree.liveRuns` names — the recorded
    phase, `--from <phase>` (validated by `from-validate`), or abandon,
-   once its session is gone. Abandon ends this walk: no later item fires. Name each run in
+   once its session is gone (`--other-session`, see Resume). Abandon ends this walk: no later item fires. Name each run in
    `tree.unreadableRuns` to the user; never resume one.
 9. **Constitution not set** (`speckit.constitutionSet` false): OFFER
    running `/speckit-constitution` once — the principles are the
@@ -311,7 +316,8 @@ moment the state file exists: on a fresh run nothing can be recorded
 until the spec tool names the feature in B, so pre-flight and A run
 unrecorded, and B creates the state file (`progress.sh init`) as its
 first act after the naming. On a resume the state file already exists,
-and every phase records itself, pre-flight included.
+and every phase records itself, pre-flight included, which leaves
+`current_phase` as it was, but for DONE.
 
 **Pre-flight** is above. Then:
 
@@ -327,12 +333,12 @@ result aside in a scratch file, then write it into the run directory as
 recorded) with the seed FIRST — the spec tool names the feature
 (`NNN-slug`) and creates no git branch itself. With `--spec-dir`, follow B's
 rule in `${CLAUDE_PLUGIN_ROOT}/docs/configuration.md`. The feature now has its name:
-run `progress.sh init <feature> <branch> <base> <projectType>` (the
+run `progress.sh init <feature> <branch> <base> <projectType> --started
+<startedAt>` (`startedAt` from pre-flight's report; the
 branch to cut, named `--branch`, else the feature's name; `init` is
-idempotent, so a resume finds the run rather than clobbering it). A state file `init` finds already there is checked
-first, as Resume says, before anything in it is used. Then take the lock
-(`progress.sh lock-take <feature>
-<session>`), move A's seed into the run directory, and start phase
+idempotent, so a resume finds the run rather than clobbering it). Then take the lock (`progress.sh lock-take <feature>
+<session>`). A state file `init` finds already there is checked
+next, as Resume says, before anything in it is used. Move A's seed into the run directory, and start phase
 tracking with `phase-start <feature> B`. A constitution answer held
 aside at pre-flight is written into `gates.constitution` here, in the
 same breath as the seed. A `.gitignore` answer held aside at pre-flight
@@ -380,8 +386,9 @@ full pass. A cap breach is a conditional stop. Log each iteration in
 
 **F.5 — test baseline.** With `gates.B.testCommand` recorded, F.5, J and N
 follow "No test command" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`.
+Once H has begun, F.5 keeps the baseline it finds and runs nothing.
 Run `testCommand`. Record the result verbatim
-in `test_baseline` — the failures that exist BEFORE this feature are not
+in `test_baseline` (`exit <status>, no output` where that is blank) — the failures that exist BEFORE this feature are not
 this feature's failures, and J classifies against this record.
 
 Every full `testCommand` run is bracketed: `progress.sh suite-key
@@ -800,7 +807,7 @@ stops L and names the commit, so no piece name or path can break the
 table or add markup to the body.
 Whenever M or N pushes to the pull request, the guide table in its body
 is rebuilt as at L and swapped in, the rest of the body kept as it
-stands, with `gh pr edit --body-file`, so the body never lists fewer
+stands but for what the owner accepted at N, with `gh pr edit --body-file`, so the body never lists fewer
 commits than the branch holds. When the body would pass GitHub's limit
 of 65,536 characters, read "A body over the GitHub limit" in
 `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`.
@@ -832,7 +839,11 @@ no-attribution ground rule.
 **N — re-verify and update the PR.** Run `analyzeCommand` and
 `testCommand` again (or cite the suite, as F.5 allows, without `--base`), classify against
 baseline, commit fixes
-(`remainder-commit`), push to the PR branch; its commits and the body it
+(`remainder-commit`), then do all of this again on that commit, at most
+`maxVerifyIters` rounds. Push to the PR branch only a commit so checked,
+with nothing changed since; a cap breach is a conditional stop as at J,
+before the push, and what the owner accepts there goes into `gates.N` and
+the pull request's body. Its commits and the body it
 rebuilds follow the no-attribution ground rule. N is DEGRADED, NEVER
 SKIPPED: without a pull request it
 still runs the analyzer, runs or cites the suite, still classifies, still commits — it just has
@@ -884,7 +895,7 @@ goes straight to DONE: O, already completed, never runs its command
 again. Then `phase-start <feature> DONE`, release the lock
 (`progress.sh lock-release <feature>`), close the board, and summarise:
 what shipped, what was skipped and why, where the artefacts are.
-The summary carries the review guide, rebuilt as at L, so M's and N's
+The summary carries that guide, rebuilt as at L, so M's and N's
 commits are in it.
 
 ## Gates
@@ -921,7 +932,7 @@ A gate is a safe handoff point: the state file records which gate waits.
 | Push and pull request | L | Branch name, title, full body; can be one stop with K (see K) |
 | Release | O | The exact command, and where it publishes |
 
-Conditional stops: the resume prompt, a cap breach in C, F, J or M, a
+Conditional stops: the resume prompt, a cap breach in C, F, J, M or N, a
 missing required tool, any hard failure, a failed runtime check, B's exit
 3, K's stop for a path outside the feature, K's or L's stop for a commit it
 cannot show or a stale `commits` entry (see K and L), a run whose
@@ -934,6 +945,12 @@ even when `--auto` collapsed the gate, and the stop for a tracked state
 file comes before any recorded answer is used. Record every gate's
 answer in
 the state file's `gates` key.
+
+Once this session holds the lock, and the tracked-state check has passed on
+a resume, run `progress.sh question <feature> shown
+<kind>` (one word, as `commit`) right before any question to the owner,
+and `question <feature> answered` as soon as the reply is in: a wait for
+the owner is never counted as work.
 
 A question may wait only when its answer changes nothing the run does
 before its next stop; in doubt, it stops the run now. After L nothing
@@ -1030,7 +1047,8 @@ phases later. The resume prompt (shown
 when a live run exists and `--resume` was not given) offers: resume at
 the recorded phase; `--from <phase>` (validated by
 `progress.sh from-validate`); or abandon
-(`progress.sh abandon <feature>`: it marks the run abandoned, so
+(`progress.sh abandon <feature>`, with `--other-session` when a session
+that is gone holds the run: it marks the run abandoned, so
 pre-flight no longer counts it as live, and releases the lock if that
 run holds it; the state file is kept, and no command resumes the run;
 touch nothing else). If the

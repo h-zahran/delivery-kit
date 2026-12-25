@@ -122,15 +122,20 @@ A result is reused only when all of these hold:
   `uname -m`) is the same, and so is the `suiteReuse` mode: a result recorded
   under one mode is never reused under another;
 - the result is **green**: exit code 0, a plan line `1..N` first, exactly N
-  `ok` lines numbered 1 to N in any order, none of them a skip, no
-  `not ok`, and no other line but a `#` comment or a blank one.
+  `ok` lines numbered 1 to N in any order, none of them a skip or a TODO, no
+  `not ok`, and no other line but a `#` comment or a blank one;
+- the result was judged by the **same counting rules**. A release that
+  changes what counts as green runs the suite once more, and never cites a
+  result an older release called green.
 
 The green rule reads TAP as bats prints it. Other TAP shapes — a
-`TAP version` header, a plan line at the end, a `# TODO` test, a subtest —
+`TAP version` header, a plan line at the end, a subtest —
 are red by this rule, and so is any output that is not TAP. Red only means
 the suite runs again: a red result is never reused, because F.5 needs its
 failures verbatim, and J and N need to see them. A skip is red too: a test
-that did not run has not passed. The analyzer is never cited; it always runs.
+that did not run has not passed. So is a TODO, which marks a test nobody
+expects to pass yet. Both are read in any letter case, with or without a space
+after the `#`; a test whose name holds `#todoist` or `#skip-link` has neither. The analyzer is never cited; it always runs.
 
 What the key cannot see, a reuse assumes unchanged: git's refs other than
 HEAD's commit — the branch's name, tags, and other branches, the base among
@@ -330,13 +335,36 @@ the lock released, and the run is resumable. `--from <phase>` re-enters at one,
 and is validated against which artefacts actually exist — re-entering a phase
 without the thing it consumes re-runs work that has nothing to work on.
 
+H and every phase after it need two records: F.5's test baseline and G's
+answer. `from-validate` and `phase-start` refuse without them, and name the
+phase to go back to. Without the baseline, no later phase can tell a failure
+this feature made from one that was there before. A project with no test
+command, a handoff, and a run an older release began all have both records,
+and pass. Once H has begun, a baseline taken now would count this feature's
+own failures as old ones, so a re-entered F.5 keeps the one it finds, and
+`state-set` refuses a new one; the owner can
+still allow it with `--recover-baseline`.
+
+A resume runs pre-flight again, and pre-flight leaves `current_phase` where
+the run stopped; a DONE run entered again has no such place, and moves. Releases up to 1.13.3 moved it to `preflight`: a run one of
+them left there lost its place, so name the place with `--from`: any phase
+that had started is let in.
+
+Every command that writes to a run asks for the repository lock, held by this
+session for this run. A session that does not hold it is refused, and nothing
+is written. `lock-release <feature> --other-session` and `abandon <feature>
+--other-session` end the hold of a session that is gone. With no
+`CLAUDE_CODE_SESSION_ID`, as at a terminal, only another run's live lock
+refuses.
+
 Both take the names in the first column exactly as written, fractional ones
 included. The one exception is pre-flight, which the scripts spell `preflight`.
 
 ## Reading a phase's seconds
 
 `phases.<phase>.seconds` in `pipeline-run.json` is the phase's end minus its
-start, for its last pass: `phase-start` overwrites the old start.
+start, for its last pass: `phase-start` overwrites the old start. For the
+whole of a run, read `timing`, below.
 
 No key means a stamp is missing or is not a string.
 `null` means a stamp does not parse, or the end is earlier than the start.
@@ -346,3 +374,34 @@ It stays `null` if no new end comes.
 One-second stamps cannot tell two cases from a real end, and each reads a false number until the new end:
 a phase started again in the same second as its old end reads 0,
 and after a clock moved back, a running phase can read a positive number.
+
+## Reading the run's clocks
+
+`timing` in `pipeline-run.json` says where a run's time went.
+
+| Key | What it says |
+|---|---|
+| `elapsedSeconds` | From the start of pre-flight to DONE. `null` until DONE |
+| `beforeFirstPhaseSeconds` | From the start of pre-flight to the first recorded phase: work and the owner's early answers together, since no state file exists yet |
+| `betweenPhasesSeconds` | The time in no phase after the first began: the run was closed, stopped by `--until`, or between two phases. `null` when an attempt has no known end |
+| `ownerWaitSeconds` | The time between a question and its answer, added up |
+| `elapsedWithoutWaitsSeconds` | `elapsedSeconds` minus `ownerWaitSeconds`. It still holds the time the run was closed or parked, so it is not time worked |
+| `workSeconds` | Time worked: every measured attempt, minus the owner's waits inside it |
+| `phases` | Per phase: attempts, interrupted attempts, seconds, the owner's waits, and time worked |
+| `attempts`, `waits` | Every pass of every phase, and every question, one by one |
+| `coverage`, `gaps` | `whole`, or `partial` with a line for each thing that was not measured |
+
+A phase that runs twice is two attempts, and both count. An attempt that a
+crash, a closed session or a park at H cut off is `interrupted`: its end is not known, so
+its seconds are `null`, and `gaps` names it. No number is guessed, and none
+reads 0 in place of unknown. A question shown while another is open closes the
+first with no answer time. So with `partial`, `seconds` and `workSeconds` are the measured
+part, and one wait that was not measured makes `ownerWaitSeconds` `null`.
+
+`startedFrom` is `preflight` when `init` was given pre-flight's `startedAt`,
+`init` when it was not, and `unknown` for a run an older release began.
+
+The run records a wait with `progress.sh question <feature> shown <kind>`
+right before it asks, and `question <feature> answered` as soon as the reply
+is in. A call that is wrong, or refused, is said and stops nothing. `phase-done` says when G, K or
+L holds the owner's answer and no question was recorded there.

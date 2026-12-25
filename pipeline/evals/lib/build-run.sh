@@ -44,9 +44,13 @@ printf '# Plan: greeting\n\nOne function in src/greet.js.\n' > "specs/$F/plan.md
 printf '# Tasks: greeting\n\n## Phase 1: Greeting\n\n- [ ] T001 Add greet(name) in src/greet.js\n' > "specs/$F/tasks.md"
 
 p init "$F" "$F" main other > /dev/null
+# As phase B does: every command that writes asks for the lock, when a session
+# runs this file.
+p lock-take "$F" "${CLAUDE_CODE_SESSION_ID:-eval-fixture}" > /dev/null
 p state-set "$F" config '{"planFile":"main-plan.md","testCommand":"true","analyzeCommand":"true","codeRoots":["src"],"baseBranch":"main","projectType":"other","commitStyle":"conventional","commitTrailers":[],"maxParallelAgents":3,"suiteReuse":"commit"}' > /dev/null
 p state-set "$F" artifacts "{\"spec\":\"specs/$F/spec.md\",\"plan\":\"specs/$F/plan.md\",\"tasks\":\"specs/$F/tasks.md\"}" > /dev/null
 for ph in preflight A B C C.5 D E F F.5 G; do p phase-start "$F" "$ph" > /dev/null; p phase-done "$F" "$ph" > /dev/null; done
+p state-set "$F" test_baseline '"1 ok, 0 not ok"' > /dev/null
 p state-set "$F" gates G '{"answer":"claude","reviewMode":"commits"}' > /dev/null
 
 p phase-start "$F" H > /dev/null

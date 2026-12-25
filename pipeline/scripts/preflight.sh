@@ -28,6 +28,10 @@ die()  { printf 'preflight: %s\n' "$*" >&2; exit 1; }
 arg_s='' vf_s='' pt_s='' sd_s='' seg_s='' dir_s='' br_s='' fb_s='' p_s='' run_s='' base_s='' hit_s='' scr_s='' ver_s=''
 
 command -v jq >/dev/null 2>&1 || die "jq is required and was not found on PATH"
+# The run began now. Its state file cannot exist before phase B names the
+# feature, so the time travels in the report, and `progress.sh init --started`
+# records it. jq gives it: this script runs no tool outside its own few.
+started_at="$(jq -nj 'now | floor | todate')"
 
 # A commit trailer goes onto every commit the run makes, and commits leave
 # the machine, so each one is checked here, in the order given, and named
@@ -905,7 +909,8 @@ printf '%s' "$trailers" | jq -s \
   --arg git_reason "$git_reason" --arg not_read "$not_read" \
   --argjson dirty "$dirty" --argjson runs_live "$runs_live" \
   --argjson live_runs "$live_runs" --argjson unreadable_runs "$unreadable_runs" \
-  --argjson skips "$skips" '. as $trailers | {
+  --argjson skips "$skips" --arg started_at "$started_at" '. as $trailers | {
+  startedAt: $started_at,
   projectType: $ptype, projectTypeSource: $ptype_source,
   speckit: {
     present: $sk_present, version: $sk_version, versionInRange: $sk_in_range,
