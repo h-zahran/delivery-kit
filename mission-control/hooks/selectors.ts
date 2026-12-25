@@ -375,7 +375,7 @@ export function pipeOf(run: PipeRun | null, now: number): PipeView | undefined {
   const { state, label, position, total, pending, gate: open } = card
   const isOver = state === 'done' || state === 'abandoned'
   if (isOver && (now - card.at >= PIPE_OVER_MS || card.at - now > PIPE_SKEW_MS)) return undefined
-  const isAsked = open !== undefined && !isOver && state !== 'stopped' && state !== 'blocked'
+  const isAsked = open !== undefined && !isOver && state !== 'stopped'
   const stands =
     state === 'done' ? 'done'
     : state === 'abandoned' ? `ended at ${label}`
