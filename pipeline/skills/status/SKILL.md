@@ -31,12 +31,14 @@ and never advances a phase — it reports.
    `unreadable` means the holder's state file could not be read: never
    present that holder as a live run; say its state file is unreadable,
    and that `lock-take` will not take the lock over.
-   A lock that is not `stale` makes every `lock-take` refuse, this run's
-   own resume included. When `this_run` is true, a session of this run
-   holds it, and `/pipeline --resume` stops at pre-flight on that lock:
-   say so. If that session is still working, let it finish; once it is
-   gone, the next action is
-   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/progress.sh" lock-release <feature>`
+   A lock that is not `stale` makes `lock-take` refuse every session but
+   the one that holds it. When `this_run` and `this_session` are both
+   true, this session holds it: resume, and release nothing. When
+   `this_run` is true and `this_session` is false, another session of this
+   run holds it (null: this session has no id, so nothing tells whose it is), and `/pipeline --resume` stops at pre-flight on that lock:
+   say so. If that session is still working, let it finish; once the
+   owner says it is gone, the next action is
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/progress.sh" lock-release <feature> --other-session`
    and then the resume. Otherwise, another run's lock or one that names
    no holder, this run cannot resume until that lock is released or the
    owner removes it: say so.

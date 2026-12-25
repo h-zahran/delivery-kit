@@ -1834,6 +1834,8 @@ accept() {
 
 @test "metrics: a phase time reads null after a real re-entry, and its new end gives it a number" {
   repo
+  bash "$PROG" state-set "$F" test_baseline '"12 ok, 0 not ok"'
+  bash "$PROG" state-set "$F" gates G '{"answer":"claude","reviewMode":"commits"}'
   bash "$PROG" phase-start "$F" O
   bash "$PROG" phase-done "$F" O
   old_done="$(jq -r '.timestamps.O.done' "$SF")"

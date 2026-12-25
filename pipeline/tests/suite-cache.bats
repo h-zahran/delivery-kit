@@ -962,6 +962,8 @@ fake_uname() {
   cp "$rec" "$o"
   jq '.notOk = 1' "$o" > "$rec";              refuses "is red" suite-lookup "$F"
   jq '.nonTap = 1' "$o" > "$rec";             refuses "is red" suite-lookup "$F"
+  jq '.todo = 1' "$o" > "$rec";               refuses "is red" suite-lookup "$F"
+  jq 'del(.todo)' "$o" > "$rec";              refuses "is red" suite-lookup "$F"
   jq '.plan = 0 | .ok = 0' "$o" > "$rec";     refuses "is red" suite-lookup "$F"
   jq '.plan = "2" | .ok = "2"' "$o" > "$rec"; refuses "is red" suite-lookup "$F"
   jq '.ok = 3' "$o" > "$rec";                 refuses "is red" suite-lookup "$F"
@@ -999,6 +1001,52 @@ fake_uname() {
   repo
   verdict_is red 0 '1..1' 'ok 1 one # SKIP not here'
   [ "$(jq -r .skipped ".delivery-kit/suite-results/$K.json" | tr -d '\r')" = 1 ]
+}
+
+# A TODO is a test its author says does not pass yet, and TAP lets it print
+# `ok`; docs/phases.md always called it red, and the code read it as a pass.
+# TAP lets a directive stand with no space after its `#`, in any letter case.
+@test "a TODO directive and a SKIP with no space are red, whatever their spacing and case" {
+  repo
+  local d
+  for d in '# TODO later' '# todo' '#TODO later' '#  Todo: later' '#SKIP later' '#skip' '#TODO(later)' '#SKIP!' '#	Skip' '# Skipped: no tool'; do
+    verdict_is red 0 '1..2' 'ok 1 one' "ok 2 two $d"
+  done
+  # A comment line of its own, and a number after a hash, are no directive.
+  verdict_is green 0 '1..2' 'ok 1 one' '# TODO: tidy this up' 'ok 2 closes issue #12'
+  # A test's own name can hold the letters.
+  verdict_is green 0 '1..4' 'ok 1 renders #todoist' 'ok 2 jumps to #skip-link' 'ok 3 opens # todo-list' 'ok 4 #skipper and #todos'
+}
+
+# 1.13.3 and older recorded an ok line marked TODO as green. Such a record
+# holds nothing that shows it, so none of them is cited: not under the name
+# the old rules gave it, and not when it is moved to the new name.
+@test "a green record made under the old counting rules is never cited" {
+  repo
+  verdict_is green 0 '1..1' 'ok 1 one'
+  local rec=".delivery-kit/suite-results/$K.json" old oldkey
+  [ "$(jq -r '.policy' "$rec" | tr -d '\r')" = 2 ] || { echo "the record names no policy: $(cat "$rec")"; false; }
+  # The key 1.13.3 took of the same files: the same inputs, with no policy.
+  oldkey="$(jq -jc '{mode, head, files: .bytes, command, platform}' "$rec" | tr -d '\r' | git hash-object --stdin)"
+  [ "$oldkey" != "$K" ] || { echo "the policy is not part of the key"; false; }
+  old="$(jq --arg k "$oldkey" '{key: $k, mode, head, tree, bytes, command, platform, verdict: "green",
+    plan: 1, ok: 1, skipped: 0, notOk: 0, nonTap: 0, rc: 0, recordedAt: "2026-12-20T10:00:00Z", feature: "000-old", tap: "x"}' "$rec")"
+  rm -f "$rec"
+  printf '%s\n' "$old" > ".delivery-kit/suite-results/$oldkey.json"
+  refuses "none is recorded for these files, command and platform" suite-lookup "$F"
+  printf '%s\n' "$old" | jq --arg k "$K" '.key = $k' > "$rec"
+  refuses "was judged by other counting rules" suite-lookup "$F"
+  jq '.policy = "2"' "$rec" > "$BATS_TEST_TMPDIR/t.json" && mv "$BATS_TEST_TMPDIR/t.json" "$rec"
+  refuses "was judged by other counting rules" suite-lookup "$F"
+  # The rest of the record is a green one: with the policy, it is cited.
+  jq '.policy = 2 | .todo = 0' "$rec" > "$BATS_TEST_TMPDIR/t.json" && mv "$BATS_TEST_TMPDIR/t.json" "$rec"
+  runs suite-lookup "$F"
+}
+
+@test "a TODO is counted apart from a skip in the record" {
+  repo
+  verdict_is red 0 '1..3' 'ok 1 one # TODO a' 'ok 2 two # skip b' 'ok 3 three'
+  [ "$(jq -c '[.todo, .skipped, .notOk]' ".delivery-kit/suite-results/$K.json" | tr -d '\r')" = '[1,1,0]' ]
 }
 
 # --- tap-check ----------------------------------------------------------------
@@ -1041,6 +1089,8 @@ tap_no() {
   printf '1..2\nok 1 a\nok 1 a\n' > "$t";               tap_no "1 test number(s) missing, repeated or outside the plan" "$t"
   printf '1..2\nok 1 a\nok 2 b\n1..2\n' > "$t";         tap_no "a second plan line" "$t"
   printf '1..2\nok 1 a\nnot ok 2 b # TODO later\n' > "$t"; tap_no "1 not ok" "$t"
+  printf '1..2\nok 1 a\nok 2 b # TODO later\n' > "$t";  tap_no "1 marked TODO, and a TODO is not a pass" "$t"
+  printf '1..2\nok 1 a\nok 2 b #SKIP later\n' > "$t";   tap_no "1 skipped, and a skip is not a pass" "$t"
   printf '\n\n' > "$t";                                 tap_no "the TAP file is empty" "$t"
 }
 

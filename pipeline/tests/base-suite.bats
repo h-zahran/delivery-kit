@@ -285,7 +285,7 @@ others() { git worktree list --porcelain | grep -c '^worktree ' | awk '{ print $
   # either would drift.
   local script="$PROG" n
   # shellcheck disable=SC2016 # literal jq text
-  n="$(grep -cF -- '{mode: $m, head: $h, files: $b, command: $c, platform: $p}' "$script")"
+  n="$(grep -cF -- '{mode: $m, head: $h, files: $b, command: $c, platform: $p, policy: $pol}' "$script")"
   [ "$n" = 1 ] || { echo "the key's template occurs $n times"; false; }
   n="$(grep -cF -- 'recordedAt: $at' "$script")"
   [ "$n" = 1 ] || { echo "the record's template occurs $n times"; false; }
