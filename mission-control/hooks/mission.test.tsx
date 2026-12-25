@@ -61,7 +61,8 @@ test('the pane shows main, a finished helper with its answer and tools, and the 
     reason: 'answer',
   })
 
-  for (const surface of ['terminal', 'desktop'] as const) {
+  // The desktop has a drawing of its own (desktop.test.tsx).
+  for (const surface of ['terminal', 'vscode'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ text: /MAIN/ })).toBeDefined()
     expect(await ui.find({ text: /DONE/ })).toBeDefined()
@@ -83,7 +84,8 @@ test('the pane shows main, a finished helper with its answer and tools, and the 
     // Nothing runs: no HELPERS card at all.
     expect(await ui.find({ text: /HELPERS/ })).toBeUndefined()
     await ui.unmount()
-
+  }
+  for (const surface of ['terminal', 'desktop'] as const) {
     const band = await $.ui.mount({ ...BAND, surface })
     expect(await band.find({ text: /all done/ })).toBeDefined()
     expect(await band.find({ key: 'mc-open' })).toBeDefined()
@@ -286,7 +288,7 @@ test('one pane: activity and the file tree under MAIN, no tabs', ENGINE, async (
   await $.tool.call({ tool: 'Edit', file_path: 'D:/Warp/app/src/a.ts', old_string: 'a', new_string: 'b' })
   await $.tool.call({ tool: 'Read', file_path: 'D:/Warp/app/README.md' })
   await $.tool.call({ tool: 'Bash', command: 'npm test', description: 'test' })
-  for (const surface of ['terminal', 'desktop'] as const) {
+  for (const surface of ['terminal', 'vscode'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.find({ text: /MAIN/ })).toBeDefined()
     expect(await ui.find({ text: /ACTIVITY/ })).toBeDefined()

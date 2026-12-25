@@ -24,6 +24,25 @@ installs.
 | `/mission-band` | Show the band above the prompt again. |
 | `/mission-talk` | Turn the commentator on or off: one short line after each turn. It uses a little of your plan. |
 
+## In the desktop app
+
+There the pane has a drawing of its own: robots as pictures, and the app's own
+type and colors, in light and in dark. From top to bottom:
+
+- **Needs you**, only while something waits for you: who asks, and for what: an
+  OK for a tool, an answer to a question, or a plan to approve. You answer in
+  the chat.
+- **Main**: what it does now, and where its plan stands.
+- **Helpers**: one row each, who needs you first. Past six, a click shows the rest.
+- **The figures**: context, limits and cost.
+- **Requests, Finished, Activity, Files, Messages** and **Commentary**, folded.
+  Each says what is in it before you open it, and stays open once you do.
+
+Minimized, the pane is one robot and one line: how many need you, or what the
+main loop does.
+
+The terminal and the editors draw the same facts with characters.
+
 ## What it adds to Claude
 
 The mod changes what the model sees, not only what you see:
@@ -118,6 +137,8 @@ In the desktop app it follows the app's own motion setting, or your system's.
 - Claude Code 2.1.311 does not tell the mod about this choice, so there the
   robots keep moving. 2.1.358 does.
 - The small dot beside a running timer still blinks once a second.
+- In the desktop app the robots of the pane stand still for everyone. They
+  change with the state, not by themselves.
 
 ## Changes
 

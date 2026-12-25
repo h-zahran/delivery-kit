@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AgentRun, Ask, MainLoop, StepTrack, ToolRow, Usage } from '../types'
 import { fmtAge, fmtReset, fmtTime, fmtTokens, modelName, shortTool } from './format'
-import { activityOf, asksOf, crewOf, helperOf, lastBatchOf, lastErrorOf, limitsOf, mainOf, mainTrackOf, ownerNames, paneOf, shownNow, stateOf } from './selectors'
+import { activityOf, asksOf, crewOf, helperOf, lastBatchOf, lastErrorOf, limitsOf, mainOf, mainTrackOf, needsOf, needText, ownerNames, paneOf, shownNow, stateOf } from './selectors'
 import { batchesOf } from './summary'
 
 const SEC = 1000
@@ -316,4 +316,49 @@ test('format: times, ages, resets, tokens and names', () => {
   expect([0, 999, 1000, 84_400, 1_250_000].map(fmtTokens)).toEqual(['0', '999', '1k', '84k', '1.3M'])
   expect(['claude-opus-5-5', 'claude-sonnet-5', 'claude-haiku-4-5-20251001', 'claude-next', ''].map(modelName)).toEqual(['Opus 5.5', 'Sonnet 5', 'Haiku 4.5', 'next', '—'])
   expect(['Read', 'mcp__github__get_me'].map(shortTool)).toEqual(['Read', 'github:get_me'])
+})
+
+// --- who needs the person
+
+test('selectors: everyone who waits for you, the longest wait first, main among the helpers', () => {
+  const m = frozen(loop({ waitSince: NOW - 5 * SEC, waitTool: 'Bash' }))
+  const list = frozen([
+    run('a', { waitSince: NOW - 3 * SEC, waitTool: 'Edit' }),
+    run('b'),
+    run('c', { waitSince: NOW - 9 * SEC, waitTool: 'mcp__github__create_pull_request' }),
+  ])
+  expect(needsOf(m, list, NOW)).toEqual([
+    { owner: 'c', name: 'task c', tool: 'mcp__github__create_pull_request', since: NOW - 9 * SEC },
+    { owner: 'main', name: 'Main', tool: 'Bash', since: NOW - 5 * SEC },
+    { owner: 'a', name: 'task a', tool: 'Edit', since: NOW - 3 * SEC },
+  ])
+})
+
+test('selectors: a wait for you follows the same rule as the robots, so the two never disagree', () => {
+  // A dialog answered at once, a turn that is over, and one that asked for nothing.
+  for (const m of [loop({ waitSince: NOW - 1500 }), loop({ isBusy: false, waitSince: NOW - MIN }), loop()]) expect(needsOf(m, [], NOW)).toEqual([])
+  for (const status of ['done', 'failed', 'idle'] as const) expect(needsOf(loop(), [run('a', { status, waitSince: NOW - MIN })], NOW)).toEqual([])
+  const list = [run('a', { waitSince: NOW - 1501 }), run('b', { waitSince: NOW - 1500 })]
+  expect(needsOf(loop(), list, NOW).map(n => n.owner)).toEqual(list.filter(a => stateOf(a, NOW) === 'wait').map(a => a.id))
+  // State from before a wait kept its tool's name; a helper with no description goes by its type.
+  expect(needsOf(loop(), [run('a', { description: '', waitSince: NOW - MIN })], NOW)).toEqual([{ owner: 'a', name: 'Explore', tool: undefined, since: NOW - MIN }])
+})
+
+test('selectors: waits that began at once keep one order, main first', () => {
+  const since = { waitSince: NOW - 5 * SEC }
+  expect(needsOf(loop(since), [run('a', since), run('b', since)], NOW).map(n => n.owner)).toEqual(['main', 'a', 'b'])
+})
+
+test('selectors: the pane carries who waits for you', () => {
+  const s = { main: loop({ waitSince: NOW - MIN, waitTool: 'Bash' }), agents: [run('a', { waitSince: NOW - 9 * SEC })], files: [], usage: { startedAt: NOW - HOUR }, samples: [], asks: [], tracks: {} }
+  expect(paneOf(s, NOW).needs).toEqual(needsOf(s.main, s.agents, NOW))
+  expect(paneOf(s, NOW).needs.map(n => n.owner)).toEqual(['main', 'a'])
+})
+
+test('needs: what is asked of you is named only where it is known', async () => {
+  expect(needText('Bash')).toBe('OK for Bash')
+  expect(needText('mcp__github__merge')).toBe('OK for github:merge')
+  expect(needText('AskUserQuestion')).toBe('a question')
+  expect(needText('ExitPlanMode')).toBe('a plan')
+  expect(needText()).toBe('your OK')
 })

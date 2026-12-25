@@ -1,0 +1,592 @@
+// The Desktop's drawing of the pane. The facts are those of selectors.ts, as in
+// the terminal; only the look is of this file.
+//
+// One prop the engine refuses blanks the whole pane, and Claude Code 2.1.311
+// takes fewer than later versions: no `mono`, `maxLines`, `blur`, `Progress` or
+// part-cell offset, and no Box inside a Button. desktop.test.tsx holds the list
+// of what is used here.
+//
+// Colors are the app's own names, so both themes read well, and none stands
+// alone: a word always says what the color does.
+import type { ElementTable, RenderChildren, RenderElement } from 'claude-code'
+
+import type { AgentRun, Ask, Compaction, FileTouch, MainLoop, Msg, StepTrack, TalkLine, ToolRow, Usage, View } from '../types'
+import { shownAsk } from './asks'
+import { fmtCost } from './cost'
+import { faceOf, MAIN_TINT, robotSvg, tintOf } from './desktop-robot'
+import type { Tint } from './desktop-robot'
+import { fmtEta } from './forecast'
+import { fmtAge, fmtReset, fmtTime, fmtTokens, shortTool } from './format'
+import { crewWords } from './held'
+import type { Shown } from './held'
+import type { State } from './robots'
+import { sayOf } from './roles'
+import { helperOf, modelText, needText } from './selectors'
+import type { HelperView, Limit, PaneView, Plan } from './selectors'
+import { receipt } from './summary'
+import { kindCounts } from './timeline'
+
+export type DesktopIn = {
+  facts: PaneView
+  main: MainLoop
+  agents: AgentRun[]
+  files: readonly FileTouch[]
+  usage: Usage
+  tracks: Record<string, StepTrack>
+  compactions: readonly Compaction[]
+  /** The commentator's lines; absent while it is off. */
+  talk?: readonly TalkLine[]
+  messages: readonly Msg[]
+  view: View
+  bodyColumns: number
+  /** Where the pane sits; `widget` is its small form. */
+  placement: string
+  now: number
+}
+
+/** What a press does. None may throw. */
+export type Acts = {
+  toggle: (id: string) => void
+  toggleSection: (id: string) => void
+  showHelpers: () => void
+  showFinished: () => void
+}
+
+// Below this many columns the small print goes; names and states stay.
+const NARROW = 44
+// And below this, a pane at 200% zoom, the times and what main calls now.
+const TINY = 26
+const NEEDS_SHOWN = 3
+const HELPERS_SHOWN = 6
+const FINISHED_SHOWN = 5
+const CALLS_SHOWN = 12
+const LINES_SHOWN = 8
+
+type Word = { text: string; color: string }
+
+/** The word for a state, the same on the row, the robot and the small form. */
+function wordOf(state: State, shown: Shown): Word {
+  if (state === 'wait') return { text: 'Needs you', color: 'warning' }
+  if (shown === 'failed') return { text: 'Failed', color: 'error' }
+  if (shown === 'done') return { text: 'Done', color: 'success' }
+  if (shown === 'waiting') return { text: 'Waiting', color: 'inactive' }
+  if (shown === 'pending') return { text: 'Not started', color: 'inactive' }
+  if (shown === 'idle') return { text: 'Idle', color: 'inactive' }
+  return { text: state === 'work' ? 'Working' : 'Thinking', color: 'text' }
+}
+
+// Who needs you comes first, then who works, then who waits on something else.
+const RANK: Record<Shown, number> = { running: 1, waiting: 2, pending: 3, idle: 4, done: 5, failed: 5 }
+
+const callText = (r: ToolRow): string => [shortTool(r.tool), r.label].filter(Boolean).join(' ')
+const failText = (r: ToolRow): string => `${shortTool(r.tool)} failed: ${r.error}`
+const levelColor = (percent: number): string => (percent >= 85 ? 'error' : percent >= 60 ? 'warning' : 'success')
+const callsText = (n: number): string => `${n} call${n === 1 ? '' : 's'}`
+const counted = (parts: readonly (readonly [number, string])[]): string => parts.flatMap(([n, word]) => (n ? [`${n} ${word}`] : [])).join(' · ')
+
+// Words that open in a right-to-left script. Without the word for it, a cell too
+// short for them cuts off their beginning and keeps their end.
+const RTL = /^[^\p{L}]*[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/u
+const reads = (text: string): { dir?: 'rtl' } => (RTL.test(text) ? { dir: 'rtl' } : {})
+
+/** The first `limit`, and an opened one that would fall behind them. */
+const shownOf = (list: readonly AgentRun[], limit: number, opened: string): AgentRun[] => list.filter((a, i) => i < limit || a.id === opened)
+
+export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Acts): RenderElement {
+  const { Box, Text, Button, Svg } = els
+  const { facts, now, view } = s
+  const { crew, needs } = facts
+  const isNarrow = s.bodyColumns < NARROW
+  const isTiny = s.bodyColumns < TINY
+  const sections = view.sections ?? []
+
+  // --- parts
+
+  const robot = (name: string, state: State, word: string, tint: Tint, isMain: boolean, width: number, height: number) => (
+    <Box flexShrink={0}>
+      <Svg source={robotSvg(faceOf(state), tint, isMain)} alt={`${name}: ${word}`} width={width} height={height} />
+    </Box>
+  )
+
+  // The engine keeps the key of a Box or a Button, and drops a Text's.
+  const keep = (key: string, child: RenderChildren) => (
+    <Box key={key} flexShrink={0}>
+      {child}
+    </Box>
+  )
+  const small = (text: string) => (
+    <Text size="caption" color="inactive" wrap="truncate-end" {...reads(text)}>
+      {text}
+    </Text>
+  )
+  const words = (text: string, weight: 'regular' | 'medium' = 'regular') => (
+    <Text weight={weight} wrap="truncate-end" {...reads(text)}>
+      {text}
+    </Text>
+  )
+  const note = (key: string, text: string) => <Box key={key}>{small(text)}</Box>
+  // A figure keeps its width; the text beside it is cut.
+  const figure = (text: string, key?: string) => (
+    <Box key={key} flexShrink={0}>
+      <Text size="caption" color="inactive" tabular>
+        {text}
+      </Text>
+    </Box>
+  )
+  const grow = (child: RenderChildren, key?: string) => (
+    <Box key={key} flexGrow={1} flexShrink={1} minWidth={0}>
+      {child}
+    </Box>
+  )
+
+  const bar = (key: string, percent: number, color: string) => (
+    <Box key={key} width="100%" height={0.3} backgroundColor="promptBorder">
+      <Box key={`fill-${key}`} width={`${Math.round(Math.min(100, Math.max(0, percent)))}%`} height={0.3} backgroundColor={color} />
+    </Box>
+  )
+
+  const card = (key: string, color: string, ...children: RenderChildren[]) => (
+    <Box key={key} flexDirection="column" gap="sm" borderStyle="round" borderColor={color} padding="sm">
+      {children}
+    </Box>
+  )
+
+  const opener = (id: string, name: string) => {
+    const isOpen = view.expanded === id
+    return (
+      <Box flexShrink={0}>
+        <Button key={`x-${id}`} label={`${isOpen ? 'Close' : 'Open'} the details of ${name}`} plain onPress={() => acts.toggle(id)}>
+          <Text>{isOpen ? '▾' : '▸'}</Text>
+        </Button>
+      </Box>
+    )
+  }
+
+  const calls = (rows: readonly ToolRow[]) =>
+    rows.slice(-CALLS_SHOWN).map(r => (
+      <Box key={`call-${r.id}`} flexDirection="row" gap="sm">
+        {grow(small(callText(r)))}
+        {r.status === 'err' && (
+          <Text size="caption" color="error">
+            failed
+          </Text>
+        )}
+        {figure(r.startedAt ? fmtTime((r.endedAt ?? now) - r.startedAt) : '')}
+      </Box>
+    ))
+
+  const planRows = (key: string, plan: Plan, eta: string | undefined) => (
+    <Box key={key} flexDirection="column" gap="xs">
+      {plan.total > 0 && bar(`${key.replace('-plan', '')}-bar`, (plan.done / plan.total) * 100, 'claude')}
+      <Box flexDirection="row" gap="sm">
+        {plan.total > 0 && figure(`${plan.done} of ${plan.total}`)}
+        {plan.note ? grow(small(plan.note)) : null}
+        {eta && !isNarrow ? figure(eta) : null}
+      </Box>
+    </Box>
+  )
+
+  const errorRow = (key: string, r: ToolRow) => (
+    <Box key={key}>
+      <Text size="caption" color="error" wrap="truncate-end">
+        {failText(r)}
+      </Text>
+    </Box>
+  )
+
+  // --- the small form of a minimized pane: nothing to press, and no time that would stand still
+
+  const mainWord = wordOf(facts.main.state, s.main.isBusy ? 'running' : 'idle')
+  const others = crewWords(crew.states.filter((_, i) => !needs.some(n => n.owner === crew.open[i]?.id)))
+
+  if (s.placement === 'widget') {
+    const first = facts.main.state === 'wait' ? undefined : s.agents.find(a => a.id === needs[0]?.owner)
+    const word = needs.length ? { text: `${needs.length} need${needs.length === 1 ? 's' : ''} you`, color: 'warning' } : mainWord
+    return (
+      <Box key="widget" flexDirection="row" gap="sm" alignItems="center">
+        {first
+          ? robot(first.description || first.type, 'wait', 'Needs you', tintOf(first.color), false, 45, 40)
+          : robot('Main', facts.main.state, mainWord.text, MAIN_TINT, true, 45, 40)}
+        <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+          <Box key="widget-now">
+            <Text weight="semibold" color={word.color} wrap="truncate-end">
+              {word.text}
+            </Text>
+          </Box>
+          {others ? note('widget-helpers', others) : null}
+        </Box>
+      </Box>
+    )
+  }
+
+  // --- who waits for you
+
+  const needsCard =
+    needs.length > 0 &&
+    card(
+      'needs',
+      'warning',
+      <Box flexDirection="row" gap="sm" justifyContent="space-between">
+        <Text weight="semibold" color="warning">
+          Needs you
+        </Text>
+        {isNarrow ? null : small('see the chat')}
+      </Box>,
+      needs.slice(0, NEEDS_SHOWN).map(n => (
+        <Box key={`need-${n.owner}`} flexDirection="column">
+          <Box flexDirection="row" gap="sm">
+            {grow(words(n.name))}
+            {isNarrow ? null : (
+              <Box flexShrink={1} minWidth={0}>
+                {small(needText(n.tool))}
+              </Box>
+            )}
+            {isTiny ? null : figure(fmtTime(now - n.since))}
+          </Box>
+          {isNarrow ? note(`what-${n.owner}`, needText(n.tool)) : null}
+        </Box>
+      )),
+      needs.length > NEEDS_SHOWN ? small(`and ${needs.length - NEEDS_SHOWN} more`) : null,
+    )
+
+  // --- main
+
+  const { call, error, plan, eta } = facts.main
+  const isWaiting = facts.main.state === 'wait'
+  const mainCard = card(
+    'main',
+    isWaiting ? 'warning' : 'promptBorder',
+    <Box flexDirection="row" gap="sm" alignItems="center">
+      {robot('Main', facts.main.state, mainWord.text, MAIN_TINT, true, isTiny ? 45 : 72, isTiny ? 40 : 64)}
+      <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} gap="xs">
+        <Box flexDirection="row" gap="sm" alignItems="center">
+          <Text size="heading" weight="semibold">
+            Main
+          </Text>
+          {grow(isNarrow || !s.main.model ? null : small(modelText({ model: s.main.model, effort: s.main.effort })))}
+          {s.main.isBusy && !isTiny ? figure(fmtTime(now - s.main.turnStartedAt), 'main-time') : null}
+          {opener('main', 'Main')}
+        </Box>
+        <Box flexDirection="row" gap="sm">
+          {keep(
+            'main-state',
+            <Text weight="medium" color={mainWord.color}>
+              {mainWord.text}
+            </Text>,
+          )}
+          {call && !isTiny
+            ? grow(
+                <Text color="inactive" wrap="truncate-end">
+                  {callText(call)}
+                </Text>,
+                'main-call',
+              )
+            : null}
+        </Box>
+        {plan && (plan.total > 0 || plan.note) ? planRows('main-plan', plan, isWaiting ? undefined : eta) : null}
+        {error ? errorRow('main-error', error) : null}
+      </Box>
+    </Box>,
+    view.expanded === 'main' && (
+      <Box key="details-main" flexDirection="column" gap="xs">
+        {small(`${callsText(s.main.toolCount)} in this session`)}
+        {calls(s.main.tools)}
+      </Box>
+    ),
+  )
+
+  // --- the helpers
+
+  const detailsOf = (a: AgentRun, who: HelperView) => {
+    const context = who.ctxPercent !== undefined ? `${who.ctxPercent}% of its context` : a.ctxTokens ? `${fmtTokens(a.ctxTokens)} tokens of context` : 'context unknown'
+    const isOver = who.shown === 'done' || who.shown === 'failed'
+    return (
+      <Box key={`details-${a.id}`} flexDirection="column" gap="xs">
+        {small([who.kind, who.model, who.parent && `started by ${who.parent}`].filter(Boolean).join(' · '))}
+        <Text size="caption" color="inactive">
+          {[context, a.cost ? fmtCost(a.cost) : 'cost unknown', callsText(a.toolCount)].join(' · ')}
+        </Text>
+        {a.progress && !isOver
+          ? planRows(`plan-${a.id}`, { done: Math.min(a.progress.done, a.progress.total ?? a.progress.done), total: a.progress.total ?? 0, note: who.note, steps: [] }, who.eta)
+          : null}
+        {who.error ? errorRow(`error-${a.id}`, who.error) : null}
+        {who.role && !isOver ? (
+          <Text size="caption" italic color="inactive">
+            “{sayOf(who.role, who.shown, who.look)}”
+          </Text>
+        ) : null}
+        {a.answer ? (
+          <Box flexDirection="column">
+            {small('Answer preview')}
+            <Text {...reads(a.answer)}>{a.answer}</Text>
+          </Box>
+        ) : null}
+        {calls(a.tools)}
+      </Box>
+    )
+  }
+
+  const helperRow = (a: AgentRun) => {
+    const who = helperOf(a, s.agents, s.tracks[a.id], now)
+    const word = wordOf(who.state, who.shown)
+    const last = a.tools[a.tools.length - 1]
+    const does = who.state === 'work' && last ? callText(last) : (a.answer ?? [who.kind, who.model].filter(Boolean).join(' · '))
+    return (
+      <Box key={`helper-${a.id}`} flexDirection="column" gap="xs">
+        <Box flexDirection="row" gap="sm" alignItems="center">
+          {robot(who.name, who.state, word.text, tintOf(a.color), false, 45, 40)}
+          <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+            <Box flexDirection="row" gap="sm" alignItems="center">
+              {grow(words(who.name, 'medium'), `name-${a.id}`)}
+              {isTiny ? null : figure(fmtTime((a.endedAt ?? now) - a.startedAt))}
+              {opener(a.id, who.name)}
+            </Box>
+            <Box flexDirection="row" gap="sm">
+              {keep(
+                `state-${a.id}`,
+                <Text size="caption" weight="medium" color={word.color}>
+                  {who.shown === 'failed' && a.endReason ? `Failed: ${a.endReason}` : word.text}
+                </Text>,
+              )}
+              {isNarrow ? null : grow(small(does), `does-${a.id}`)}
+            </Box>
+          </Box>
+        </Box>
+        {view.expanded === a.id && detailsOf(a, who)}
+      </Box>
+    )
+  }
+
+  const more = (key: string, hidden: number, isAll: boolean, press: () => void) =>
+    hidden > 0 || isAll ? (
+      <Button key={key} label={isAll ? 'Show fewer' : `Show ${hidden} more`} plain dimColor onPress={press} />
+    ) : null
+
+  const askers = needs.filter(n => n.owner !== 'main').length
+  const crewText = [askers ? `${askers} need${askers === 1 ? 's' : ''} you` : '', others].filter(Boolean).join(' · ')
+  const ranked = crew.open
+    .map((a, i) => ({ a, rank: needs.some(n => n.owner === a.id) ? 0 : RANK[crew.states[i] ?? 'running'] }))
+    .sort((x, y) => x.rank - y.rank)
+    .map(x => x.a)
+  const helpers = view.isHelpersAll ? ranked : shownOf(ranked, HELPERS_SHOWN, view.expanded)
+  const helpersCard =
+    ranked.length > 0 &&
+    card(
+      'helpers',
+      'promptBorder',
+      <Box flexDirection="row" gap="sm" alignItems="center">
+        <Text size="heading" weight="semibold">
+          Helpers
+        </Text>
+        {grow(small(crewText), 'helpers-meta')}
+      </Box>,
+      helpers.map(helperRow),
+      more('more-helpers', ranked.length - helpers.length, view.isHelpersAll === true && ranked.length > HELPERS_SHOWN, acts.showHelpers),
+    )
+
+  // --- the figures: what nobody knows says so, and has no bar
+
+  const level = (id: string, label: string, percent: number | undefined, note: string, extra?: RenderChildren) => (
+    <Box key={`res-${id}`} flexDirection="column" gap="xs">
+      <Box flexDirection="row" gap="sm">
+        {grow(small(label))}
+        {figure(percent === undefined ? 'unknown' : `${Math.round(percent)}%`)}
+        {note && !isNarrow ? figure(note) : null}
+      </Box>
+      {percent !== undefined && bar(id, percent, levelColor(percent))}
+      {extra}
+    </Box>
+  )
+  const limit = (id: string, label: string, l: Limit | undefined, reset: string | undefined) => {
+    if (!l) return null
+    const at = fmtReset(reset, now)
+    return level(
+      id,
+      label,
+      l.percent,
+      at && `resets in ${at}`,
+      l.outMs !== undefined && (
+        <Text size="caption" color={l.outMs < 30 * 60_000 ? 'error' : 'warning'}>
+          runs out in {fmtEta(l.outMs)} at this pace
+        </Text>
+      ),
+    )
+  }
+  const u = s.usage
+  const { burn, isSpending } = facts.limits
+  const pace = burn === undefined ? 'pace unknown' : isSpending ? `${fmtCost(burn)}/h` : 'no spend now'
+  const lastCompact = s.compactions[s.compactions.length - 1]
+  const compactText = () => {
+    const n = s.compactions.length
+    const { tokensBefore: was, tokensAfter: is } = lastCompact ?? {}
+    return `Compacted ${n === 1 ? 'once' : `${n} times`}${was && is ? `, ${n === 1 ? '' : 'the last '}${fmtTokens(was)} to ${fmtTokens(is)} tokens` : ''}`
+  }
+  const resources = (
+    <Box key="resources" flexDirection="column" gap="sm" paddingX="sm">
+      {level('ctx', 'Context', u.ctxPercent, u.ctxPercent !== undefined && u.ctxTokens ? `${fmtTokens(u.ctxTokens)} tokens` : '')}
+      {lastCompact ? note('res-compact', compactText()) : null}
+      {limit('5h', '5h limit', facts.limits.fiveHour, u.fiveReset)}
+      {limit('7d', 'Weekly limit', facts.limits.sevenDay, u.sevenReset)}
+      <Box key="res-cost" flexDirection="row" gap="sm">
+        {grow(small('Est. cost'))}
+        {figure(u.cost ? fmtCost(u.cost) : 'unknown')}
+        {u.cost && !isNarrow ? figure(pace) : null}
+      </Box>
+      {u.cost?.isGuess ? note('res-guess', "One model's price is unknown") : null}
+    </Box>
+  )
+
+  // --- the folded parts
+
+  const who = (owner: string): string => {
+    if (owner === 'main' || owner === '') return 'Main'
+    const short = facts.nameOf(owner)
+    const a = short === owner ? s.agents.find(x => x.id === owner) : undefined
+    return a ? a.description || a.type : short
+  }
+
+  const section = (id: string, title: string, meta: string, body: () => RenderChildren) => {
+    const isOpen = sections.includes(id)
+    return (
+      <Box key={`section-${id}`} flexDirection="column" gap="xs">
+        <Button key={`s-${id}`} label={`${isOpen ? 'Close' : 'Open'} ${title}: ${meta}`} plain onPress={() => acts.toggleSection(id)}>
+          <Text>{isOpen ? '▾' : '▸'} </Text>
+          <Text weight="medium">{title}</Text>
+          <Text color="inactive"> {meta}</Text>
+        </Button>
+        {isOpen && (
+          <Box key={`open-${id}`} flexDirection="column" gap="sm" paddingX="sm">
+            {body()}
+          </Box>
+        )}
+      </Box>
+    )
+  }
+
+  const { open, late, newestClosed, earlierClosed, done, answered } = facts.asks
+  const askRow = (x: Ask) => {
+    const isLate = late.includes(x)
+    const word = isLate ? 'late' : x.status === 'partial' ? 'partly done' : x.status === 'open' ? 'open' : x.status
+    return (
+      <Box key={`ask-${x.id}`} flexDirection="column">
+        <Box flexDirection="row" gap="sm">
+          {grow(words(shownAsk(x.text)))}
+          <Text size="caption" color={isLate ? 'warning' : x.status === 'done' ? 'success' : 'inactive'}>
+            {word}
+          </Text>
+          {figure(fmtAge(now - (x.doneAt ?? x.at)))}
+        </Box>
+        {x.proof ? small(x.proof) : null}
+      </Box>
+    )
+  }
+
+  const finished = view.isDoneAll ? crew.finished : shownOf(crew.finished, FINISHED_SHOWN, view.expanded)
+  const { batch } = facts
+  const failedCalls = facts.activity.filter(r => r.status === 'err').length
+  const newestFiles = [...s.files].sort((x, y) => Number(y.kind === 'edit') - Number(x.kind === 'edit') || y.at - x.at)
+  const fileRow = (f: FileTouch) => {
+    const parts = f.path.split(/[\\/]/).filter(Boolean)
+    return (
+      <Box key={`file-${f.path}`} flexDirection="row" gap="sm">
+        {words(parts[parts.length - 1] ?? f.path)}
+        {grow(isNarrow ? null : small(parts.slice(-3, -1).join('/')))}
+        {f.editors.length > 1 ? (
+          <Text size="caption" color="warning">
+            edited by {f.editors.length}
+          </Text>
+        ) : (
+          figure(f.kind === 'edit' ? 'edited' : 'read')
+        )}
+        {figure(fmtAge(now - f.at))}
+      </Box>
+    )
+  }
+
+  const folded = (
+    <Box key="folded" flexDirection="column" gap="sm">
+      {open.length + done + answered > 0 || newestClosed
+        ? section('asks', 'Requests', counted([[open.length, 'open'], [late.length, 'late'], [done, 'done'], [answered, 'answered']]), () => [
+            open.slice(-LINES_SHOWN).map(askRow),
+            open.length > LINES_SHOWN ? small(`and ${open.length - LINES_SHOWN} older open`) : null,
+            newestClosed ? askRow(newestClosed) : null,
+            earlierClosed > 0 ? small(`and ${earlierClosed} closed before`) : null,
+          ])
+        : null}
+      {crew.finished.length
+        ? section('finished', 'Finished', counted([[crew.done, 'done'], [crew.failed, 'failed']]), () => [
+            batch?.endedAt ? small(`Last batch: ${receipt(batch)}`) : null,
+            finished.map(helperRow),
+            more('more-finished', crew.finished.length - finished.length, view.isDoneAll === true && crew.finished.length > FINISHED_SHOWN, acts.showFinished),
+          ])
+        : null}
+      {facts.activity.length
+        ? section('activity', 'Activity', [callsText(facts.activity.length), failedCalls ? `${failedCalls} failed` : ''].filter(Boolean).join(' · '), () => [
+            small(kindCounts(facts.activity).kinds.map(k => `${k.kind} ${k.n}`).join(' · ')),
+            facts.activity
+              .slice(-LINES_SHOWN)
+              .reverse()
+              .map(r => (
+                <Box key={`act-${r.owner}-${r.id}`} flexDirection="row" gap="sm">
+                  <Text size="caption">{who(r.owner)}</Text>
+                  {grow(small(callText(r)))}
+                  {r.status === 'err' && (
+                    <Text size="caption" color="error">
+                      failed
+                    </Text>
+                  )}
+                  {figure(r.startedAt ? fmtTime((r.endedAt ?? now) - r.startedAt) : '')}
+                </Box>
+              )),
+          ])
+        : null}
+      {s.files.length
+        ? section('files', 'Files', counted([[facts.files.edited, 'edited'], [facts.files.read, 'read']]), () => [
+            newestFiles.slice(0, CALLS_SHOWN).map(fileRow),
+            s.files.length > CALLS_SHOWN ? small(`and ${s.files.length - CALLS_SHOWN} more`) : null,
+          ])
+        : null}
+      {s.messages.length
+        ? section('messages', 'Messages', `${s.messages.length}`, () =>
+            [...s.messages]
+              .sort((x, y) => y.at - x.at)
+              .slice(0, LINES_SHOWN)
+              .map((m, i) => (
+                <Box key={`msg-${i}`} flexDirection="column">
+                  <Box flexDirection="row" gap="sm">
+                    {grow(small(`${who(m.from)} → ${who(m.to)}`))}
+                    {figure(fmtAge(now - m.at))}
+                  </Box>
+                  {words(m.text)}
+                </Box>
+              )),
+          )
+        : null}
+      {s.talk
+        ? section('talk', 'Commentary', `${s.talk.length}`, () => [
+            s.talk?.length ? null : small('The first line comes after this turn.'),
+            [...(s.talk ?? [])]
+              .reverse()
+              .slice(0, 3)
+              .map((l, i) => (
+                <Box key={`talk-${i}`}>
+                  <Text italic {...reads(l.text)}>
+                    {l.text}
+                  </Text>
+                </Box>
+              )),
+          ])
+        : null}
+    </Box>
+  )
+
+  return (
+    <Box key="desktop" flexDirection="column" gap="md">
+      {needsCard}
+      {mainCard}
+      {helpersCard}
+      {resources}
+      {folded}
+    </Box>
+  )
+}

@@ -705,12 +705,13 @@ jobs:
           fi
           # Whether a robot stands still can be asked only where the kit can say
           # "less motion", and 2.1.311's cannot: its tests take another branch,
-          # and pass. So everywhere else the branch must have run, on both
-          # surfaces and for both moving parts; each prints this line once.
+          # and pass. So everywhere else the branch must have run, for the pane's
+          # robot on the terminal (the desktop's stands still) and for the
+          # band's spinner on both surfaces; each prints this line once.
           if [ "$CLAUDE_CODE_VERSION" != '2.1.311' ]; then
             still="$(grep -c '^ *motion: less motion tested, ' "$out" || true)"
-            if [ "$still" -ne 4 ]; then
-              echo "::error title=motion untested::the less-motion tests reported $still of 4 drawings on Claude Code $CLAUDE_CODE_VERSION"
+            if [ "$still" -ne 3 ]; then
+              echo "::error title=motion untested::the less-motion tests reported $still of 3 drawings on Claude Code $CLAUDE_CODE_VERSION"
               exit 1
             fi
           fi
