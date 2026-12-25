@@ -360,5 +360,7 @@ test('needs: what is asked of you is named only where it is known', async () => 
   expect(needText('mcp__github__merge')).toBe('OK for github:merge')
   expect(needText('AskUserQuestion')).toBe('a question')
   expect(needText('ExitPlanMode')).toBe('a plan')
+  // Any name can come from another plugin, also one every object knows.
+  expect(needText('toString')).toBe('OK for toString')
   expect(needText()).toBe('your OK')
 })
