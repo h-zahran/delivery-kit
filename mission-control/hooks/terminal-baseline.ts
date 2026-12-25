@@ -1064,6 +1064,8 @@ export const BASELINE: Record<string, readonly string[]> = {
     " {#5a5f73 wrap=truncate-end|╰──────────────────────────────────────────╯}",
   ],
   "a run of another session: pipe": [
-    "[row width=44|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{bold #6ea8ff| PIPELINE }{#737a94|another session · 5m ago · stopped at commit · 061-login}}]]",
+    "Box column",
+    " [row width=44|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{bold #6ea8ff| PIPELINE }{#a9b1d6|061-login}}][flexShrink=0|{#737a94|  5m ago }]]",
+    " [row width=44|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#737a94| another session · stopped at commit}}]]",
   ],
 }

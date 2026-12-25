@@ -846,8 +846,8 @@ test('terminal: in a small pane with twenty helpers and a run of the pipeline, w
   expect(under.get('needs')).toBeLessThan(18)
   expect(under.get('pipe')).toBeGreaterThan(Number(under.get('needs')))
   expect(under.get('pipe')).toBeLessThan(18)
-  // It takes one row, and the next card follows.
-  expect(Number(under.get('asks')) - Number(under.get('pipe'))).toBe(1)
+  // It takes two rows, and the next card follows.
+  expect(Number(under.get('asks')) - Number(under.get('pipe'))).toBe(2)
   await s.close()
 })
 

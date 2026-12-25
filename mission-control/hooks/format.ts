@@ -12,13 +12,12 @@ export const fmtTime = (ms: number): string => {
   return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`
 }
 
-/** now, 5m, 2h, 3d: how long ago. */
+/** now, 5m, 2h: how long ago. */
 export const fmtAge = (ms: number): string => {
   const m = Math.floor(Math.max(0, ms) / 60000)
   if (m < 1) return 'now'
   if (m < 60) return `${m}m`
-  const h = Math.floor(m / 60)
-  return h < 48 ? `${h}h` : `${Math.floor(h / 24)}d`
+  return `${Math.floor(m / 60)}h`
 }
 
 /** How long until a limit window resets, from its ISO time; '' for none. */

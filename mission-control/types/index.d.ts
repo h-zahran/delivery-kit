@@ -187,8 +187,8 @@ export type PipeCard = {
   total?: number
   /** Absent: a word of a later pipeline. */
   state?: 'recorded' | 'at-gate' | 'blocked' | 'stopped' | 'done' | 'abandoned'
-  /** The phase's question has no recorded answer. No proof that anyone asked it. */
-  isUnanswered?: true
+  /** The question with no recorded answer. No proof that anyone asked it. */
+  gate?: 'clarify' | 'implementer' | 'review' | 'commit' | 'push' | 'release'
   /** Questions that wait for the run's next stop. */
   pending?: number
 }

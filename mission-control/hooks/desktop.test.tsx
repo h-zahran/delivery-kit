@@ -46,7 +46,7 @@ const ask = (id: string, over: Partial<Ask> = {}): Ask => ({ id, text: `ask ${id
 const touch = (path: string, over: Partial<FileTouch> = {}): FileTouch => ({ path, kind: 'edit', at: NOW - MIN, owner: 'main', editors: ['main'], ...over })
 
 const pipe = (over: Partial<PipeCard> = {}, isOurs = true): PipeRun => ({
-  card: { session: 's-1', feature: '061-login', at: NOW - 5 * MIN, label: 'commit', position: 15, total: 20, state: 'at-gate', isUnanswered: true, pending: 2, ...over },
+  card: { session: 's-1', feature: '061-login', at: NOW - 5 * MIN, label: 'commit', position: 15, total: 20, state: 'at-gate', gate: 'commit', pending: 2, ...over },
   isOurs,
 })
 
@@ -221,7 +221,7 @@ const SHAPES: Record<string, Session> = {
     view: { expanded: 'p1' },
   },
   'a run of the pipeline': { ...FULL, pipe: pipe() },
-  'a run a hook rejected, narrow': { pipe: pipe({ state: 'blocked', isUnanswered: undefined, feature: 'صفحة-الدخول' }), bodyColumns: 30 },
+  'a run a hook rejected, narrow': { pipe: pipe({ state: 'blocked', gate: undefined, feature: 'صفحة-الدخول' }), bodyColumns: 30 },
   'a run, as at 200% zoom': { pipe: pipe(), bodyColumns: 21 },
   'a run of another session': { pipe: pipe({ feature: 'صفحة-الدخول' }, false) },
   'a run of another session, narrow': { pipe: pipe({}, false), bodyColumns: 21 },
@@ -663,7 +663,7 @@ test('desktop: the color says what state a run is in, and another session\'s has
   }
   expect(await color(pipe())).toBe('warning')
   expect(await color(pipe({ state: 'blocked' }))).toBe('error')
-  expect(await color(pipe({ state: 'recorded', isUnanswered: undefined }))).toBe('text')
+  expect(await color(pipe({ state: 'recorded', gate: undefined }))).toBe('text')
   expect(await color(pipe({ state: 'blocked' }, false))).toBe('inactive')
 })
 
