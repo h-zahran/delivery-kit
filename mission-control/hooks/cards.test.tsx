@@ -67,10 +67,13 @@ test('card: each state has its own words, and none says the run works now', asyn
   expect(words({ state: 'recorded' })).toBe('commit')
   expect(words({ state: 'at-gate', gate: 'commit' })).toBe('commit, no answer yet')
   // G asks twice, and its label is the first question's word: the one still open has to be named.
-  expect(words({ state: 'at-gate', label: 'implementer', gate: 'review' })).toBe('implementer, no answer yet: review')
+  expect(words({ state: 'at-gate', label: 'implementer', gate: 'review' })).toBe('no answer yet: review')
   expect(words({ state: 'blocked' })).toBe('commit, rejected by a hook')
   expect(words({ state: 'stopped' })).toBe('stopped at commit')
-  expect(words({ state: 'stopped', gate: 'commit' })).toBe('stopped at commit, no answer yet')
+  // A resume moves a stopped run on, and it asks again then.
+  expect(words({ state: 'stopped', gate: 'commit' })).toBe('stopped at commit')
+  expect(said({ state: 'stopped' })?.tone).toBe('plain')
+  expect(said({ state: 'blocked' })?.tone).toBe('bad')
   expect(words({ state: 'done', label: 'done' })).toBe('done')
   expect(words({ state: 'abandoned' })).toBe('ended at commit')
   expect(words({ state: 'later-word' })).toBe('commit')
@@ -234,13 +237,13 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await now()).toContain('5m ago')
     await clock.advance(2 * MIN)
     expect(await now()).toContain('7m ago')
-    world.text = file({ label: 'done', state: 'done', gate: undefined, pending: 0, at: iso(NOW + 2 * MIN) })
+    world.text = file({ label: 'done', state: 'done', gate: undefined, pending: 0, at: iso(NOW - 57 * MIN) })
     await beat()
     expect(await now()).not.toContain('no answer yet')
     expect(await now()).toContain('061-login')
-    await clock.advance(HOUR)
+    await clock.advance(2 * MIN)
     expect(await now()).not.toContain('061-login')
-    world.text = file({ at: iso(NOW + HOUR) })
+    world.text = file()
     await beat()
     expect(await now()).toContain('061-login')
     world.text = undefined
@@ -250,8 +253,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
-test('card: a read that comes back late does not take the place of a newer one', ENGINE, async ($, on) => {
-  const { world } = await desk($, on, { text: file({ feature: 'old-run' }), isOpen: false })
+test('card: one read at a time, so a late one never takes the place of a newer one', ENGINE, async ($, on) => {
+  const { world, beat } = await desk($, on, { text: file({ feature: 'old-run' }), isOpen: false })
   const mission = () => $.command.run({ command: 'mission', args: '', origin: { kind: 'composer' } } as unknown as Args<'command.run'>)
   let free = () => {}
   world.hold = new Promise<void>(done => (free = done))
@@ -260,9 +263,14 @@ test('card: a read that comes back late does not take the place of a newer one',
   await began
   world.hold = undefined
   world.text = file({ feature: 'new-run' })
+  // The pane opens at once: it waits for no read but its own.
   await mission()
+  expect(world.reads).toBe(1)
   free()
   await late
+  world.isOpen = true
+  await words($, 'terminal')
+  await beat()
   expect(await words($, 'terminal')).toContain('new-run')
 })
 

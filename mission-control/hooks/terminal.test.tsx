@@ -791,6 +791,7 @@ function withRun(on: On, over: object = {}) {
 const RUNS: Record<string, object> = {
   'a run of the pipeline': {},
   'a run a hook rejected, no question open': { state: 'blocked', gate: undefined, pending: 0 },
+  'a run of another session at its second question': { session: 's-2', label: 'implementer', gate: 'review' },
   'a run of another session': { session: 's-2', state: 'stopped', gate: undefined },
 }
 for (const [name, over] of Object.entries(RUNS)) {

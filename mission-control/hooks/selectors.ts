@@ -372,15 +372,23 @@ export const pipeAge = (at: number, now: number): string => {
 export function pipeOf(run: PipeRun | null, now: number): PipeView | undefined {
   if (!run) return undefined
   const { card, isOurs } = run
-  // The pipeline names no open question for a run that is over.
   const { state, label, position, total, pending, gate: open } = card
   const isOver = state === 'done' || state === 'abandoned'
   if (isOver && (now - card.at >= PIPE_OVER_MS || card.at - now > PIPE_SKEW_MS)) return undefined
-  const at = state === 'done' ? 'done' : state === 'abandoned' ? `ended at ${label}` : state === 'stopped' ? `stopped at ${label}` : label
+  const isAsked = open !== undefined && !isOver && state !== 'stopped' && state !== 'blocked'
+  const stands =
+    state === 'done' ? 'done'
+    : state === 'abandoned' ? `ended at ${label}`
+    : state === 'stopped' ? `stopped at ${label}`
+    : state === 'blocked' ? `${label}, rejected by a hook`
+    : !isAsked ? label
+    : open === label ? `${label}, no answer yet`
+    // G asks twice, and its label is the first question's word.
+    : `no answer yet: ${open}`
   return {
     feature: card.feature,
-    now: `${at}${state === 'blocked' ? ', rejected by a hook' : open ? `, no answer yet${open === label ? '' : `: ${open}`}` : ''}`,
-    tone: state === 'blocked' ? 'bad' : open ? 'ask' : 'plain',
+    now: stands,
+    tone: state === 'blocked' ? 'bad' : isAsked ? 'ask' : 'plain',
     place: position && total && !isOver ? `phase ${position} of ${total}` : undefined,
     age: pipeAge(card.at, now),
     waits: pending && !isOver ? `${pending} question${pending === 1 ? ' waits' : 's wait'} for the next stop` : undefined,
