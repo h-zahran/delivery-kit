@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, Register, RenderChildren } from 'claude-code'
 
-import type { AgentRun, Ask, Compaction, FileTouch, Held, MainLoop, RunStatus, SkillRun, Todo, ToolRow, Usage, View } from '../types'
+import type { AgentRun, Ask, Compaction, FileTouch, Held, MainLoop, PipeRun, RunStatus, SkillRun, Todo, ToolRow, Usage, View } from '../types'
 
 import { costFrom, fmtCost, sameCost } from './cost'
 import type { Cost } from './cost'
@@ -21,10 +21,11 @@ import { fmtAge, fmtReset, fmtTime, fmtTokens, shortTool } from './format'
 import { crewWords, HELD_WORD, heldOf, isOpen, shownOf } from './held'
 import type { Shown } from './held'
 import { callLabel, cleanName, fromPlugin, pluginOf, skillRun } from './plugins'
+import { CARD_BYTES, CARD_PATH, parseCard } from './cards'
 import { arcs, commentLine, commentRequest, msgOf, pushMsg, pushTalk, turnDigest } from './talk'
 import type { Digest } from './talk'
-import { askedBy, asksOf, crewOf, helperOf, HIDDEN_TOOLS, lastBatchOf, limitsOf, mainStateOf, mainTrackOf, modelText, needText, paneOf, shownNow, stateOf } from './selectors'
-import type { Limit } from './selectors'
+import { askedBy, asksOf, crewOf, helperOf, HIDDEN_TOOLS, lastBatchOf, limitsOf, mainStateOf, mainTrackOf, modelText, needText, paneOf, pipeAge, pipeRow, shownNow, stateOf } from './selectors'
+import type { Limit, PipeTone } from './selectors'
 import { activityRows, kindCounts, squares } from './timeline'
 
 import { clipOf, frameAt, spinClip } from './anim'
@@ -59,6 +60,7 @@ const talk = atom({ plugin: 'mission-control', key: 'talk' } as const, [])
 const msgs = atom({ plugin: 'mission-control', key: 'msgs' } as const, [])
 const milestone = atom({ plugin: 'mission-control', key: 'milestone' } as const, 0)
 const doneOwed = atom({ plugin: 'mission-control', key: 'doneOwed' } as const, false)
+const pipe = atom({ plugin: 'mission-control', key: 'pipe' } as const, null)
 
 const PLUGIN = 'mission-control'
 const PANE = 'mission-control'
@@ -72,6 +74,8 @@ const FULL_CARDS = 6
 const NO_HINT = /^(statusline-setup|claude-code-guide|impeccable:|codex:)/
 const TITLE = 'Mission Control'
 const WIDTH = 56
+// Under this many rows a terminal pane has no room for a second card before the helpers.
+const SHORT_ROWS = 24
 const KEEP_TOOLS = 40
 const KEEP_FILES = 30
 const KEEP_AGENTS = 60
@@ -225,6 +229,45 @@ async function refreshUsage($: EngineInterface): Promise<void> {
   } catch {
     // No figures yet: keep the last ones.
   }
+}
+
+const isPaneShown = async ($: EngineInterface): Promise<boolean> => {
+  const own = (await $.ui.panes()).find(p => p.id === PANE)
+  if (!own) isPaneDrawn = false
+  return own !== undefined && own.isShown && own.isPlaced
+}
+
+// The card of the pipeline's run in the session's own folder, or null: for a
+// project without one, and for whatever is no plain file of a card's size in
+// two plain folders. A link could lead out of the project, and a pipe could
+// hold the read. `$.session.repo()` would name the wrong folder: in a worktree
+// it gives the main checkout (measured on 2.1.311 and 2.1.358).
+async function readPipe($: EngineInterface): Promise<PipeRun | null> {
+  try {
+    let path = await $.session.root()
+    for (const [i, name] of CARD_PATH.entries()) {
+      path = `${path}/${name}`
+      const { kind, isLink, size } = await $.fs.stat(path)
+      const isLast = i === CARD_PATH.length - 1
+      if (isLink || kind !== (isLast ? 'file' : 'dir') || (isLast && size > CARD_BYTES)) return null
+    }
+    const card = parseCard(await $.fs.read(path, { length: CARD_BYTES + 1 }))
+    return card ? { card, isOurs: card.session !== undefined && card.session === (await $.session.id()) } : null
+  } catch {
+    // Missing, refused or gone meanwhile: no card, rather than the last one, which may be another folder's.
+    return null
+  }
+}
+
+// The age as last drawn: an idle pane is not drawn again by itself, and an old age that stands still is a wrong one.
+let pipeAged = ''
+async function refreshPipe($: EngineInterface): Promise<void> {
+  const next = await readPipe($)
+  const age = next ? pipeAge(next.card.at, await $.clock.now()) : ''
+  const isOld = age !== pipeAged
+  pipeAged = age
+  if (JSON.stringify(await read($, pipe)) !== JSON.stringify(next)) await update($, pipe, () => next)
+  else if (isOld) await update($, tick, t => t + 1)
 }
 
 // The engine's own list settles agents whose end no event of ours saw.
@@ -418,6 +461,7 @@ const mapStatus = (s: string): RunStatus =>
 
 async function openPane($: EngineInterface, focus: boolean): Promise<boolean> {
   await refreshUsage($)
+  await safe(() => refreshPipe($))
   const opened = await $.ui.open({
     id: PANE,
     title: TITLE,
@@ -448,6 +492,8 @@ function lineColor(tint: Tint, body: string, isMain: boolean): string {
 let autoOpened = false
 // The band saw a fullscreen transcript: the clock opens the pane, never the drawing.
 let wantsOpen = false
+// The pane was drawn and nobody closed it since: until then an idle clock looks for no pane and no card.
+let isPaneDrawn = false
 // The session's start as usage last read it: a new value means /clear.
 let usageStartedAt = 0
 // waitN as last written (-1: not yet): an idle clock skips the read.
@@ -623,6 +669,8 @@ export const register: Register = (on, options) => {
           await safe(() => openPane($, false))
         }
         await safe(endAnswered)
+        // Before the idle return below: a run goes on in another session while this one rests.
+        if (isPaneDrawn && beat % 5 === 0) await safe(async () => (await isPaneShown($)) && refreshPipe($))
         const m = await read($, main)
         const list = await read($, agents)
         const isWorking = m.isBusy || list.some(a => a.status === 'running')
@@ -640,8 +688,7 @@ export const register: Register = (on, options) => {
           lastWaitN = w
         }
         await safe(async () => {
-          const isShown = (await $.ui.panes()).some(p => p.id === PANE && p.isShown && p.isPlaced)
-          if (isWorking && isShown) await update($, tick, t => t + 1)
+          if (isWorking && (await isPaneShown($))) await update($, tick, t => t + 1)
         })
         if (beat % 5 === 0) {
           await refreshUsage($)
@@ -1217,6 +1264,7 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    isPaneDrawn = true
     const els = $.ui.resolve(e)
     const { Box, Text, Button } = els
     const Client = 'Client' in els ? els.Client : undefined
@@ -1234,6 +1282,7 @@ export const register: Register = (on, options) => {
     const isTalkOn = await read($, talkOn)
     const talkLines = await read($, talk)
     const messages = await read($, msgs)
+    const pipeRun: PipeRun | null = await read($, pipe)
     // Two cells spare: the pane's last columns can sit under the window edge.
     const cols = Math.max(36, (e.props.bodyColumns || WIDTH) - 2)
     // Inside a card: the frame and one space each side.
@@ -1242,7 +1291,7 @@ export const register: Register = (on, options) => {
     // The pane redraws once a second: a pulse reads better than a slow spinner.
     const spin = t % 2 ? '●' : '○'
 
-    const facts = paneOf({ main: m, agents: list, files: touched, usage: u, samples, asks: askList, tracks: tr }, now)
+    const facts = paneOf({ main: m, agents: list, files: touched, usage: u, samples, asks: askList, tracks: tr, pipe: pipeRun }, now)
     // HELPERS draws the held and the resting ones too (their robots sit), each with its own word.
     const { open, finished } = facts.crew
     const waiting = facts.crew.needsOk
@@ -2362,11 +2411,55 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
+    // ================= PIPELINE =================
+    // This session's run gets a card; any other run, and a short pane, one row.
+    const run = facts.pipe
+    const PIPE_COLOR: Record<PipeTone, string> = { plain: C.fg, ask: C.warn, bad: C.bad }
+    const isShort = (e.props.scroll?.bodyRows ?? SHORT_ROWS) < SHORT_ROWS
+    const pipeCard =
+      run &&
+      (run.isOurs && !isShort ? (
+        <Box key="pipe" flexDirection="column">
+          {cardTop(
+            'pipe',
+            C.frame,
+            <Text bold color={C.pace}>
+              PIPELINE
+            </Text>,
+            cellsOf('PIPELINE'),
+            <Text color={C.muted}>{run.age}</Text>,
+            cellsOf(run.age),
+          )}
+          {cardRow(
+            'pipe-now',
+            C.frame,
+            line('pipe-now-t', <Text color={PIPE_COLOR[run.tone]}>{run.now}</Text>),
+            run.place && fixed('pipe-now-r', <Text color={C.muted}> {run.place}</Text>),
+          )}
+          {cardRow('pipe-run', C.frame, line('pipe-run-t', <Text color={C.fg2}>{run.feature}</Text>))}
+          {run.waits && cardRow('pipe-waits', C.frame, line('pipe-waits-t', <Text color={C.muted}>{run.waits}</Text>))}
+          {cardBottom('pipe', C.frame)}
+        </Box>
+      ) : (
+        <Box key="pipe" flexDirection="row" width={cols}>
+          {line(
+            'pipe-row',
+            <Text>
+              <Text bold color={C.pace}>
+                {' '}PIPELINE{' '}
+              </Text>
+              <Text color={run.isOurs ? PIPE_COLOR[run.tone] : C.muted}>{pipeRow(run)}</Text>
+            </Text>,
+          )}
+        </Box>
+      ))
+
     return (
       <Box flexDirection="column">
         {header}
         {needsRow}
         {mainBlock}
+        {pipeCard}
         {asksCard}
         {helpersCard}
         {/* The batch's lanes once it ended; while it runs, HELPERS tells it. */}
