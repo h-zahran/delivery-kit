@@ -65,6 +65,13 @@ test('robot: over, at rest or failed, it has no motion to show', async () => {
   for (const face of FACES.filter(f => !MOVING.includes(f))) expect(robotSvg(face, MAIN_TINT, false, true)).toBe(robotSvg(face, MAIN_TINT, false))
 })
 
+test('robot: what moves is the head, the eyes and what the state is about: hands, dots or an arm', async () => {
+  const parts = (face: Face) => [...robotSvg(face, MAIN_TINT, false, true).matchAll(/ id="(\w+)"/g)].map(m => m[1]).sort()
+  expect(parts('work')).toEqual(['e1', 'e2', 'h1', 'h2', 'l1', 'l2', 'r1', 'r2'])
+  expect(parts('think')).toEqual(['d0', 'd1', 'd2', 'e1', 'e2', 'h1', 'h2'])
+  expect(parts('wait')).toEqual(['e1', 'e2', 'h1', 'h2', 'w1', 'w2'])
+})
+
 // In Chrome a chain through two elements stops after a turn, and a `<set>` of a
 // transform does nothing: each part waits on its own end and only shows or hides.
 test('robot: each part that moves goes on by itself, on a beat slow enough for the machine to rest', async () => {
