@@ -70,7 +70,7 @@ type Session = {
   placement?: string
 }
 
-const NO_ACTS: Acts = { toggle: () => undefined, toggleSection: () => undefined, showHelpers: () => undefined, showFinished: () => undefined }
+const NO_ACTS: Acts = { toggle: () => undefined, toggleSection: () => undefined, showHelpers: () => undefined, showFinished: () => undefined, teamStatus: () => undefined }
 
 const inputOf = (s: Session): DesktopIn => {
   const main = s.main ?? loop({ isBusy: false })
