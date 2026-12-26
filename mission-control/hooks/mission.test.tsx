@@ -229,6 +229,27 @@ test('a press of Open on the band opens the pane', ENGINE, async ($, on) => {
   }
 })
 
+test('Open on the desktop band never closes the pane, which may be behind another tab', ENGINE, async ($, on) => {
+  mock.clock(on)
+  on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'ag-1' }))
+  on('ui.panes', () => ({ value: [{ id: 'mission-control', isShown: false, isPlaced: true }] as never }))
+  const calls: string[] = []
+  on('ui.open', (_, e) => {
+    calls.push(`open ${e.focus}`)
+    return { value: { isPlaced: true } } as never
+  })
+  on('ui.close', () => {
+    calls.push('close')
+    return { value: undefined } as never
+  })
+  await $.agent.spawn(spawnArgs('look around'))
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await band.press({ key: 'mc-open' })
+  expect(await band.find({ key: 'mc-open' })).toBeDefined()
+  await band.unmount()
+  expect(calls).toEqual(['open true'])
+})
+
 test('a pane drawn over state an older version wrote does not break', ENGINE, async ($, on) => {
   mock.clock(on)
   on('tool.call', () => ({ result: 'ok' }))
