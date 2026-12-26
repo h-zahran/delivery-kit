@@ -151,7 +151,7 @@ async function desk($: Engine, on: On, start: { text?: string; isShown?: boolean
   on('fs.stat', (_, e) => {
     world.asked.push(e.path)
     const own = world.stats[e.path]
-    if (!own && (world.text === undefined || !e.path.startsWith(`${world.root}/.delivery-kit`))) throw new Error(`$.fs.stat(${e.path}) failed: ENOENT`)
+    if (!own && (world.text === undefined || !`${e.path}/`.startsWith(`${world.root}/.delivery-kit/`))) throw new Error(`$.fs.stat(${e.path}) failed: ENOENT`)
     const plain: Stat = { kind: e.path.endsWith('.json') ? 'file' : 'dir' }
     return { value: { size: world.text?.length ?? 0, mtimeMs: 1, isLink: false, ...plain, ...own } } as never
   })

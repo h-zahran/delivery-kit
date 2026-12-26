@@ -25,6 +25,7 @@ import { helperOf, modelText, needText, partsText, pipeRow, roomText } from './s
 import type { HelperView, Limit, PaneView, PipeTone, Plan } from './selectors'
 import { receipt } from './summary'
 import { callLabel, fromPlugin } from './plugins'
+import { TEAM_STATUS } from './team'
 import { kindCounts } from './timeline'
 
 export type DesktopIn = {
@@ -55,6 +56,8 @@ export type Acts = {
   toggleSection: (id: string) => void
   showHelpers: () => void
   showFinished: () => void
+  /** Puts `/team:status` in the message box, if that is empty. */
+  teamStatus: () => void
 }
 
 // Below this many columns the small print goes; names and states stay.
@@ -363,6 +366,18 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
         {note('pipe-now', capital(pipeRow(run)))}
       </Box>
     ))
+
+  // --- the team: a press writes the command, and the person sends it
+
+  const teamRow = facts.team ? (
+    <Box key="team" flexDirection="row" gap="sm" alignItems="center" paddingX="sm">
+      <Text size="caption" weight="medium">
+        Team
+      </Text>
+      {grow(null)}
+      <Button key="team-status" label={`Insert ${TEAM_STATUS}`} onPress={acts.teamStatus} />
+    </Box>
+  ) : null
 
   // --- the helpers
 
@@ -677,6 +692,7 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
       {needsCard}
       {mainCard}
       {pipeCard}
+      {teamRow}
       {helpersCard}
       {resources}
       {folded}
