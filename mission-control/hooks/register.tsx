@@ -228,18 +228,21 @@ function roomIn({ context: { breakdown: b } }: Figures): ContextRoom | undefined
 
 // The figures with the breakdown take the engine up to 70 ms where many tools are
 // connected, the plain ones a tenth of it. So what the breakdown said is kept for half a
-// minute, or until it cannot hold any more: a new turn, which may be another model's;
-// another conversation or window; the first answer after none, which brings the account's
-// own count (measured: 967k before it, 367k after); a fill that leapt.
+// minute, or until it cannot hold any more: a new turn, which may be another model's (each
+// is a `stretch` of its own, so that a read on its way keeps nothing for it); another
+// conversation or window; the first answer after none, which brings the account's own
+// count (measured: 967k before it, 367k after); a fill that leapt, or a compaction.
 const ROOM_MS = 30_000
+let stretch = 0
 let kept: { of: string; at: number; tokens: number; room?: ContextRoom } | undefined
-const kindOf = ({ startedAt, context: { window, tokens } }: Figures): string => `${startedAt} ${window} ${tokens === undefined}`
 
 /** The engine's figures of one moment, and what the context was last measured against. */
 async function figuresNow($: EngineInterface, at: number): Promise<{ u: Figures; room?: ContextRoom }> {
+  const own = stretch
+  const kindOf = ({ startedAt, context: { window, tokens } }: Figures): string => `${own} ${startedAt} ${window} ${tokens === undefined}`
   const u = await $.session.usage()
   const leapt = kept && Math.abs((u.context.tokens ?? 0) - kept.tokens) > (kept.room?.window ?? u.context.window) / 20
-  if (kept?.of === kindOf(u) && at - kept.at < ROOM_MS && !leapt) return { u, room: kept.room }
+  if (gone === undefined && kept?.of === kindOf(u) && at - kept.at < ROOM_MS && !leapt) return { u, room: kept.room }
   let full: Figures | undefined
   let room: ContextRoom | undefined
   try {
@@ -257,8 +260,10 @@ async function figuresNow($: EngineInterface, at: number): Promise<{ u: Figures;
 /** Nobody knows how full the context is; what it is measured against stays known. */
 const emptied = (u: Usage): Usage => ({ ...u, ctxPercent: undefined, ctxTokens: undefined, room: u.room && { ...u.room, parts: [] } })
 
-// The fill a compaction took away. The engine gives it until the new messages are in.
+// The fill a compaction took away: the engine gives it until the new messages are in. The
+// first read that begins after the compaction (`isCompacted`) tells which count that is.
 let gone: number | undefined
+let isCompacted = false
 
 // One read at a time, or an older one that ends last would put its figures back. Who
 // asks meanwhile shares the next one: it begins after they asked.
@@ -281,6 +286,7 @@ function refreshUsage($: EngineInterface): Promise<void> {
 
 async function readUsage($: EngineInterface): Promise<void> {
   try {
+    const isFirst = isCompacted
     const at = await $.clock.now()
     const { u, room } = await figuresNow($, at)
     const rate = (kind: string) => u.rateLimits.find(r => r.kind === kind)
@@ -309,8 +315,9 @@ async function readUsage($: EngineInterface): Promise<void> {
     const prev = await read($, hist)
     if (pushSample(prev, sample) !== prev) await update($, hist, cur => pushSample(cur, sample))
     // Write only a change: each write redraws the pane and the band.
-    if (next.ctxTokens !== gone) gone = undefined
-    const told = () => (gone === undefined ? next : emptied(next))
+    if (isFirst) isCompacted = false
+    if (isFirst || next.ctxTokens !== gone) gone = isFirst ? next.ctxTokens : undefined
+    const told = () => (isCompacted || gone !== undefined ? emptied(next) : next)
     if (!sameUsage(held, told())) await update($, usage, told)
   } catch {
     // No figures yet: keep the last ones.
@@ -908,7 +915,7 @@ export const register: Register = (on, options) => {
 
   on('turn.start', async ($, e, next) => {
     const at = await $.clock.now()
-    kept = undefined
+    stretch++
     await update($, main, m => ({
       ...m,
       isBusy: true,
@@ -1199,6 +1206,11 @@ export const register: Register = (on, options) => {
     const model = u?.model || e.model
     const effort = typeof e.effort === 'string' ? e.effort : undefined
     if (!owner) {
+      // An answer: the engine's count is of the new messages, also where it equals the old one.
+      if (u) {
+        gone = undefined
+        isCompacted = false
+      }
       await safe(() => update($, main, m => ({ ...m, model, effort: effort ?? m.effort })))
       return result
     }
@@ -1248,13 +1260,10 @@ export const register: Register = (on, options) => {
       tokensAfter: result.tokensAfter,
     }
     await safe(() => update($, compactions, list => [...list, row].slice(-20)))
-    await refreshUsage($)
-    // The engine still gives the fill from before here, and drops it once the new
-    // messages are in: until the next answer nobody knows how full the context is.
-    await safe(async () => {
-      gone = (await read($, usage)).ctxTokens
-      await update($, usage, emptied)
-    })
+    // Until the next answer nobody knows how full the context is.
+    isCompacted = true
+    await safe(() => update($, usage, emptied))
+    void refreshUsage($)
     return result
   }).catch(($, e, next) => next(e))
 
@@ -1314,11 +1323,12 @@ export const register: Register = (on, options) => {
     const after = await read($, agents)
     const mEnd = await read($, main)
 
-    // The rest of the chain goes first; the slow part (usage, asks, toast) after it.
+    // The rest of the chain goes first; the slow part (asks, toast) after it.
     const result = await next(e)
     if (!isKnown) return result
     if (owner && e.reason === 'answer') await safe(() => holdEnded($, owner, at))
-    await refreshUsage($)
+    // Only drawn, and it never fails: what follows does not wait for it.
+    void refreshUsage($)
 
     // The work is over: main answered and no helper still running. An idle one
     // (a teammate waiting for mail, a helper waiting on its own background job)
@@ -1733,10 +1743,12 @@ export const register: Register = (on, options) => {
     // When it compacts by itself, and behind a press what fills it.
     const ctx = facts.context
     const isCtxOpen = ctx.parts.length > 0 && v.sections?.includes('context') === true
-    const roomRow = (roomText(ctx) || ctx.parts.length > 0) &&
+    // `    ╰ ` stands before the words, ` c: ▸` after them: the unit goes before a word is cut.
+    const roomWords = roomText(ctx).length + 11 > inner ? roomText(ctx).replace(/ tokens$/, '') : roomText(ctx)
+    const roomRow = (roomWords || ctx.parts.length > 0) &&
       subRow(
         'hdr-room',
-        <Text color={(ctx.fill ?? 0) >= TIRED_PCT ? C.bad : C.muted}>{roomText(ctx) || 'what fills it'}</Text>,
+        <Text color={(ctx.fill ?? 0) >= TIRED_PCT ? C.bad : C.muted}>{roomWords || 'what fills it'}</Text>,
         ctx.parts.length > 0 && fixed('hdr-room-x', <Button key="x-context" label={`${isCtxOpen ? 'Close' : 'Open'} what fills the context`} plain hotkey="c" onPress={() => toggleSection('context')}>
             <Text>{isCtxOpen ? '▾' : '▸'}</Text>
           </Button>),
