@@ -401,17 +401,22 @@ async function readTeam($: EngineInterface): Promise<boolean> {
   }
 }
 
-// Not one at a time, as the card: a look that never ended would keep an old
-// Button. Each counts, unless one that began after it has already told.
+// The looks run beside each other: one that never ended would keep an old Button.
+// What they tell is written one at a time, and one that a newer look overtook tells nothing.
 let looks = 0
 let told = 0
+let telling: Promise<void> = Promise.resolve()
 async function refreshTeam($: EngineInterface): Promise<void> {
   const own = ++looks
   const next = await readTeam($)
-  if (own < told) return
-  told = own
-  // A newer one can tell while this one reads.
-  if ((await read($, team)) !== next && own === told) await update($, team, () => next)
+  telling = telling
+    .then(async () => {
+      if (own < told) return
+      told = own
+      if ((await read($, team)) !== next) await update($, team, () => next)
+    })
+    .catch(() => undefined)
+  await telling
 }
 
 let isPutting = false
@@ -434,7 +439,8 @@ async function putTeamStatus($: EngineInterface): Promise<void> {
     if ((await $.clock.now()) - from > LATE_MS) return void $.ui.toast(TEAM_SAYS.check)
     const put = await $.prompt.fill({ text: TEAM_STATUS, mode: 'append' })
     if (!put.isFilled) $.ui.toast(TEAM_SAYS.check)
-    else if (put.text !== TEAM_STATUS) $.ui.toast(TEAM_SAYS.beside)
+    // A box that took the text is not empty: '' says that nobody told what it holds.
+    else if (put.text !== '' && put.text !== TEAM_STATUS) $.ui.toast(TEAM_SAYS.beside)
   } catch {
     $.ui.toast(TEAM_SAYS.check)
   } finally {

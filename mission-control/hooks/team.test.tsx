@@ -61,6 +61,7 @@ async function desk($: Engine, on: On, start: { files?: Record<string, string>; 
     // The message box, and what may happen to it.
     box: '',
     onRead: undefined as (() => Promise<void> | void) | undefined,
+    isUntold: false,
     refusal: undefined as string | undefined,
     fails: '',
     fills: [] as { text: string; mode?: string }[],
@@ -101,7 +102,7 @@ async function desk($: Engine, on: On, start: { files?: Record<string, string>; 
     // What the box held when it was asked: what is typed meanwhile is not in the answer.
     const text = world.box
     await world.onRead?.()
-    return { value: { text, cursor: text.length } }
+    return { value: world.isUntold && world.fills.length ? { text: '', cursor: 0 } : { text, cursor: text.length } }
   }) as never)
   on('prompt.fill', (_, e) => {
     world.fills.push({ text: e.text, mode: e.mode })
@@ -144,6 +145,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
   test(`team: a folder with a team shows the Button, by its name (${surface})`, ENGINE, async ($, on) => {
     const { beat } = await desk($, on)
     await beat()
+    // A short pane too: it keeps the rows that ask for something.
+    expect(await words($, surface, { scroll: { offset: 0, bodyRows: 18 } })).toContain(COMMAND)
     expect(await words($, surface)).toMatch(surface === 'terminal' ? / TEAM insert \/team:status/ : /Team Insert \/team:status/)
   })
 
@@ -249,33 +252,34 @@ test('team: a look that never ends keeps no old Button, and one that ends late b
   expect(await words($, 'terminal')).not.toContain(COMMAND)
 })
 
-test('team: a look that is overtaken while it reads the old answer writes nothing', ENGINE, async ($, on) => {
-  let hold: Promise<void> | undefined
-  let began = () => {}
-  on('state.get', async (_, e, next) => {
-    const was = await next(e)
-    if ((e as { key?: string }).key !== 'team' || !hold) return was
-    const own = hold
-    hold = undefined
-    began()
-    await own
-    return was
+// The first read is the look's own, the second the one inside its write.
+for (const nth of [1, 2]) {
+  test(`team: a look that is overtaken at read ${nth} of the old answer does not have the last word`, ENGINE, async ($, on) => {
+    let left = 0
+    let hold: Promise<void> | undefined
+    let isHeld = false
+    on('state.get', async (_, e, next) => {
+      const was = await next(e)
+      if ((e as { key?: string }).key !== 'team' || left === 0 || --left > 0) return was
+      isHeld = true
+      await hold
+      return was
+    })
+    const { beat, world, clock } = await desk($, on, { files: {} })
+    await beat()
+    let free = () => {}
+    hold = new Promise<void>(done => (free = done))
+    left = nth
+    world.files = { [FILE]: SETUP }
+    await beat()
+    expect(isHeld).toBe(true)
+    world.files = {}
+    await beat()
+    free()
+    await clock.settle()
+    expect(await words($, 'terminal')).not.toContain(COMMAND)
   })
-  const { beat, world, clock } = await desk($, on, { files: {} })
-  await beat()
-  let free = () => {}
-  let isHeld = false
-  hold = new Promise<void>(done => (free = done))
-  began = () => (isHeld = true)
-  world.files = { [FILE]: SETUP }
-  await beat()
-  expect(isHeld).toBe(true)
-  world.files = {}
-  await beat()
-  free()
-  await clock.settle()
-  expect(await words($, 'terminal')).not.toContain(COMMAND)
-})
+}
 
 test('team: looks that each take longer than the time between two still count', ENGINE, async ($, on) => {
   const { beat, world, clock } = await desk($, on)
@@ -393,6 +397,14 @@ test('team: what is typed between the look and the fill is all still there, and 
   await press($, d)
   expect(d.world.box).toBe(`سؤالي${COMMAND}`)
   expect([d.world.sent, d.world.toasts]).toEqual([[], [BESIDE]])
+})
+
+test('team: when the app does not tell what the box holds after it took the text, nothing is said of it', ENGINE, async ($, on) => {
+  const d = await desk($, on)
+  d.world.isUntold = true
+  await press($, d)
+  expect(d.world.box).toBe(COMMAND)
+  expect(d.world.toasts).toEqual([])
 })
 
 for (const [ms, isLate] of [[1000, false], [5000, true]] as const) {
