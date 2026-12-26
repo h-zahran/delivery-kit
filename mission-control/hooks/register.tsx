@@ -23,6 +23,7 @@ import { crewWords, HELD_WORD, heldOf, isOpen, shownOf } from './held'
 import type { Shown } from './held'
 import { callLabel, cleanName, fromPlugin, pluginOf, skillRun } from './plugins'
 import { CARD_BYTES, CARD_PATH, parseCard } from './cards'
+import { hasTeam, isTeamStatus, LATE_MS, TEAM_BYTES, TEAM_PATH, TEAM_SAYS, TEAM_STATUS } from './team'
 import { arcs, commentLine, commentRequest, msgOf, pushMsg, pushTalk, turnDigest } from './talk'
 import type { Digest } from './talk'
 import { askedBy, bandOf, helperOf, HIDDEN_TOOLS, lateText, mainTrackOf, modelText, nearText, needLine, needsOf, needText, paneOf, partsText, pipeAge, pipeRow, roomText, shownNow, stateOf } from './selectors'
@@ -64,6 +65,7 @@ const msgs = atom({ plugin: 'mission-control', key: 'msgs' } as const, [])
 const milestone = atom({ plugin: 'mission-control', key: 'milestone' } as const, 0)
 const doneOwed = atom({ plugin: 'mission-control', key: 'doneOwed' } as const, false)
 const pipe = atom({ plugin: 'mission-control', key: 'pipe' } as const, null)
+const team = atom({ plugin: 'mission-control', key: 'team' } as const, false)
 const motion = atom({ plugin: 'mission-control', key: 'motion' } as const, { isLess: false, told: {} })
 
 const PLUGIN = 'mission-control'
@@ -337,21 +339,27 @@ const isPaneShown = async ($: EngineInterface): Promise<boolean> => {
   return own !== undefined && own.isShown && own.isPlaced
 }
 
-// The card of the pipeline's run in the session's own folder, or null: for a
-// project without one, and for whatever is no plain file of a card's size in
-// two plain folders. A link could lead out of the project, and a pipe could
-// hold the read. `$.session.repo()` would name the wrong folder: in a worktree
-// it gives the main checkout (measured on 2.1.311 and 2.1.358).
+// The text of a file below the session's own folder, or undefined for whatever
+// is no plain file of that size in plain folders. A link could lead out of the
+// project, and a pipe could hold the read. A missing one throws.
+// `$.session.repo()` would name the wrong folder: in a worktree it gives the
+// main checkout (measured on 2.1.311 and 2.1.358).
+async function readPlain($: EngineInterface, parts: readonly string[], max: number): Promise<string | undefined> {
+  let path = await $.session.root()
+  for (const [i, name] of parts.entries()) {
+    path = `${path}/${name}`
+    const { kind, isLink, size } = await $.fs.stat(path)
+    const isLast = i === parts.length - 1
+    if (isLink || kind !== (isLast ? 'file' : 'dir') || (isLast && size > max)) return undefined
+  }
+  return await $.fs.read(path, { length: max + 1 })
+}
+
+// The card of the pipeline's run in the session's own folder, or null for a project without one.
 async function readPipe($: EngineInterface): Promise<PipeRun | null> {
   try {
-    let path = await $.session.root()
-    for (const [i, name] of CARD_PATH.entries()) {
-      path = `${path}/${name}`
-      const { kind, isLink, size } = await $.fs.stat(path)
-      const isLast = i === CARD_PATH.length - 1
-      if (isLink || kind !== (isLast ? 'file' : 'dir') || (isLast && size > CARD_BYTES)) return null
-    }
-    const card = parseCard(await $.fs.read(path, { length: CARD_BYTES + 1 }))
+    const text = await readPlain($, CARD_PATH, CARD_BYTES)
+    const card = text === undefined ? undefined : parseCard(text)
     return card ? { card, isOurs: card.session !== undefined && card.session === (await $.session.id()) } : null
   } catch {
     // Missing, refused or gone meanwhile: no card, rather than the last one, which may be another folder's.
@@ -380,6 +388,58 @@ async function takePipe($: EngineInterface): Promise<void> {
   pipeAged = age
   if (JSON.stringify(await read($, pipe)) !== JSON.stringify(next)) await update($, pipe, () => next)
   else if (isOld) await update($, tick, t => t + 1)
+}
+
+// Whether `/team:status` has something to tell here: this folder sets up a team,
+// and the team plugin is on. The file first: most projects have none, and need no list.
+async function readTeam($: EngineInterface): Promise<boolean> {
+  try {
+    const text = await readPlain($, TEAM_PATH, TEAM_BYTES)
+    return text !== undefined && hasTeam(text) && (await $.command.list()).some(isTeamStatus)
+  } catch {
+    return false
+  }
+}
+
+let isTeamRead = false
+async function refreshTeam($: EngineInterface): Promise<void> {
+  // One at a time, as the card.
+  if (isTeamRead) return
+  isTeamRead = true
+  try {
+    const next = await readTeam($)
+    if ((await read($, team)) !== next) await update($, team, () => next)
+  } finally {
+    isTeamRead = false
+  }
+}
+
+let isPutting = false
+/**
+ * Puts `/team:status` in an empty message box, for the person to send. The mod
+ * asks only whether the box is empty: what it holds is not kept or shown. After
+ * it, never over it: what was typed since the look, or what the app did not tell of, stays.
+ * In shell mode (`!`) the box reads as empty and the line runs as a command that
+ * is not there; nothing here says that mode for certain.
+ */
+async function putTeamStatus($: EngineInterface): Promise<void> {
+  // Two quick presses would both find the box empty.
+  if (isPutting) return
+  isPutting = true
+  try {
+    const from = await $.clock.now()
+    const { text } = await $.prompt.read()
+    if (text === TEAM_STATUS) return
+    if (text !== '') return void $.ui.toast(TEAM_SAYS.occupied)
+    if ((await $.clock.now()) - from > LATE_MS) return void $.ui.toast(TEAM_SAYS.check)
+    const put = await $.prompt.fill({ text: TEAM_STATUS, mode: 'append' })
+    if (!put.isFilled) $.ui.toast(TEAM_SAYS.check)
+    else if (put.text !== TEAM_STATUS) $.ui.toast(TEAM_SAYS.beside)
+  } catch {
+    $.ui.toast(TEAM_SAYS.check)
+  } finally {
+    isPutting = false
+  }
 }
 
 // The engine's own list settles agents whose end no event of ours saw.
@@ -574,6 +634,7 @@ const mapStatus = (s: string): RunStatus =>
 async function openPane($: EngineInterface, focus: boolean): Promise<boolean> {
   refreshUsage($)
   await refreshMotion($)
+  void safe(() => refreshTeam($))
   await safe(() => refreshPipe($))
   const opened = await $.ui.open({
     id: PANE,
@@ -810,7 +871,12 @@ export const register: Register = (on, options) => {
         }
         await safe(endAnswered)
         // Before the idle return below: a run goes on in another session while this one rests.
-        if (isPaneDrawn && beat % 5 === 0) await safe(async () => (await isPaneShown($)) && refreshPipe($))
+        if (isPaneDrawn && beat % 5 === 0)
+          await safe(async () => {
+            if (!(await isPaneShown($))) return
+            void safe(() => refreshTeam($))
+            await refreshPipe($)
+          })
         const m = await read($, main)
         const list = await read($, agents)
         const isWorking = m.isBusy || list.some(a => a.status === 'running')
@@ -1452,6 +1518,7 @@ export const register: Register = (on, options) => {
     const talkLines = await read($, talk)
     const messages = await read($, msgs)
     const pipeRun: PipeRun | null = await read($, pipe)
+    const isTeam = await read($, team)
     // Two cells spare: the pane's last columns can sit under the window edge.
     const cols = Math.max(36, (e.props.bodyColumns || WIDTH) - 2)
     // Inside a card: the frame and one space each side.
@@ -1467,7 +1534,7 @@ export const register: Register = (on, options) => {
     // The pane redraws once a second: a pulse reads better than a slow spinner.
     const spin = isStill || t % 2 ? '●' : '○'
 
-    const facts = paneOf({ main: m, agents: list, files: touched, usage: u, samples, asks: askList, tracks: tr, pipe: pipeRun }, now)
+    const facts = paneOf({ main: m, agents: list, files: touched, usage: u, samples, asks: askList, tracks: tr, pipe: pipeRun, team: isTeam }, now)
     // HELPERS draws the held and the resting ones too (their robots sit), each with its own word.
     const { open, finished } = facts.crew
     const waiting = facts.crew.needsOk
@@ -1486,6 +1553,7 @@ export const register: Register = (on, options) => {
     const toggle = (id: string) => look(prev => ({ expanded: prev.expanded === id ? '' : id }))
     const toggleSection = (id: string) =>
       look(({ sections = [] }) => ({ sections: sections.includes(id) ? sections.filter(x => x !== id) : [...sections, id] }))
+    const teamStatus = () => void putTeamStatus($).catch(() => undefined)
 
     // The app draws with pictures and its own type; every other surface with characters.
     if (e.surface === 'desktop') {
@@ -1513,6 +1581,7 @@ export const register: Register = (on, options) => {
           toggleSection,
           showHelpers: () => look(prev => ({ isHelpersAll: !prev.isHelpersAll })),
           showFinished: () => look(prev => ({ isDoneAll: !prev.isDoneAll })),
+          teamStatus,
         },
       )
     }
@@ -2678,12 +2747,26 @@ export const register: Register = (on, options) => {
         </Box>
       ))
 
+    // ================= TEAM =================
+    const teamRow = facts.team && (
+      <Box key="team" flexDirection="row" width={cols}>
+        {fixed(
+          'team-t',
+          <Text bold color={C.pace}>
+            {' '}TEAM{'  '}
+          </Text>,
+        )}
+        {fixed('team-b', <Button key="team-status" label={`insert ${TEAM_STATUS}`} plain hotkey="t" onPress={teamStatus} />)}
+      </Box>
+    )
+
     return (
       <Box flexDirection="column">
         {needsRow}
         {header}
         {mainBlock}
         {pipeCard}
+        {teamRow}
         {asksCard}
         {helpersCard}
         {/* The batch's lanes once it ended; while it runs, HELPERS tells it. */}

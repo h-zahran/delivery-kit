@@ -268,6 +268,8 @@ declare module 'claude-code' {
       milestone: number
       /** The pipeline's card of this folder; null when there is none to show. */
       pipe: PipeRun | null
+      /** This folder sets up a team and the team plugin is on (hooks/team.ts). */
+      team: boolean
       /** What says whether anything may move: Claude Code's own setting, and the last word of each surface. */
       motion: { isLess: boolean; told: Record<string, Told> }
       /** A batch of helpers ended while main worked: main's next answer plays "done". */

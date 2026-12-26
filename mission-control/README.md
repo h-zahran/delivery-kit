@@ -35,6 +35,8 @@ type and colors, in light and in dark. From top to bottom:
 - **Main**: what it does now, and where its plan stands.
 - **Pipeline**, only when a run of the `pipeline` plugin left its card: see
   [below](#a-run-of-the-pipeline).
+- **Team**, only in a folder that sets up a team: a button for
+  [the team's status](#the-teams-status).
 - **Helpers**: one row each, who needs you first. Past six, a click shows the rest.
 - **The figures**: context, limits and cost. Under the context, a click shows
   [what fills it](#cost-and-context).
@@ -144,6 +146,25 @@ There is no such part when the project has no card: with `pipeline` 1.13.3 or
 older, where git does not ignore `.delivery-kit/cards/`, or when you started
 Claude Code in another folder than the one the pipeline runs in. A card that is a
 link, or lies behind one, is not read.
+
+## The team's status
+
+In a folder with a team, a press on **Insert /team:status** puts that command in
+the message box. In the terminal the key is `t`, while the pane has the keyboard.
+You send it, and the answer comes in the chat, from the
+[team](../team/README.md) plugin.
+
+- **It never sends anything**, and it never changes what you wrote. When the box
+  is not empty, one blank included, it stays as it is and a toast says so.
+- The mod looks at the box only when you press, and only to see whether it is
+  empty. It keeps nothing of it.
+- When Claude Code does not say in time what the box holds, or does not take the
+  text, a toast asks you to look there. The mod does not try again by itself.
+- In shell mode, after `!`, the box counts as empty. Leave that mode first.
+
+The button is there when `.delivery-kit.json` names a team, in the folder where you
+started Claude Code, and the `team` plugin is on. So there is none when you started
+in a folder below it, or when that file is a link.
 
 ## Cost and context
 

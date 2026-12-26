@@ -31,6 +31,10 @@ All notable changes to the `mission-control` plugin.
   tokens`, `compaction is due` or `auto-compact is off`. A press, or `c` in the
   terminal, shows what fills it, the largest part first. In the desktop app, the
   terminal, VS Code and on mobile.
+- **A button for the team's status.** In a folder whose `.delivery-kit.json` names a
+  team, and with the `team` plugin on, the pane has **Insert /team:status**, in the
+  terminal also with `t`. It puts the command in an empty message box and you send it.
+  It sends nothing by itself, and leaves a box that is not empty as it is.
 - **A Motion option.** In `/config`, beside Sounds: off, no robot, spinner or
   blinking dot of the mod moves, in the terminal and in the desktop app. On by
   default.

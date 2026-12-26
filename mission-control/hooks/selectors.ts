@@ -522,6 +522,7 @@ export type PaneIn = {
   asks: readonly Ask[]
   tracks: Record<string, StepTrack>
   pipe?: PipeRun | null
+  team?: boolean
 }
 
 export type PaneView = {
@@ -540,6 +541,8 @@ export type PaneView = {
   files: { edited: number; read: number }
   /** The pipeline's run in this folder, when one left a card worth showing. */
   pipe?: PipeView
+  /** This folder sets up a team, and the team plugin is there to say where it stands. */
+  team: boolean
 }
 
 export function paneOf(s: PaneIn, now: number): PaneView {
@@ -558,5 +561,6 @@ export function paneOf(s: PaneIn, now: number): PaneView {
     activity: activityOf(s.main, s.agents),
     files: { edited: s.files.filter(f => f.kind === 'edit').length, read: s.files.filter(f => f.kind === 'read').length },
     pipe: pipeOf(s.pipe ?? null, now),
+    team: s.team === true,
   }
 }
