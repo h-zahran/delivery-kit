@@ -602,11 +602,15 @@ test('desktop: the bar takes its color from what is left before it compacts, and
   const tight = room({ window: 150_000, compactsAt: 117_000 })
   const seenAt = async (ctxTokens: number) => {
     const s = await draw({ usage: { ctxTokens, room: tight } })
-    return [s.at('res-ctx'), s.at('res-room'), propOf(s, 'fill-ctx', 'backgroundColor')]
+    let words: unknown
+    walk(s.root, n => {
+      if (n.type === 'Text' && textOf(n) === s.at('res-room')) words = n.props?.color
+    })
+    return [s.at('res-ctx'), s.at('res-room'), propOf(s, 'fill-ctx', 'backgroundColor'), words]
   }
-  expect(await seenAt(60_000)).toEqual(['Context 40% 60k of 150k tokens', 'Compacts in 57k tokens', 'success'])
-  expect(await seenAt(75_000)).toEqual(['Context 50% 75k of 150k tokens', 'Compacts in 42k tokens', 'warning'])
-  expect(await seenAt(100_000)).toEqual(['Context 67% 100k of 150k tokens', 'Compacts in 17k tokens', 'error'])
+  expect(await seenAt(60_000)).toEqual(['Context 40% 60k of 150k tokens', 'Compacts in 57k tokens', 'success', 'inactive'])
+  expect(await seenAt(75_000)).toEqual(['Context 50% 75k of 150k tokens', 'Compacts in 42k tokens', 'warning', 'inactive'])
+  expect(await seenAt(100_000)).toEqual(['Context 67% 100k of 150k tokens', 'Compacts in 17k tokens', 'error', 'error'])
   // Narrow, the count goes and when it compacts stays.
   const narrow = await draw({ usage: { ctxTokens: 100_000, room: tight }, bodyColumns: 21 })
   expect([narrow.at('res-ctx'), narrow.at('res-room')]).toEqual(['Context 67%', 'Compacts in 17k tokens'])

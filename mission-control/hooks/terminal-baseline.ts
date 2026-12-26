@@ -1079,7 +1079,7 @@ export const BASELINE: Record<string, readonly string[]> = {
     " [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#737a94|cost unknown}}]][flexShrink=0|{#5a5f73| │}]]",
     " [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end| }]][flexShrink=0|{#5a5f73| │}]]",
     " [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#737a94|ctx }{#5fd38d|━━━}{#4a4f63|╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍}{#e6e9f2|┃}{#4a4f63|╍}{bold #5fd38d|  16%}{#737a94|       63k}}]][flexShrink=0|{#5a5f73| │}]]",
-    " [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#4a4f63|    ╰ }{#737a94|compacts in 304k tokens}}][flexShrink=0|[Button* key=x-context label=▸ hotkey=c plain|]]][flexShrink=0|{#5a5f73| │}]]",
+    " [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#4a4f63|    ╰ }{#737a94|compacts in 304k tokens}}][flexShrink=0|[Button* key=x-context label=Open what fills the context hotkey=c plain|▸]]][flexShrink=0|{#5a5f73| │}]]",
     " {#5a5f73 wrap=truncate-end|╰──────────────────────────────────────────╯}",
   ],
   "the context, opened: hdr": [
@@ -1088,7 +1088,7 @@ export const BASELINE: Record<string, readonly string[]> = {
     " [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#737a94|cost unknown}}]][flexShrink=0|{#5a5f73| │}]]",
     " [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end| }]][flexShrink=0|{#5a5f73| │}]]",
     " [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#737a94|ctx }{#5fd38d|━━━}{#4a4f63|╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍╍}{#e6e9f2|┃}{#4a4f63|╍}{bold #5fd38d|  16%}{#737a94|       63k}}]][flexShrink=0|{#5a5f73| │}]]",
-    " [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#4a4f63|    ╰ }{#737a94|compacts in 304k tokens}}][flexShrink=0|[Button* key=x-context label=▾ hotkey=c plain|]]][flexShrink=0|{#5a5f73| │}]]",
+    " [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#4a4f63|    ╰ }{#737a94|compacts in 304k tokens}}][flexShrink=0|[Button* key=x-context label=Close what fills the context hotkey=c plain|▾]]][flexShrink=0|{#5a5f73| │}]]",
     " Box column",
     "  [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#a9b1d6|      Messages}}][flexShrink=0|{#737a94| 47k}]][flexShrink=0|{#5a5f73| │}]]",
     "  [row width=44|[flexShrink=0|{#5a5f73|│ }][width=40 flexShrink=0 row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#a9b1d6|      System prompt}}][flexShrink=0|{#737a94| 3k}]][flexShrink=0|{#5a5f73| │}]]",

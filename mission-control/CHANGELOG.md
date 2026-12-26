@@ -41,8 +41,8 @@ All notable changes to the `mission-control` plugin.
   the window that Claude Code goes by, as in `/context`, and no longer of the
   model's whole window. Where Claude Code compacts long before the model's window
   is full, the old one stayed low and green to the end. The colors, and the tired
-  robot, now go by what is left before that. Near the end the band says so in place
-  of the percentage: `compacts in 17k`. A helper's percentage is as it was.
+  robot, now go by what is left before that. Near the end the band, where it has
+  room, says so in place of the percentage: `compacts in 17k`. A helper's percentage is as it was.
 - **In the terminal, who needs you stands at the very top**, above the header too.
 - **The band says `all done` only when nothing is left.** While the main loop still
   works, or a helper failed, or a request is still open, it says `helpers ended`.
@@ -54,7 +54,8 @@ All notable changes to the `mission-control` plugin.
 
 - **After `/clear`, the pane no longer tells of a compaction** of the conversation
   before.
-- **A figure read late no longer replaces a newer one.**
+- **A figure read late no longer replaces a newer one**, and the fill from before a
+  compaction no longer comes back for a moment.
 - **An Arabic or Hebrew helper keeps the beginning of its name** in the desktop
   app's Activity, where a name too long is cut.
 - **A screen reader hears more of what `Show 3 more` shows**: helpers, or finished
