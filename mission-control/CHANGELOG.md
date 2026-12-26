@@ -4,6 +4,13 @@ All notable changes to the `mission-control` plugin.
 
 ## [Unreleased]
 
+### Highlights
+
+- In the desktop app, the list of your requests shows while one is open. The messages
+  stand under the helpers, and show while one of them works.
+- What you open in the pane, or close there, stays so in your next session.
+- A request goes by your own words, not by a note that the app put before them.
+
 ### Added
 
 - **The parts you open stay open in your next session.** Requests, Finished,
