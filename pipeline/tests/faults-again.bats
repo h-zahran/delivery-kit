@@ -136,7 +136,7 @@ waits() {
   verdict A INCONCLUSIVE "disagree"
   # Each run kept a log of its own.
   [ "$(jq -r '.results[0].runs[].log' "$RES" | sort -u | wc -l)" -eq 4 ]
-  [ "$(jq -r '.results[0].runs[].log' "$RES" | while IFS= read -r f; do [ -s "$f" ] && echo x; done | wc -l)" -eq 4 ]
+  [ "$(jq -r '.results[0].runs[].log' "$RES" | tr -d '\r' | while IFS= read -r f; do [ -s "$f" ] && echo x; done | wc -l)" -eq 4 ]
 }
 
 @test "--again answers for the faults it names, not for the ones the list still has to run" {

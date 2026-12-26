@@ -358,11 +358,62 @@ SH
 @test "a link that is tracked is copied as a link, and what it leads to is not read" {
   # Mutation: sum the bytes through the link, and the call never ends.
   ln -s /dev/zero zero
-  git add -A && git commit -qm zero
+  # Git for Windows holds no link to a device. A link to a file still shows that one is copied.
+  git add -A || { rm zero; ln -s src/lib.sh zero; git add -A; }
+  git commit -qm zero
   list "$(fault A "$(L11)")"
   fr
   ends 0
   verdict A CAUGHT
+}
+
+@test "a link that was copied as a file is refused, because no fault would be seen through it" {
+  # Git Bash makes a copy where a link was, when Windows does not let it make one. This tar
+  # does so on every machine: it puts in what the link leads to.
+  # Mutation: do not count the links, and the fault reads SURVIVED.
+  tar="$(command -v tar)"
+  printf '#!/bin/sh\ncase " $* " in *" -cf "*) exec "%s" -h "$@" ;; esac\nexec "%s" "$@"\n' "$tar" "$tar" > "$BATS_TEST_TMPDIR/bin/tar"
+  chmod +x "$BATS_TEST_TMPDIR/bin/tar"
+  ln -s lib.sh src/alias.sh
+  sed 's/lib[.]sh/alias.sh/' t.sh > t2.sh
+  list "$(only A "$(L11)" "at the limit" t2.sh)"
+  refused "is not a link in the copy"
+  # A link to a folder brings more files than git lists, and the reason is the same.
+  rm src/alias.sh t2.sh
+  ln -s src code
+  refused "is not a link in the copy"
+}
+
+@test "a fault behind a link is seen through it, with no word from the person on how Git Bash makes one" {
+  # Mutation: take the word away from tar, cp or setup. Git Bash then makes a copy there,
+  # and the fault reads SURVIVED. The log of what each was told shows it on every machine.
+  for tool in tar cp; do
+    printf '#!/bin/sh\necho "%s $1 ${MSYS:-none} $2" >> "%s/told"\nexec "%s" "$@"\n' "$tool" "$BATS_TEST_TMPDIR" "$(command -v "$tool")" > "$BATS_TEST_TMPDIR/bin/$tool"
+    chmod +x "$BATS_TEST_TMPDIR/bin/$tool"
+  done
+  ln -s lib.sh src/alias.sh
+  # One link that git holds, and one that setup makes.
+  { printf 'echo "test - ${MSYS:-none}" >> "%s/told"\n' "$BATS_TEST_TMPDIR"; sed 's/lib[.]sh/alias.sh/' t.sh; } > t2.sh
+  sed 's/src.lib[.]sh/dep/' t.sh > t3.sh
+  printf 'dep\n' >> .gitignore
+  printf 'echo "setup - ${MSYS:-none}" >> "%s/told"\nln -s src/lib.sh dep\n' "$BATS_TEST_TMPDIR" > prep.sh
+  # A hard link in the shared folder, so that this folder is copied too.
+  printf 'echo x > "$FAULT_SHARED/x"\nln "$FAULT_SHARED/x" "$FAULT_SHARED/y"\n' >> prep.sh
+  printf '{"runner":"tap","setup":["bash","prep.sh"]}\n' > "$RD/fault-setup.json"
+  list "$(only A "$(L11)" "at the limit" t2.sh),$(fault B "$(L11)" | jq -c '.whole = ["bash", "t3.sh"]')"
+  unset MSYS
+  fr
+  ends 0
+  verdict A CAUGHT
+  verdict B CAUGHT
+  for who in 'tar -xf' 'cp -RPp' 'setup -'; do
+    grep -qF -- "$who " "$BATS_TEST_TMPDIR/told"
+    ! grep -F -- "$who " "$BATS_TEST_TMPDIR/told" | grep -vF 'winsymlinks:nativestrict' || { echo "$who was not told"; false; }
+  done
+  grep -q 'cp -RPp .*/shared$' "$BATS_TEST_TMPDIR/told"
+  # The tests have what the person has.
+  grep -qF 'test - none' "$BATS_TEST_TMPDIR/told"
+  ! grep -F 'test - ' "$BATS_TEST_TMPDIR/told" | grep -F winsymlinks || { echo "the tests were told"; false; }
 }
 
 @test "a temporary folder inside the project does not make each call a new project" {
@@ -390,16 +441,20 @@ SH
 }
 
 @test "setup runs once, before the copies, and its shared folder cannot be written" {
+  # Root writes in it all the same, and Git Bash has no such rule for a folder.
+  held=no
+  mkdir "$BATS_TEST_TMPDIR/held"; chmod a-w "$BATS_TEST_TMPDIR/held"
+  if ! ( : > "$BATS_TEST_TMPDIR/held/x" ) 2> /dev/null; then held=yes; fi
   cat > prep.sh <<SH
 echo x >> "$BATS_TEST_TMPDIR/setups"
 [ -f "\$FAULT_SOURCE/ignored.txt" ] || exit 1
 mkdir "\$FAULT_SHARED/dep"; cp "\$FAULT_SOURCE/ignored.txt" "\$FAULT_SHARED/dep/x"
 ln -s "\$FAULT_SHARED/dep" dep
 SH
-  cat > use.sh <<'SH'
-[ "$(cat dep/x)" = fetched ] || exit 8
-[ -z "${FAULT_SOURCE:-}" ] || exit 9
-if [ "$(id -u)" != 0 ] && ( : > dep/y ) 2>/dev/null; then exit 10; fi
+  cat > use.sh <<SH
+[ "\$(cat dep/x)" = fetched ] || exit 8
+[ -z "\${FAULT_SOURCE:-}" ] || exit 9
+if [ $held = yes ] && ( : > dep/y ) 2>/dev/null; then exit 10; fi
 bash t.sh
 SH
   git add -A && git commit -qm prep

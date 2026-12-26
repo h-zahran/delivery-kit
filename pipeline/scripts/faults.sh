@@ -20,7 +20,9 @@
 #                       and "example": {"passed": <a real line>, "failed": <a real line>}
 #   "setup"             a command run once in the first copy, for what git ignores. It
 #                       gets FAULT_SOURCE, the project, and FAULT_SHARED, a folder all
-#                       copies read and none can write: for node_modules and the like.
+#                       copies read and none should write: for node_modules and the like.
+#                       It is read-only. In Git Bash a new file can still be made there,
+#                       and ln -s in the setup makes a real link or fails, never a copy.
 #                       That first copy is then moved. So what holds its full path, such
 #                       as an editable install, goes in FAULT_SHARED or is made again.
 #   "timeout"           the longest one command may take, in seconds. 300 unless less.
@@ -243,6 +245,12 @@ read_names() {
 
 # --- the no-fault runs -----------------------------------------------------
 
+# linked <command>... — the command, told to make a link where a link is to be. Git Bash
+# makes a copy of the file otherwise, and a test that reads by that name never sees a
+# fault. The tests are not told: they have what the person has.
+LINKS='winsymlinks:nativestrict'
+linked() { MSYS="${MSYS:-} $LINKS" "$@"; }
+
 # control <command> <tag> <end> — one no-fault run in a copy of its own. Writes <tag>.names,
 # .words, .secs (the command) and .cost (with its copy), and last <tag>.why, which is empty
 # when it was green. No <tag>.why: there was no time. The first one of a call has as much
@@ -252,7 +260,7 @@ control() {
   t0="$(now)"
   if [ "$t0" -ge "$end" ]; then return 0; fi
   limit="$(cat "$work/k$c.limit" 2> /dev/null || printf '%s' "$TIMEOUT")"
-  if ! cp -RPp "$work/ready" "$work/$tag.d"; then
+  if ! linked cp -RPp "$work/ready" "$work/$tag.d"; then
     drop "$work/$tag.d"
     : > "$work/$tag.names"
     : > "$work/$tag.words"
@@ -398,7 +406,7 @@ attempt() {
   : > "$work/$tag.by"
   : > "$work/$tag.names"
   if [ "$(now)" -ge "$HARD" ]; then V=LEFT; return; fi
-  if ! cp -RPp "$work/ready" "$work/$tag.d"; then V='?'; WHY='no copy could be made'; drop "$work/$tag.d"; return; fi
+  if ! linked cp -RPp "$work/ready" "$work/$tag.d"; then V='?'; WHY='no copy could be made'; drop "$work/$tag.d"; return; fi
   while [ "$k" -lt "$OVER" ]; do
     to="$work/$tag.d/$(cat "$work/o$i.$k.path")"
     # A setup can leave a file that cannot be written. The code with no fault must not be
@@ -740,17 +748,22 @@ READY_FROM="$(now)"
 
 mkdir "$work/ready" "$work/shared"
 git ls-files -co --exclude-standard -z > "$work/all" || die 'git could not list the files'
+links=0
 while IFS= read -r -d '' f; do
   # The second: a temporary folder can be inside the project.
   case "/$f" in /.delivery-kit/* | */dk-faults.*/*) continue ;; esac
   # A file that was deleted is not there. A folder here is a submodule or a repository
   # inside this one: git does not hold its files.
-  if [ -L "./$f" ]; then printf './%s\0' "$f"
+  if [ -L "./$f" ]; then links=$((links + 1)); printf './%s\0' "$f"
   elif [ -f "./$f" ]; then printf './%s\0' "$f"; printf './%s\0' "$f" >&3
   elif [ -d "./$f" ]; then printf '%s\n' "$f" >> "$work/folders"; fi
 done < "$work/all" > "$work/files" 3> "$work/plain"
 if [ -s "$work/files" ]; then
-  tar --null -T "$work/files" -cf - 2> "$work/tar" | tar -xf - -C "$work/ready" 2>> "$work/tar" || true
+  tar --null -T "$work/files" -cf - 2> "$work/tar" | linked tar -xf - -C "$work/ready" 2>> "$work/tar" || true
+  # A link that Windows did not let be made is missing here, or is a copy of a file.
+  if [ "$links" -gt 0 ] && [ "$(find "$work/ready" -type l -print0 | tr -dc '\0' | wc -c | tr -d ' ')" != "$links" ]; then
+    die 'a link in the project is not a link in the copy, so a fault behind it would not be seen. On Windows, turn on Developer Mode, which lets a program make links'
+  fi
   copied="$(cd "$work/ready" && find . \( -type f -o -type l \) -print0 | tr -dc '\0' | wc -c | tr -d ' ')"
   wanted="$(tr -dc '\0' < "$work/files" | wc -c | tr -d ' ')"
   [ "$copied" = "$wanted" ] || die "the copy is not whole: $copied of $wanted files. $(head -n 1 "$work/tar" | plain)"
@@ -931,7 +944,7 @@ if [ "${#todo[@]}" -gt 0 ]; then
     mv "$work/ready" "$work/first" || die 'the first copy could not be moved'
     {
       # shellcheck disable=SC2016 # read by the command file's own shell
-      printf 'printf "%%s\\n" "$$" > "$1"\nexport FAULT_SOURCE=%q FAULT_SHARED=%q\n' "$TOP" "$work/shared"
+      printf 'printf "%%s\\n" "$$" > "$1"\nexport FAULT_SOURCE=%q FAULT_SHARED=%q MSYS=%q\n' "$TOP" "$work/shared" "${MSYS:-} $LINKS"
       jqs -r '"exec " + (.setup | @sh)' "$work/setup.json" | tr -d '\r'
     } > "$work/setup.sh"
     left=$((END - $(now)))
@@ -945,7 +958,7 @@ if [ "${#todo[@]}" -gt 0 ]; then
     no_bad_link "$work/first"
     # A hard link is the file itself: a test could write into it, and so would chmod.
     if [ -n "$(find "$work/shared" -type f -links +1 -print | head -n 1)" ]; then
-      if ! cp -RPp "$work/shared" "$work/own" || ! wipe "$work/shared" || ! mv "$work/own" "$work/shared"; then die 'FAULT_SHARED could not be copied'; fi
+      if ! linked cp -RPp "$work/shared" "$work/own" || ! wipe "$work/shared" || ! mv "$work/own" "$work/shared"; then die 'FAULT_SHARED could not be copied'; fi
     fi
     chmod -R a-w "$work/shared" 2> /dev/null
     mv "$work/first" "$work/ready" || die 'the first copy could not be moved'

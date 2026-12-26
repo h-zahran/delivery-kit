@@ -172,11 +172,14 @@ SH
 @test "a path that reads as a pattern does not end another program" {
   # In a|b the first part alone fits what the other program has in its arguments. Where
   # there is no pgrep, nothing looks at arguments, and this shows only that the path works.
-  mkdir "$BATS_TEST_TMPDIR/p|q"
+  # A name on Windows holds no |, and nothing there has a pgrep.
+  name='p|q'
+  case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) name='p(q)+' ;; esac
+  mkdir "$BATS_TEST_TMPDIR/$name"
   bash -c 'sleep 60; :' "$BATS_TEST_TMPDIR/p" 3>&- &
   other=$!
   list "$(fault A "$(L11)")"
-  TMPDIR="$BATS_TEST_TMPDIR/p|q" fr
+  TMPDIR="$BATS_TEST_TMPDIR/$name" fr
   ends 0
   kill -0 "$other"
   kill "$other"
