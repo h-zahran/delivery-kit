@@ -240,13 +240,54 @@ passed; and N citing J's last full-suite run, made on the commit J leaves,
 when nothing changed after it — under `files`, also when all that changed
 is a commit of the same files.
 
-## One fault harness per run
+## Planting faults
 
 To check that a test can go red, a run breaks the code on purpose in a
-throwaway copy. Several actors do this in one run. They share one harness,
-saved in the run directory, so none of them rebuilds the mechanics or
-rediscovers the same facts. They share nothing else, so their judgement stays
-independent. `pipeline:spec-review` holds the rules.
+throwaway copy. `scripts/faults.sh` does this for every actor of a run.
+`pipeline:spec-review` holds the rules, and the comment at the script's top
+gives the form of its two files. The actors share the setup file, so none of
+them rediscovers the same facts. They share no list of faults, so their
+judgement stays independent.
+
+It is fast in three ways, and none of them drops a check:
+
+- **The matching test first.** Only a failed test that is named, and that
+  passes the same way with no fault, ends a fault there. When that test stays
+  green, or the result is not clear, the whole file runs.
+- **Up to four at once**, each in a copy of its own. `maxParallelFaults` lowers
+  it.
+- **One ready copy.** Your files and `setup` are prepared once, and each run
+  starts from a clean copy of that.
+
+Each whole file also runs with no fault, before the faults and after them.
+When either is not green, the faults that used it are not proven. A failure
+that a neighbour could have caused, such as a port in use, runs again alone.
+
+Results stay valid while your files, the list and the setup file stay the
+same. The script cannot see a change in what `setup` brings in, so a finished
+list with a `setup` runs again from the start.
+
+The script reads the output of `node --test --test-reporter=spec`,
+`pytest -v`, `go test -v`, and anything that prints TAP with numbered tests.
+For another runner, give it two patterns, one for a passed test and one for a
+failed one, with a real line of each to check them on. Many runners print a
+passed test's name only with an option such as `--verbose`.
+A script that runs the whole command again after a failure needs the two
+patterns too.
+
+A test that hangs is named only when the runner has a time limit of its own:
+give `node --test` one with `--test-timeout`. Give the `focus` the option
+`--test-force-exit` too, where your Node has it, or a timer that a fault leaves
+running keeps the command alive. Leave it out of the whole command: that it no
+longer ends is a sign too. The script waits 30 s or more for such a
+command, and often tries it again alone.
+
+What the copies leave out: files git ignores, and the files of a submodule.
+Bring those in with `setup`. Put a large folder that tests only read, such as
+`node_modules`, in the folder `FAULT_SHARED` names, and link to it. A tool that
+writes a cache inside that folder needs a copy instead. The folder that `setup`
+ran in moves after it. So what holds its full path, such as an editable
+install, does not work in the copies, and the run with no fault says so.
 
 ## Questions that wait
 

@@ -2,6 +2,29 @@
 
 All notable changes to the `pipeline` plugin.
 
+## [Unreleased]
+
+### Added
+
+- **`faults.sh` plants the faults of phase I's tests review**, and of every
+  other phase that checks that a test can go red. Before, each run wrote its
+  own script for this. It runs the matching test first, and the whole file
+  only when that test does not catch the fault or the result is not clear. It
+  runs up to four faults at once, each in a copy of its own, and each whole
+  file also with no fault, before and after. It reads `node --test`, `pytest -v`,
+  `go test -v` and TAP; for another runner you give it two patterns.
+- **`maxParallelFaults`**, 1 to 4, lowers how many faults run at once. Set it
+  to 1 when your tests share a database or a fixed port.
+
+### Changed
+
+- **A fault that hangs and names no failed test, or that no output explains, is
+  not read as survived.** It is `INCONCLUSIVE`, and the review repairs it or
+  reports it as not proven.
+- **Phase I groups findings that one change fixes** before its agents fix them.
+  Each finding keeps its own line and its own outcome. Groups that touch the
+  same file are fixed one after another.
+
 ## [1.14.0] - 2026-12-26
 
 ### Fixed
