@@ -124,10 +124,10 @@ jobs:
     # The matrix is a full cross product: there is no `exclude:`, and the
     # `include:` entries below only ADD a key to the combinations whose os,
     # or whose suite, matches, so every shard runs on every OS. A shard is a
-    # suite root, or one half of pipeline/tests, whose files its `paths:`
+    # suite root, or one part of pipeline/tests, whose files its `paths:`
     # names. tests/portability.bats pins what can be read from this file: the
     # shards together cover every tracked .bats file, with no path repeated,
-    # nested in another, or `.`; the two halves together name every file in
+    # nested in another, or `.`; the three parts together name every file in
     # pipeline/tests, each once; every `paths:` belongs to a shard in the
     # list, since an include matching no combination would make a job of its
     # own; there is no `exclude:`; no `continue-on-error:` anywhere in this
@@ -149,6 +149,10 @@ jobs:
     # each half now has about twice the headroom. Re-balance from the logs when a
     # half grows past the other by much.
     #
+    # The suites of faults.sh are a third part, since 2026-12-26: they wait on the
+    # clock, about 330 s of it on Linux, one after another. On main of that day the
+    # halves took 1480 and 1603 s on Windows, and 402 and 439 s on macOS.
+    #
     # WINDOWS: 60. Measured 2026-11-05 on runs of the same code: 1764, 1943, 1985 and
     # 2186 s green, and one run past the old limit of 40 minutes.
     #
@@ -163,7 +167,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-26, windows-2025]
-        suite: [tests, handoff/tests, pipeline/tests-1, pipeline/tests-2, team/tests]
+        suite: [tests, handoff/tests, pipeline/tests-1, pipeline/tests-2, pipeline/tests-3, team/tests]
         include:
           - os: ubuntu-24.04
             timeout: 10
@@ -171,13 +175,15 @@ jobs:
             timeout: 20
           - os: windows-2025
             timeout: 60
-          # The two halves of pipeline/tests: each adds its file list to its
+          # The three parts of pipeline/tests: each adds its file list to its
           # own shard on every OS. A new file in pipeline/tests goes into one
           # of these lines; tests/portability.bats goes red until it does.
           - suite: pipeline/tests-1
             paths: pipeline/tests/branch-cut.bats pipeline/tests/preflight.bats pipeline/tests/progress-git.bats pipeline/tests/progress.bats
           - suite: pipeline/tests-2
             paths: pipeline/tests/base-suite.bats pipeline/tests/card.bats pipeline/tests/evals.bats pipeline/tests/i-measure.bats pipeline/tests/lock.bats pipeline/tests/pending.bats pipeline/tests/prose.bats pipeline/tests/skills.bats pipeline/tests/suite-cache.bats pipeline/tests/timing.bats
+          - suite: pipeline/tests-3
+            paths: pipeline/tests/faults.bats pipeline/tests/faults-again.bats pipeline/tests/faults-side.bats pipeline/tests/faults-time.bats
     env:
       # bats-core v1.11.0.
       #
