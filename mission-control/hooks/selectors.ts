@@ -428,27 +428,27 @@ export type BandView = {
 export function bandOf(s: { main: MainLoop; agents: readonly AgentRun[]; asks: readonly Ask[]; usage: Usage; samples: Sample[]; isTold: boolean }, now: number): BandView {
   const crew = crewOf(s.agents, now)
   const needs = s.isTold ? needsOf(s.main, s.agents, now) : []
-  const late = asksOf(s.asks, s.main, s.agents).late.length
-  const isAllDone = !s.main.isBusy && crew.failed === 0 && late === 0
+  const { open, late } = asksOf(s.asks, s.main, s.agents)
+  const isAllDone = !s.main.isBusy && crew.failed === 0 && open.length === 0
   return {
     crew,
     needs,
     status: crewWords(crew.states) || (isAllDone ? 'all done' : 'helpers ended'),
     others: crewWords(crew.states.filter((_, i) => !needs.some(n => n.owner === crew.open[i]?.id))),
-    late,
+    late: late.length,
     limits: limitsOf(s.usage, s.samples, now),
     last: crew.isOn ? undefined : lastBatchOf(batchesOf(s.agents, now), true),
   }
 }
 
 /**
- * Who needs you, as one line. Two or more are a number alone: one of them may be
- * answered already, and the engine does not say which.
+ * Who needs you, as one line; a name of '' is left out. Two or more are a number
+ * alone: one of them may be answered already, and the engine does not say which.
  */
 export function needLine(needs: readonly Need[]): string {
   const [first] = needs
   if (!first) return ''
-  return needs.length > 1 ? `${needs.length} need you` : `${first.name} needs you · ${needText(first.tool)}`
+  return needs.length > 1 ? `${needs.length} need you` : `${first.name ? `${first.name} ` : ''}needs you · ${needText(first.tool)}`
 }
 
 /** `2 requests open`: the ones left behind. */

@@ -85,8 +85,10 @@ const KEEP_AGENTS = 60
 const IDLE_USAGE_BEATS = 30
 // The robot column: 7 cells of robot and a gap of 2.
 const ROBOT_W = 9
-// Cells the band keeps for the name of who needs you.
+// Cells the band gives the name of who needs you, at most and at least: with
+// fewer it goes, so "needs you" stays whole.
 const NEED_NAME = 24
+const NEED_NAME_LEAST = 4
 
 // --- palette: status is ok/warn/bad only, identity is agent colors only,
 // money is money only, time and pace are pace only; the rest is grey
@@ -657,7 +659,10 @@ export const register: Register = (on, options) => {
     // their calls still run. A dialog it has not told of yet stays. Not in a
     // terminal: one process can hold several conversations there, one that works
     // hides the wait of another, and a wait that goes unseen is worse than a late one.
+    // The engine said, at the last look, that the session waits for the person.
+    let isWaiting = false
     const endAnswered = async () => {
+      isWaiting = false
       if (e.isInteractive !== false) return
       const m = await read($, main)
       const waits = [{ id: 'main', at: m.waitSince }, ...(await read($, agents)).map(a => ({ id: a.id, at: a.waitSince }))]
@@ -665,7 +670,8 @@ export const register: Register = (on, options) => {
         .map(w => `${w.id} ${w.at}`)
       if (waits.length === 0) return void told.clear()
       const status = (await $.session.info()).state?.status
-      if (status === 'waiting') told = new Set(waits)
+      isWaiting = status === 'waiting'
+      if (isWaiting) told = new Set(waits)
       if (status === undefined || status === 'waiting' || told.size === 0) return
       const answered = told
       told = new Set()
@@ -698,8 +704,8 @@ export const register: Register = (on, options) => {
           return
         }
         const now = await $.clock.now()
-        // The band's count: nothing but the waits the engine itself tells of (endAnswered).
-        const w = told.size ? needsOf(m, list, now).length : 0
+        // The band's count: nothing but the waits the engine itself tells of.
+        const w = isWaiting ? needsOf(m, list, now).length : 0
         if (w !== lastWaitN) {
           await update($, waitN, () => w)
           lastWaitN = w
@@ -2516,10 +2522,10 @@ export const register: Register = (on, options) => {
     const isTold = (await read($, waitN)) > 0
     const mm = await read($, main)
     const band = bandOf({ main: mm, agents: list, asks: await read($, asks), usage: u, samples: await read($, hist), isTold }, now)
-    const open = () => void togglePane($).catch(() => undefined)
     const hide = () => void update($, view, prev => ({ ...prev, isBandHidden: true })).catch(() => undefined)
+    // On the desktop the pane may be open behind another tab, so there the button only opens.
     if (e.surface === 'desktop')
-      return desktopBand($.ui.resolve(e), { band, main: mm, usage: u, bodyColumns: e.props.bodyColumns || 80, now }, { open, hide })
+      return desktopBand($.ui.resolve(e), { band, main: mm, usage: u, bodyColumns: e.props.bodyColumns || 80, now }, { open: () => void openPane($, true).catch(() => undefined), hide })
 
     const els = $.ui.resolve(e)
     const { Box, Text, Button } = els
@@ -2528,8 +2534,12 @@ export const register: Register = (on, options) => {
     const { states, done, failed, lead } = crew
     const { burn, isSpending, fiveHour } = band.limits
     const isAsked = needs.length > 0
+    // The spinner takes 2 cells, the two buttons 10.
+    const room = (e.props.bodyColumns || 80) - 12
     // A long name gives way, so what is asked stays in sight.
-    const asked = isAsked ? `! ${needLine(needs.map(n => ({ ...n, name: cellsOf(n.name) > NEED_NAME ? `${cutCells(n.name, NEED_NAME - 1)}…` : n.name })))}` : ''
+    const nameRoom = Math.min(NEED_NAME, room - cellsOf('◆ ◕o◕ !  needs you'))
+    const nameOf = (name: string) => (cellsOf(name) <= nameRoom ? name : nameRoom < NEED_NAME_LEAST ? '' : `${cutCells(name, nameRoom - 1)}…`)
+    const asked = isAsked ? `! ${needLine(needs.map(n => ({ ...n, name: nameOf(n.name) })))}` : ''
     const late = band.late ? `  ! ${lateText(band.late)}` : ''
 
     // A held or resting helper is neither working nor done.
@@ -2591,8 +2601,6 @@ export const register: Register = (on, options) => {
         ),
       })
     const fixed = cellsOf(`◆ ${face} ${[asked, status].filter(Boolean).join('  ')}${late}  ${counts}${money ? `  │  ${money}` : ''}`)
-    // The spinner takes 2 cells, the two buttons 10.
-    const room = (e.props.bodyColumns || 80) - 12
     // Drop the ctx bar first, then the forecast or batch, then the counts.
     let kept = [...parts]
     const width = () => fixed + kept.reduce((n, p) => n + cellsOf(p.text), 0)
@@ -2637,7 +2645,7 @@ export const register: Register = (on, options) => {
         </Box>
         <Box flexShrink={0} flexDirection="row">
           <Text> </Text>
-          <Button key="mc-open" label="open" plain hotkey="o" onPress={open} />
+          <Button key="mc-open" label="open" plain hotkey="o" onPress={() => void togglePane($).catch(() => undefined)} />
           <Text> </Text>
           <Button key="mc-hide" label="✕" plain role="dismiss" onPress={hide} />
         </Box>

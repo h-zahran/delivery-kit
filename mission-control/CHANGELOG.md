@@ -19,7 +19,8 @@ All notable changes to the `mission-control` plugin.
   app's own type and colors: a robot, what the helpers do, what failed and what is
   done, then the limit, the cost and the context, as far as there is room. When a
   helper or the main loop asks for you, the row says who and for what: `needs you`,
-  `OK for Bash`. It keeps one height in every state. Its robot stands still, and
+  `OK for Bash`. It keeps one height in every state. **Open** only opens the pane
+  there; in the terminal `o` still closes it too. Its robot stands still, and
   the small spinner is gone from there.
 
 ### Changed
@@ -34,8 +35,6 @@ All notable changes to the `mission-control` plugin.
   answer, for as long as the approved command ran. The terminal's band now tells of
   no wait, and other surfaces tell of one only while Claude Code says that the
   session waits. The pane is as it was.
-- A name with wide letters, Chinese or Japanese for example, no longer makes the
-  band think that it has more room than it has.
 
 ## [0.10.0] - 2026-12-26
 

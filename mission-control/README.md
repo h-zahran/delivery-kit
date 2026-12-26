@@ -90,7 +90,8 @@ The line of MAIN and the band above the prompt count them by the same words.
 The band names who needs you only where it can stop as soon as you answer: in
 the desktop app, with a Claude Code that says so (2.1.358 does, 2.1.311 does
 not). In the terminal the question takes the band's place, so there is nothing
-to add. The band says `all done` when nothing is left. While the main loop still
+to add. When two or more ask at once it shows only their number, and that number
+stays until you have answered all of them. The band says `all done` when nothing is left. While the main loop still
 works, or a helper failed, or a request is still open, it says `helpers ended`.
 
 `waiting`, `not started` and `idle` are what Claude Code's own list says. The

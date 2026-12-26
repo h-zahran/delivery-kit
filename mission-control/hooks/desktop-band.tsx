@@ -54,7 +54,9 @@ export function desktopBand(els: ElementTable<'desktop'>, s: BandIn, acts: BandA
 
   const all: readonly AgentRun[] = [...crew.open, ...crew.finished]
   const who = need ? all.find(a => a.id === need.owner) : (crew.lead ?? all[0])
-  const state = who ? stateOf(who, now) : mainStateOf(s.main, now)
+  const real = who ? stateOf(who, now) : mainStateOf(s.main, now)
+  // A wait the engine does not tell of may be over, and its call at work.
+  const state = real === 'wait' && !need ? 'work' : real
   const name = who ? who.description || who.type : 'Main'
   const word = wordOf(state, who ? shownNow(who, now) : s.main.isBusy ? 'running' : 'idle').text
 

@@ -153,8 +153,8 @@ async function drawn($: Engine, surface: (typeof SURFACES)[number] = 'terminal',
     return n ? textOf(n) : ''
   }
 }
-async function bandText($: Engine, surface: (typeof SURFACES)[number] = 'terminal'): Promise<string> {
-  const ui = await $.ui.mount({ ...BAND, surface })
+async function bandText($: Engine, surface: (typeof SURFACES)[number] = 'terminal', bodyColumns: number = BAND.props.bodyColumns): Promise<string> {
+  const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns } })
   const all = textOf((await ui.drawn()) as Node)
   await ui.unmount()
   return all
@@ -578,6 +578,40 @@ test('states: a band of characters names who needs you first, then the others at
   await s.clock.advance(3_000)
   // What is asked stays whole: the long name gives way.
   expect((await bandText($)).replace(/\s+/g, ' ')).toContain('◆ ◕o◕ ! check every page of the… needs you · OK for Bash 1 working ✓0')
+})
+
+test('states: a band of characters counts a wide letter as two cells', ENGINE, async ($, on) => {
+  if (!isTold) return
+  on('session.info', () => ({ value: { transcriptPath: '', state: WAITS } }) as never)
+  on('classic.PermissionRequest', () => ({}))
+  const s = await session($, on, false)
+  await $.turn.start({ text: 'go', turnId: 't-main' })
+  await s.spawn('ag-1', { description: '用户指南的每一页都要对照应用检查一遍' })
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {}, agent_id: 'ag-1' } as never)
+  await s.clock.advance(3_000)
+  expect((await bandText($)).replace(/\s+/g, ' ')).toContain('! 用户指南的每一页都要对… needs you · OK for Bash')
+  // A narrow row has 12 cells less than its columns for text: the name gives way before "needs you" is cut, and goes when a few letters are all that is left of it.
+  expect((await bandText($, 'terminal', 44)).replace(/\s+/g, ' ')).toContain('◆ ◕o◕ ! 用户指南的每… needs you · OK for Bash')
+  expect((await bandText($, 'terminal', 32)).replace(/\s+/g, ' ')).toContain('◆ ◕o◕ ! needs you · OK for Bash')
+})
+
+test('states: the band stops saying "needs you" when the engine no longer answers', ENGINE, async ($, on) => {
+  if (!isTold) return
+  let isGone = false
+  on('session.info', () => {
+    if (isGone) throw new Error('no session')
+    return { value: { transcriptPath: '', state: WAITS } } as never
+  })
+  on('classic.PermissionRequest', () => ({}))
+  const s = await session($, on, false)
+  await $.turn.start({ text: 'go', turnId: 't-main' })
+  await s.spawn('ag-1')
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {}, agent_id: 'ag-1' } as never)
+  await s.clock.advance(3_000)
+  expect(await bandText($)).toContain('needs you')
+  isGone = true
+  await s.clock.advance(2_000)
+  expect(await bandText($)).not.toContain('needs you')
 })
 
 test('states: in a terminal the band tells of no wait: a dialog takes its place, and the call may run long after your answer', ENGINE, async ($, on) => {

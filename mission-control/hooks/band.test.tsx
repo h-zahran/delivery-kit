@@ -54,6 +54,8 @@ test('band: "all done" is said only when nothing is left', async () => {
   expect(factsOf({ agents: over }).status).toBe('helpers ended')
   expect(factsOf({ main: REST, agents: over, asks: [ask('x')] }).status).toBe('helpers ended')
   expect(factsOf({ main: REST, agents: [...over, ended('c', { status: 'failed' })] }).status).toBe('helpers ended')
+  // A request that came in after main's turn is not left behind, and not done either.
+  expect(factsOf({ main: REST, agents: over, asks: [ask('x', { at: NOW })] }).status).toBe('helpers ended')
   expect(factsOf({ main: REST, agents: [...over, run('d')] }).status).toBe('1 working')
 })
 
@@ -208,6 +210,12 @@ test('desktop band: who needs you takes the place of the count, and the others f
   expect(main.picture).toBe('Main: Needs you')
   const two = await draw({ ...SCENES['two need you'], bodyColumns: 140 })
   expect(two.at('band-now')).toBe('2 need you')
+})
+
+test('desktop band: the robot needs you only where the words say so', ENGINE, async ($, on) => {
+  const b = await studio($, on)({ agents: [asking('a')], isTold: false })
+  expect(b.at('band-now')).toBe('1 working')
+  expect(b.picture).toBe('task a: Working')
 })
 
 test('desktop band: at rest it says so, and what was left behind', ENGINE, async ($, on) => {
