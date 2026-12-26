@@ -221,7 +221,7 @@ export type View = {
   /** True: DONE shows every agent, not only the newest few. */
   isDoneAll?: boolean
   isBandHidden: boolean
-  /** The folded parts that are open, by name: `context` on every surface, the rest on the desktop. */
+  /** The folded parts that are open, by name: `context` on every surface, the rest on the desktop. Absent: this session chose none, and what the last one left open holds. */
   sections?: string[]
   /** Desktop: every open helper shows, not only the first few. */
   isHelpersAll?: boolean

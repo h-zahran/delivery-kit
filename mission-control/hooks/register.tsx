@@ -726,6 +726,37 @@ async function refreshMotion($: EngineInterface): Promise<void> {
     if ((await read($, motion)).isLess !== isLess) await update($, motion, m => ({ ...m, isLess }))
   })
 }
+// The folded parts this person left open, for a session that holds no choice of its
+// own: a new one, and one after a /clear, which empties the state and starts no session.
+let leftOpen: string[] = []
+// The writes of that choice, one after another: a slow one never lands on a later one.
+let keeping: Promise<void> = Promise.resolve()
+
+// What the last session kept. Anything but a list of names is no choice: all stay folded,
+// and that too is written down, so that a press in another conversation of this process
+// (a terminal can hold several) opens nothing here.
+async function recallSections($: EngineInterface): Promise<void> {
+  await safe(async () => {
+    const found: unknown = await $.store.get('sections')
+    const kept = Array.isArray(found) && found.every(x => typeof x === 'string') ? found : []
+    // A press that came first counts, and so does what a session held before a reload.
+    leftOpen = (await update($, view, v => (v.sections ? v : { ...v, sections: kept }))).sections ?? []
+  })
+}
+
+// Opens a folded part or closes it, and keeps that. A store that refuses loses only the keeping.
+async function toggleSection($: EngineInterface, id: string): Promise<void> {
+  await safe(async () => {
+    const { sections = [] } = await update($, view, v => {
+      const was = v.sections ?? leftOpen
+      return { ...v, sections: was.includes(id) ? was.filter(x => x !== id) : [...was, id] }
+    })
+    leftOpen = sections
+    keeping = keeping.then(() => safe(() => $.store.set('sections', sections)))
+    await keeping
+  })
+}
+
 // One of the mod's own clips, each at most once per 10 s; never throws, never waits.
 // A system with no way to play it ('none', or no Linux player) stays quiet.
 function playChime($: EngineInterface, at: number, kind: SoundKind = 'done'): void {
@@ -833,6 +864,7 @@ export const register: Register = (on, options) => {
     })
     refreshUsage($)
     await refreshMotion($)
+    void recallSections($)
 
     // Animation ticks only while something works; usage and the agent list every 5 s.
     let beat = 0
@@ -1515,7 +1547,7 @@ export const register: Register = (on, options) => {
     const list: AgentRun[] = await read($, agents)
     const touched: FileTouch[] = await read($, files)
     const u: Usage = await read($, usage)
-    const v: View = await read($, view)
+    const v: View = { sections: leftOpen, ...(await read($, view)) }
     const samples = await read($, hist)
     const compacts: Compaction[] = await read($, compactions)
     const askList = await read($, asks)
@@ -1557,8 +1589,6 @@ export const register: Register = (on, options) => {
     // A refused write is caught here, as on the band: a press never rejects.
     const look = (to: (v: View) => Partial<View>) => void update($, view, prev => ({ ...prev, ...to(prev) })).catch(() => undefined)
     const toggle = (id: string) => look(prev => ({ expanded: prev.expanded === id ? '' : id }))
-    const toggleSection = (id: string) =>
-      look(({ sections = [] }) => ({ sections: sections.includes(id) ? sections.filter(x => x !== id) : [...sections, id] }))
     const teamStatus = () => void putTeamStatus($).catch(() => undefined)
 
     // The app draws with pictures and its own type; every other surface with characters.
@@ -1584,7 +1614,7 @@ export const register: Register = (on, options) => {
         },
         {
           toggle,
-          toggleSection,
+          toggleSection: id => void toggleSection($, id),
           showHelpers: () => look(prev => ({ isHelpersAll: !prev.isHelpersAll })),
           showFinished: () => look(prev => ({ isDoneAll: !prev.isDoneAll })),
           teamStatus,
@@ -1827,7 +1857,7 @@ export const register: Register = (on, options) => {
       subRow(
         'hdr-room',
         <Text color={(ctx.fill ?? 0) >= TIRED_PCT ? C.bad : C.muted}>{roomWords || 'what fills it'}</Text>,
-        ctx.parts.length > 0 && fixed('hdr-room-x', <Button key="x-context" label={`${isCtxOpen ? 'Close' : 'Open'} what fills the context`} plain hotkey="c" onPress={() => toggleSection('context')}>
+        ctx.parts.length > 0 && fixed('hdr-room-x', <Button key="x-context" label={`${isCtxOpen ? 'Close' : 'Open'} what fills the context`} plain hotkey="c" onPress={() => void toggleSection($, 'context')}>
             <Text>{isCtxOpen ? '▾' : '▸'}</Text>
           </Button>),
       )
