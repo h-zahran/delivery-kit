@@ -61,8 +61,6 @@ export type Acts = {
 export const NARROW = 44
 // And below this, a pane at 200% zoom, the times and what main calls now.
 export const TINY = 26
-/** The Client that draws nothing and says whether motion may be seen. */
-export const SENSE = 'mc-motion'
 const NEEDS_SHOWN = 3
 const HELPERS_SHOWN = 6
 const FINISHED_SHOWN = 5
@@ -644,9 +642,10 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
       {helpersCard}
       {resources}
       {folded}
+      {/* Draws nothing: it says whether motion may be seen here. */}
       {s.turn === undefined ? null : (
         <Box key="asks" position="absolute" top={0} left={0} width={1} height={1}>
-          <Client key={SENSE} module="./robot-clip.ts" props={{ frames: [], colors: [], seq: [], ms: 0, k0: 0, still: 0, turn: s.turn }} width={1} height={1} />
+          <Client key="mc-motion" module="./robot-clip.ts" props={{ frames: [], colors: [], seq: [], ms: 0, k0: 0, still: 0, turn: s.turn }} width={1} height={1} />
         </Box>
       )}
     </Box>

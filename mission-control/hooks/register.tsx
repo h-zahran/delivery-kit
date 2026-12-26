@@ -7,7 +7,7 @@ import { costFrom, fmtCost, sameCost } from './cost'
 import type { Cost } from './cost'
 import { costSpark, dropCosts, fmtEta, pushSample } from './forecast'
 import { desktopBand } from './desktop-band'
-import { desktopPane, SENSE } from './desktop-pane'
+import { desktopPane } from './desktop-pane'
 import { applyStep, parseStep, stepToolArgs, stepToolFullName, withHint } from './progress'
 import { batchesOf, receipt, timeline } from './summary'
 import { addAsk, applyAskCall, ASK_TOOL_FULL, askToolArgs, composeContext, composePlanLine, composePlanRule, composeSection, fromPerson, markAnswered, parseAskCall, shownAsk, takeBack } from './asks'
@@ -563,8 +563,6 @@ const turnOf = (surface: string, now: number): string => {
   turns.set(surface, turn)
   return turn
 }
-// The Clients that say it: the desktop's own, and main's robot in the terminal.
-const TELLERS = [SENSE, 'r-main-c']
 
 // Claude Code's own "Reduce motion": 2.1.311 tells it here and nowhere else.
 async function refreshMotion($: EngineInterface): Promise<void> {
@@ -1322,10 +1320,10 @@ export const register: Register = (on, options) => {
     return message ? next({ ...e, props: { ...e.props, message, suffix: '' } }) : next(e)
   }).catch(($, e, next) => next(e))
 
-  // A Client's word is code's, not the person's: read with care, and only from the pane as it is now.
+  // A Client's word is code's, not the person's: read with care, and only under the
+  // name of the pane's present life, which no other Client was handed.
   on('ui.message', async ($, e, next) => {
-    const isOurs = e.component === 'Pane' && e.requestId === PANE && TELLERS.includes(e.element)
-    const told = isOurs ? toldOf(e.data) : undefined
+    const told = toldOf(e.data)
     if (told && told.turn === turns.get(e.surface)) await safe(() => update($, motion, m => ({ ...m, told: { ...m.told, [e.surface]: told } })))
     return next(e)
   })
@@ -1358,9 +1356,9 @@ export const register: Register = (on, options) => {
     // What stops all motion here, whatever this surface's own Client says.
     const { isLess, told } = await read($, motion)
     const isOff = !motionOn || isLess
-    const isWidget = e.props.placement === 'widget'
-    if (isWidget) turns.delete(e.surface)
-    const turn = isOff || isWidget ? undefined : turnOf(e.surface, now)
+    // The small form holds no Client to ask, so the whole pane asks anew after it.
+    if (e.props.placement === 'widget') turns.delete(e.surface)
+    const turn = isOff ? undefined : turnOf(e.surface, now)
     const isStill = mustRest(isOff, told[e.surface], turn ?? '')
     // The pane redraws once a second: a pulse reads better than a slow spinner.
     const spin = isStill || t % 2 ? '●' : '○'

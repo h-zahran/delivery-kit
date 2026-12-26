@@ -219,6 +219,9 @@ test('motion: a yes from an earlier life of the pane, or one that is no answer, 
   // The clear yes, for this life: now it moves, on every version.
   await ui.post({ turn, ...YES }, { in: SENSE })
   expect((await look(ui)).moves.length).toBe(1)
+  // A late word of an earlier life takes that yes from no one.
+  await ui.post({ turn: 'another', isReduced: true, isFocused: false }, { in: SENSE })
+  expect((await look(ui)).moves.length).toBe(1)
   // Then an answer that is none: what it said before counts no more.
   await ui.post({ turn, isReduced: null, isFocused: null }, { in: SENSE })
   expect((await look(ui)).moves).toEqual([])
@@ -243,18 +246,27 @@ test('motion: closed and opened again, the pane asks anew', ENGINE, async ($, on
     panes = []
     return { value: undefined as never }
   })
-  const { begin } = await helperAtWork($, on)
+  const { clock, begin } = await helperAtWork($, on)
+  await start($)
   await begin()
   const turns: string[] = []
-  for (let i = 0; i < 2; i++) {
-    await $.command.run({ command: 'mission', args: '' } as never)
+  const open = async () => {
     const ui = await mount($, PANE, 'desktop')
     turns.push(turnIn((await ui.drawn()) as Node))
-    await ui.post({ turn: turns[i], ...YES }, { in: SENSE })
     await ui.unmount()
+  }
+  for (let i = 0; i < 2; i++) {
+    await $.command.run({ command: 'mission', args: '' } as never)
+    await open()
     await $.command.run({ command: 'mission', args: '' } as never)
   }
-  expect(new Set(turns).size).toBe(2)
+  // Closed by its own ✕ and shown again by the app: the clock saw that it was gone.
+  await $.command.run({ command: 'mission', args: '' } as never)
+  await open()
+  panes = []
+  await clock.advance(1000)
+  await open()
+  expect(new Set(turns).size).toBe(4)
 })
 
 // --- all of it off: by the mod's own option, or by Claude Code's "Reduce motion", which 2.1.311 tells too
@@ -328,9 +340,14 @@ test('motion: where the engine draws no Client, the robot is there all the same 
     const faces = [...(await facesOver($, clock, surface))]
     expect(faces.length).toBeGreaterThan(1)
     for (const face of faces) expect(face).toContain('╰┬─┬╯')
-    const band = await mount($, BAND, surface)
-    expect(rowsOf((await band.drawn()) as Node)[0]).toContain('◆')
-    await band.unmount()
+    // No empty box is left where a Client would be.
+    for (const site of [PANE, BAND]) {
+      const ui = await mount($, site, surface)
+      const root = (await ui.drawn()) as Node
+      expect(nodesOf(root).filter(n => n.type === 'Box' && n.props?.flexDirection === 'column' && !(n.children ?? []).length)).toEqual([])
+      expect(rowsOf(root).join('')).toContain('◆')
+      await ui.unmount()
+    }
   }
 })
 
@@ -367,6 +384,56 @@ test('motion: the dot stands too once the terminal says that less motion is aske
   }
   expect(seen.size).toBe(2)
   await ui.unmount()
+})
+
+test('motion: a change of "Reduce motion" shows in a pane that is open, at work and at rest', ENGINE, async ($, on) => {
+  let isLess = false
+  on('ui.panes', () => ({ value: [{ id: 'mission-control', isShown: true, isPlaced: true }] as never }))
+  on('settings.read', () => ({ value: { prefersReducedMotion: isLess } }) as never)
+  const { clock, begin } = await helperAtWork($, on)
+  on('turn.complete', () => ({ text: '' }))
+  await start($)
+  const ui = await mount($, PANE, 'terminal')
+  const framesOf = async (key: string) => new Set(await play(ui, key, (await clipFor(ui, key)).ms, 12)).size
+  // At rest usage is read every half minute, and this with it.
+  expect(await framesOf('r-main-c')).toBeGreaterThan(1)
+  isLess = true
+  await clock.advance(30_000)
+  expect(await framesOf('r-main-c')).toBe(1)
+  await begin()
+  for (const [less, frames] of [[false, 2], [true, 1]] as const) {
+    isLess = less
+    await clock.advance(5000)
+    for (const key of ['r-main-c', 'r-ag-1-c']) expect(Math.min(2, await framesOf(key))).toBe(frames)
+  }
+  await ui.unmount()
+})
+
+test('motion: a Client says what it knows once, and again only when that changes', ENGINE, async ($, on) => {
+  const said: Record<string, unknown>[] = []
+  // Seen where the mod keeps it: each word that is new to it is one write.
+  let surfaceNow = ''
+  on('state.set', (_, e, next) => {
+    if (e.key === 'motion') said.push((e.value as { told: Record<string, Record<string, unknown>> }).told[surfaceNow] ?? {})
+    return next(e)
+  })
+  const { begin } = await helperAtWork($, on)
+  await begin()
+  for (const [surface, key] of [['desktop', SENSE], ['terminal', 'r-main-c']] as const) {
+    said.length = 0
+    surfaceNow = surface
+    const ui = await mount($, PANE, surface)
+    await play(ui, key, 200, 8)
+    await ui.redraw({ ...PANE.props })
+    const knows = ui.setMotionReduced !== undefined
+    expect(said.map(({ isReduced, isFocused }) => ({ isReduced, isFocused }))).toEqual([knows ? { isReduced: false, isFocused: true } : { isReduced: undefined, isFocused: undefined }])
+    if (ui.setMotionReduced) {
+      await ui.setMotionReduced(true)
+      await play(ui, key, 200, 8)
+      expect(said.map(d => d.isReduced)).toEqual([false, true])
+    }
+    await ui.unmount()
+  }
 })
 
 test('motion: only a clear yes moves a picture, and only a clear no stops the terminal', async () => {
