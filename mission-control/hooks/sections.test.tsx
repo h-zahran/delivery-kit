@@ -45,7 +45,9 @@ async function started($: Engine, on: On, held?: unknown, isSilent = false): Pro
     k.cleared = { value: (e as { value?: unknown }).value, version: k.cleared!.version + 1 }
     return { value: { isSet: true, version: k.cleared.version } }
   })
-  on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'ag-1' }))
+  let spawned = 0
+  on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: `ag-${++spawned}` }))
+  on('session.send', () => ({ isDelivered: true }) as never)
   on('turn.complete', () => ({ text: '' }))
   on('session.start', () => ({ cwd: '/w/app' }))
   on('prompt.submit', (_, e) => ({ text: (e as { text: string }).text }))
@@ -180,8 +182,9 @@ test('sections: with a store that refuses, a press still opens, and no press fai
 
 // --- Requests open by themselves
 
-test('sections: no other part opens by itself, as a close by hand would not hold there', async () => {
+test('sections: no third part opens by itself, as a close by hand would not hold there', async () => {
   expect(isOpenIn([], 'asks', true)).toBe(true)
+  expect(isOpenIn([], 'messages', true)).toBe(true)
   expect(isOpenIn([], 'finished', true)).toBe(false)
 })
 
@@ -233,4 +236,27 @@ test('sections: a press does what its button says, though the request was answer
   await pane.press({ key: 's-asks' })
   expect(k.held).toEqual(['asks'])
   await pane.unmount()
+})
+
+// --- so do the messages, while a helper works
+
+test('sections: Messages is open while a helper works, shows the rest on a press, and stays closed once closed', ENGINE, async ($, on) => {
+  const k = await started($, on)
+  const say = (text: string) => $.session.send({ to: 'ag-1', text } as never)
+  for (const n of [1, 2, 3, 4]) await say(`note ${n}`)
+  const look = async (...press: string[]) => {
+    const pane = await $.ui.mount(PANE)
+    for (const key of press) await pane.press({ key })
+    const seen = { isOpen: !!(await pane.find({ key: 'open-messages' })), more: (await pane.find({ key: 'more-messages' }))?.props?.label }
+    await pane.unmount()
+    return seen
+  }
+  // The only helper there was is done.
+  expect(await look()).toEqual({ isOpen: false, more: undefined })
+  await $.agent.spawn({ tool_use_id: 'tu-2', prompt: 'mend', description: 'fix it', subagentType: 'general-purpose' } as unknown as Args<'agent.spawn'>)
+  expect(await look()).toEqual({ isOpen: true, more: 'Show 1 more messages' })
+  expect(await look('more-messages')).toEqual({ isOpen: true, more: 'Show fewer messages' })
+  expect(k.sets).toEqual([])
+  expect(await look('s-messages')).toEqual({ isOpen: false, more: undefined })
+  expect(k.held).toEqual(['-messages'])
 })

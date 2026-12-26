@@ -13,6 +13,9 @@ All notable changes to the `mission-control` plugin.
 - **Requests is open while one of yours is**, in the desktop app, and folds when
   none is left. Close it, and it stays closed, in your next sessions too, until you
   open it.
+- **Messages stands right under the helpers**, in the desktop app, and is open while
+  one of them works. The newest three show, and a click shows the rest; before, it
+  was near the end, folded, and showed eight at most. Closed, it stays closed too.
 
 ### Fixed
 

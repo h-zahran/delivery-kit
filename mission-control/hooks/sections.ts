@@ -4,8 +4,8 @@
 
 const closed = (id: string): string => `-${id}`
 
-/** Requests open by themselves while one is open; every other part waits for a press. */
-const OPENS_ITSELF: readonly string[] = ['asks']
+/** Requests while one is open, messages while a helper works; every other part waits for a press. */
+const OPENS_ITSELF: readonly string[] = ['asks', 'messages']
 
 /** Whether a part shows its lines. `isDue`: it has what opens it by itself. */
 export const isOpenIn = (sections: readonly string[], id: string, isDue = false): boolean =>

@@ -70,7 +70,7 @@ type Session = {
   placement?: string
 }
 
-const NO_ACTS: Acts = { toggle: () => undefined, toggleSection: () => undefined, showHelpers: () => undefined, showFinished: () => undefined, teamStatus: () => undefined }
+const NO_ACTS: Acts = { toggle: () => undefined, toggleSection: () => undefined, showHelpers: () => undefined, showFinished: () => undefined, showMessages: () => undefined, teamStatus: () => undefined }
 
 const inputOf = (s: Session): DesktopIn => {
   const main = s.main ?? loop({ isBusy: false })
@@ -683,8 +683,8 @@ test('desktop: the pace is unknown before there is a history, and a known price 
 
 test('desktop: a folded part says what matters in it before it is opened', ENGINE, async ($, on) => {
   const draw = studio($, on)
-  // Requests opens by itself while one is open; here the person closed it.
-  const s = await draw({ ...FULL, view: { sections: ['-asks'] } })
+  // Requests and Messages open by themselves here; the person closed them.
+  const s = await draw({ ...FULL, view: { sections: ['-asks', '-messages'] } })
   expect(s.at('s-asks')).toBe('▸ Requests 2 open · 1 done')
   expect(s.at('s-finished')).toBe('▸ Finished 1 done · 1 failed')
   expect(s.at('s-files')).toBe('▸ Files 1 edited · 1 read')
@@ -740,11 +740,41 @@ test('desktop: the commentary is there from the moment it is on', ENGINE, async 
   expect(s.at('open-talk')).toBe('The first line comes after this turn.')
 })
 
-test('desktop: the messages shown are the newest', ENGINE, async ($, on) => {
-  const messages = Array.from({ length: 12 }, (_, i) => ({ at: NOW - (12 - i) * MIN, from: 'main', to: 'h1', text: `note ${i}` }))
-  const s = await studio($, on)({ messages, view: { sections: ['messages'] } })
-  expect(s.at('open-messages')).toContain('note 11')
-  expect(s.at('open-messages')).not.toContain('note 3 ')
+const notes = (n: number): Msg[] => Array.from({ length: n }, (_, i) => ({ at: NOW - (n - i) * MIN, from: 'main', to: 'h1', text: `note ${i}` }))
+
+test('desktop: the messages stand right after the helpers', ENGINE, async ($, on) => {
+  const draw = studio($, on)
+  const order = (s: Seen) => s.keys.filter(k => ['helpers', 'section-messages', 'resources', 'section-asks'].includes(k))
+  expect(order(await draw(FULL))).toEqual(['helpers', 'section-messages', 'resources', 'section-asks'])
+  // With no helper left they stay in their place.
+  expect(order(await draw({ messages: notes(1), asks: [ask('a1')] }))).toEqual(['section-messages', 'resources', 'section-asks'])
+})
+
+test('desktop: the messages are open while a helper works, unless the person closed them', ENGINE, async ($, on) => {
+  const draw = studio($, on)
+  const fold = async (s: Session) => (await draw({ messages: notes(2), ...s })).at('s-messages')
+  expect(await fold({ agents: [run('h1')] })).toBe('▾ Messages 2')
+  expect(await fold({ agents: [run('h1', { held: 'waiting' })] })).toBe('▾ Messages 2')
+  expect(await fold({ agents: [run('h1')], view: { sections: ['-messages'] } })).toBe('▸ Messages 2')
+  // An idle helper does nothing, and a finished one is gone.
+  expect(await fold({ agents: [run('h1', { status: 'idle', held: 'idle' })] })).toBe('▸ Messages 2')
+  expect(await fold({ agents: [ended('h1')] })).toBe('▸ Messages 2')
+  expect(await fold({})).toBe('▸ Messages 2')
+  expect(await fold({ view: { sections: ['messages'] } })).toBe('▾ Messages 2')
+  // No message, nothing to open.
+  expect((await draw({ agents: [run('h1')] })).keys).not.toContain('s-messages')
+})
+
+test('desktop: the messages show the newest three, then all', ENGINE, async ($, on) => {
+  const draw = studio($, on)
+  const shown = (s: Seen) => s.at('open-messages').match(/note \d+/g)
+  const few = await draw({ messages: notes(12), view: { sections: ['messages'] } })
+  expect(shown(few)).toEqual(['note 11', 'note 10', 'note 9'])
+  expect(few.at('more-messages')).toBe('Show 9 more')
+  const all = await draw({ messages: notes(12), view: { sections: ['messages'], isMessagesAll: true } })
+  expect(shown(all)).toHaveLength(12)
+  expect(all.at('more-messages')).toBe('Show fewer')
+  expect((await draw({ messages: notes(3), view: { sections: ['messages'], isMessagesAll: true } })).keys).not.toContain('more-messages')
 })
 
 test('desktop: a finished helper opens to its answer, called a preview, and to its calls', ENGINE, async ($, on) => {

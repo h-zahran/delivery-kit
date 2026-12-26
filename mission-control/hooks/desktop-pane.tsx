@@ -58,6 +58,7 @@ export type Acts = {
   toggleSection: (id: string, isOpen: boolean) => void
   showHelpers: () => void
   showFinished: () => void
+  showMessages: () => void
   /** Puts `/team:status` in the message box, if that is empty. */
   teamStatus: () => void
 }
@@ -71,6 +72,7 @@ const HELPERS_SHOWN = 6
 const FINISHED_SHOWN = 5
 const CALLS_SHOWN = 12
 const LINES_SHOWN = 8
+const MESSAGES_SHOWN = 3
 
 type Word = { text: string; color: string }
 
@@ -570,6 +572,25 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
     return a ? a.description || a.type : short
   }
 
+  // --- the messages, by the helpers they are for and from
+
+  const newestMessages = [...s.messages].sort((x, y) => y.at - x.at)
+  const messages = view.isMessagesAll ? newestMessages : newestMessages.slice(0, MESSAGES_SHOWN)
+  const messagesPart = s.messages.length
+    ? section('messages', 'Messages', `${s.messages.length}`, () => [
+        messages.map((m, i) => (
+          <Box key={`msg-${i}`} flexDirection="column">
+            <Box flexDirection="row" gap="sm">
+              {grow(small(`${who(m.from)} → ${who(m.to)}`))}
+              {figure(fmtAge(now - m.at))}
+            </Box>
+            {words(m.text)}
+          </Box>
+        )),
+        more('more-messages', 'messages', newestMessages.length - messages.length, view.isMessagesAll === true && newestMessages.length > MESSAGES_SHOWN, acts.showMessages),
+      ], crew.isOn)
+    : null
+
   const { open, late, newestClosed, earlierClosed, done, answered } = facts.asks
   const askRow = (x: Ask) => {
     const isLate = late.includes(x)
@@ -655,22 +676,6 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
             s.files.length > CALLS_SHOWN ? small(`and ${s.files.length - CALLS_SHOWN} more`) : null,
           ])
         : null}
-      {s.messages.length
-        ? section('messages', 'Messages', `${s.messages.length}`, () =>
-            [...s.messages]
-              .sort((x, y) => y.at - x.at)
-              .slice(0, LINES_SHOWN)
-              .map((m, i) => (
-                <Box key={`msg-${i}`} flexDirection="column">
-                  <Box flexDirection="row" gap="sm">
-                    {grow(small(`${who(m.from)} → ${who(m.to)}`))}
-                    {figure(fmtAge(now - m.at))}
-                  </Box>
-                  {words(m.text)}
-                </Box>
-              )),
-          )
-        : null}
       {s.talk
         ? section('talk', 'Commentary', `${s.talk.length}`, () => [
             s.talk?.length ? null : small('The first line comes after this turn.'),
@@ -696,6 +701,7 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
       {pipeCard}
       {teamRow}
       {helpersCard}
+      {messagesPart}
       {resources}
       {folded}
       {/* Draws nothing: it says whether motion may be seen here. */}

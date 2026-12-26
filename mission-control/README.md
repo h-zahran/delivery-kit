@@ -38,13 +38,15 @@ type and colors, in light and in dark. From top to bottom:
 - **Team**, only in a folder that sets up a team: a button for
   [the team's status](#the-teams-status).
 - **Helpers**: one row each, who needs you first. Past six, a click shows the rest.
+- **Messages** to and from them, open by itself while a helper works. The newest
+  three show, a click shows the rest.
 - **The figures**: context, limits and cost. Under the context, a click shows
   [what fills it](#cost-and-context).
-- **Requests, Finished, Activity, Files, Messages** and **Commentary**, folded.
+- **Requests, Finished, Activity, Files** and **Commentary**, folded.
   Each says what is in it before you open it, and stays open once you do, in
   your next sessions too, until you close it. With two sessions open, the last
   change counts for the next one. **Requests** is open by itself while one of
-  yours is; close it, and it stays closed until you open it.
+  yours is. Close it or **Messages**, and it stays closed until you open it.
 
 Minimized, the pane is one robot and one line: how many need you, or what the
 main loop does.
