@@ -1615,6 +1615,7 @@ export const register: Register = (on, options) => {
           toggleSection: (id, isOpen) => void toggleSection($, id, isOpen),
           showHelpers: () => look(prev => ({ isHelpersAll: !prev.isHelpersAll })),
           showFinished: () => look(prev => ({ isDoneAll: !prev.isDoneAll })),
+          showMessages: () => look(prev => ({ isMessagesAll: !prev.isMessagesAll })),
           teamStatus,
         },
       )

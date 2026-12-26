@@ -221,10 +221,12 @@ export type View = {
   /** True: DONE shows every agent, not only the newest few. */
   isDoneAll?: boolean
   isBandHidden: boolean
-  /** The folded parts a person opened, by name: `context` on every surface, the rest on the desktop. `-asks`: Requests, which opens by itself, closed by them (hooks/sections.ts). Absent: this session chose none, and what the last one left open holds. */
+  /** The folded parts a person opened, by name: `context` on every surface, the rest on the desktop. `-asks`, `-messages`: one that opens by itself, closed by them (hooks/sections.ts). Absent: this session chose none, and what the last one left open holds. */
   sections?: string[]
   /** Desktop: every open helper shows, not only the first few. */
   isHelpersAll?: boolean
+  /** Desktop: every message shows, not only the newest few. */
+  isMessagesAll?: boolean
   /** Which tab of the pane shows. */
   tab?: 'live' | 'timeline' | 'files'
 }
