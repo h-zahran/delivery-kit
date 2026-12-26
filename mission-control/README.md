@@ -160,7 +160,7 @@ You send it, and the answer comes in the chat, from the
 - What you type at the moment of the press stays too: the command comes after it, and
   a toast asks you to look before you send.
 - The mod looks at the box only when you press, and only to see whether it is
-  empty. It keeps nothing of it.
+  empty or holds just this command. It keeps nothing of it.
 - When Claude Code does not say in time what the box holds, or does not take the
   text, a toast asks you to look there. The mod does not try again by itself.
 - In shell mode, after `!`, the box counts as empty. Leave that mode first.
