@@ -562,7 +562,8 @@ scene(
     )
   },
   minute => ({
-    context: { window: 200_000, percent: 64, tokens: 128_000 },
+    // Compacted at minutes 1 and 4: the count after it is another one than before.
+    context: minute < 4.05 ? { window: 200_000, percent: 80, tokens: 160_000 } : { window: 200_000, percent: 64, tokens: 128_000 },
     rateLimits: [
       { kind: 'five_hour', percentUsed: 40 + 4 * minute, resetsAt: at(200) },
       { kind: 'seven_day', percentUsed: 70 + 0.5 * minute, resetsAt: at(76 * 60) },

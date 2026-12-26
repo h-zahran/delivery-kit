@@ -61,6 +61,11 @@ test('context: past the count it says so, and nothing is below zero', async () =
   expect(roomText(c)).toBe('compaction is due')
 })
 
+test('context: over its window it says so, and has nothing left', async () => {
+  const c = contextOf(used(160_000, room({ window: 150_000, compactsAt: 117_000 })))
+  expect([c.percent, c.left, roomText(c)]).toEqual([107, 0, 'compaction is due'])
+})
+
 test('context: the words say when it compacts, that it does not, or nothing', async () => {
   expect(roomText(contextOf(used(63_000, room())))).toBe('compacts in 304k tokens')
   expect(roomText(contextOf(used(undefined, room())))).toBe('compacts at 367k tokens')
@@ -96,13 +101,13 @@ const CATEGORIES = [
 ]
 
 /** Plays `session.usage`; answers how often the costly part was asked for. */
-function usageIs(on: On, now: () => Now, wait?: () => Promise<void> | undefined): { breakdowns: number } {
+function usageIs(on: On, now: () => Now, wait?: (isFull: boolean) => Promise<void> | undefined): { breakdowns: number } {
   const asked = { breakdowns: 0 }
   on('session.usage', async ($, e) => {
     const n = now()
     const isFull = (e as { breakdown?: string }).breakdown !== undefined
     if (isFull) asked.breakdowns++
-    await wait?.()
+    await wait?.(isFull)
     // `full` names files of the person's; nobody needs them here.
     if (n.fails || (isFull && (n.refuses || (e as { breakdown?: string }).breakdown !== 'summary'))) throw new Error('not here')
     const { startedAt = START, whole = 1_000_000, tokens, raw = 400_000, threshold = 367_000, isAuto = true, categories = CATEGORIES } = n
@@ -360,7 +365,7 @@ test('context: a read that fails does not take the one before it along', ENGINE,
 const compact = ($: Engine) => $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'hello', toolUses: [] }] } as never)
 const compacted = (on: On) => on('session.compact', () => ({ messages: [{ role: 'user', text: 'summary', toolUses: [] }], tokensBefore: 160_000, tokensAfter: 20_000 }) as never)
 
-test('context: just compacted, what filled it is gone and when it compacts is not', ENGINE, async ($, on) => {
+test('context: just compacted, what filled it is gone until the engine tells anew, and when it compacts is not', ENGINE, async ($, on) => {
   compacted(on)
   let now: Now = { tokens: 360_000 }
   usageIs(on, () => now)
@@ -380,12 +385,118 @@ test('context: just compacted, what filled it is gone and when it compacts is no
   // The engine may give the count from before for a moment, then none until the next answer.
   await clock.advance(5 * SEC)
   await isUnknown()
-  now = { categories: [] }
+  now = {}
   await clock.advance(5 * SEC)
-  await isUnknown()
+  expect(await at(ui, 'hdr-ctx')).toContain('ctx unknown')
+  expect(await at(ui, 'hdr-room')).toContain('compacts at 367k tokens')
+  // Measured: its estimates of the parts are there before the count is, and they are of the new messages.
+  expect(await at(ui, 'ctx-parts')).toMatch(/Messages.*47k/)
   now = { tokens: 40_000 }
   await clock.advance(5 * SEC)
   expect(await at(ui, 'hdr-ctx')).toMatch(/10%.*40k/)
+  await ui.unmount()
+})
+
+test('context: what fills it is asked for anew with the first count after a compaction, also one near the old', ENGINE, async ($, on) => {
+  compacted(on)
+  let now: Now = { tokens: 40_000 }
+  usageIs(on, () => now)
+  const clock = await begin($, on)
+  await $.turn.start({ text: 'go', turnId: 't-1' })
+  const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+  await ui.press({ key: 'x-context' })
+  await compact($)
+  await clock.settle()
+  now = { tokens: 25_000, categories: [{ name: 'Messages', kind: 'used', tokens: 9000 }] }
+  await clock.advance(5 * SEC)
+  expect(await at(ui, 'hdr-ctx')).toContain('25k')
+  expect(await at(ui, 'ctx-parts')).toMatch(/Messages.*9k/)
+  await ui.unmount()
+})
+
+test('context: a read from before a new turn does not keep the old limit for it', ENGINE, async ($, on) => {
+  let now: Now = { tokens: 100_000, raw: 200_000, threshold: 110_000 }
+  let held: Promise<void> | undefined
+  usageIs(on, () => now, isFull => (isFull ? held : undefined))
+  const clock = await begin($, on)
+  await $.turn.start({ text: 'go', turnId: 't-1' })
+  let free = () => undefined as void
+  held = new Promise<void>(done => (free = done))
+  await clock.advance(5 * SEC)
+  held = undefined
+  now = { ...now, threshold: 167_000 }
+  await $.turn.start({ text: 'and', turnId: 't-2' })
+  free()
+  await clock.settle()
+  await clock.advance(5 * SEC)
+  const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+  expect(await at(ui, 'hdr-room')).toContain('compacts in 67k tokens')
+  await ui.unmount()
+})
+
+test('context: an answer that fills it exactly as before the compaction is told of', ENGINE, async ($, on) => {
+  compacted(on)
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: { model: e.model, input_tokens: 40_000, output_tokens: 1 } } as never
+  })
+  let held: Promise<void> | undefined
+  usageIs(on, () => ({ tokens: 40_000 }), () => held)
+  const clock = await begin($, on)
+  await $.turn.start({ text: 'go', turnId: 't-1' })
+  const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+  // The second time a read from before is so late that the answer is there first.
+  for (const isLate of [false, true]) {
+    let free = () => undefined as void
+    if (isLate) {
+      held = new Promise<void>(done => (free = done))
+      await clock.advance(5 * SEC)
+    }
+    await compact($)
+    await clock.settle()
+    expect(await at(ui, 'hdr-ctx')).toContain('ctx unknown')
+    for await (const _ of $.turn.step({ turnId: 't-1', index: 0, model: 'claude-opus-5-5', messageCount: 1 } as never)) void _
+    held = undefined
+    free()
+    await clock.advance(5 * SEC)
+    expect(await at(ui, 'hdr-ctx')).toContain('40k')
+  }
+  await ui.unmount()
+})
+
+// The figures are only drawn: neither the end of a turn nor a compaction waits for them.
+test('context: a read that never ends holds back no turn and no compaction', ENGINE, async ($, on) => {
+  compacted(on)
+  on('turn.complete', () => ({ text: '' }))
+  let held: Promise<void> | undefined
+  usageIs(on, () => ({ tokens: 63_000 }), () => held)
+  const clock = await begin($, on)
+  await $.turn.start({ text: 'go', turnId: 't-1' })
+  // So that the one held back is a plain read, whole once it is let go.
+  await clock.advance(5 * SEC)
+  let free = () => undefined as void
+  held = new Promise<void>(done => (free = done))
+  await clock.advance(5 * SEC)
+  const over: string[] = []
+  const both = [
+    compact($).then(() => over.push('compaction')),
+    $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't-1', reason: 'answer' } as unknown as Args<'turn.complete'>).then(() => over.push('turn')),
+  ]
+  await clock.settle()
+  await clock.advance(SEC)
+  expect(over.sort()).toEqual(['compaction', 'turn'])
+  const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+  expect(await at(ui, 'hdr-ctx')).toContain('ctx unknown')
+  // The one held back ends at last, and the one after it does not yet: it is from before the compaction.
+  let freeNext = () => undefined as void
+  held = new Promise<void>(done => (freeNext = done))
+  free()
+  await clock.settle()
+  expect(await at(ui, 'hdr-ctx')).toContain('ctx unknown')
+  freeNext()
+  held = undefined
+  await Promise.all(both)
+  await clock.settle()
+  expect(await at(ui, 'hdr-ctx')).toContain('ctx unknown')
   await ui.unmount()
 })
 
@@ -442,6 +553,33 @@ test('context in the terminal: every color goes by what is left before it compac
     await row.unmount()
   }
 })
+
+// A row of the terminal: what stands in it, and how many cells it has for that.
+const cells = (n: Node): number => (n.props?.width as number | undefined) ?? textOf(n).length
+for (const [name, now, bodyColumns, says] of [
+  ['the narrowest', { tokens: 63_000 }, 30, /╰ compacts in 304k *$/],
+  ['a narrow one', { tokens: 63_000 }, 46, /╰ compacts in 304k tokens *$/],
+  ['the narrowest, count unknown', {}, 30, /╰ compacts at 367k *$/],
+  ['the narrowest, off', { tokens: 63_000, isAuto: false }, 30, /╰ auto-compact is off *$/],
+  ['the narrowest, over its window', { tokens: 160_000, raw: 150_000, threshold: 117_000 }, 30, /╰ compaction is due *$/],
+] as [string, Now, number, RegExp][])
+  test(`context in the terminal: no word of it is cut in a pane, ${name}`, ENGINE, async ($, on) => {
+    usageIs(on, () => now)
+    await begin($, on)
+    const ui = (await $.ui.mount(pane('terminal', bodyColumns))) as unknown as Drawing
+    await ui.press({ key: 'x-context' })
+    const inner = Math.max(36, bodyColumns - 2) - 4
+    const words = (await all(ui)).find(n => n.props?.key === 'hdr-room-t')
+    expect(textOf(words!)).toMatch(says)
+    // `c: ▾` stands at its right, in four cells and one between.
+    expect(cells(words!) + 5).toBeLessThanOrEqual(inner)
+    const part = (await all(ui)).filter(n => /^ctx-(part|end)-\d+-t$/.test(String(n.props?.key)))
+    expect(part.length).toBeGreaterThan(3)
+    for (const n of part) expect(textOf(n).length).toBeLessThanOrEqual(inner)
+    const meter = (await all(ui)).find(n => n.props?.key === 'hdr-ctx-t')
+    if (meter) expect(textOf(meter).length).toBeLessThanOrEqual(inner)
+    await ui.unmount()
+  })
 
 test('context in the terminal: a count at the very end of the window is on the bar', ENGINE, async ($, on) => {
   usageIs(on, () => ({ tokens: 40_000, threshold: 400_000 }))
