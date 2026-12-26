@@ -63,19 +63,19 @@ SH
 }
 
 # meet <words> — two faults whose commands wait for each other, and then one says <words>
-# and fails a test it would pass alone.
+# and fails a test it would pass alone. Each leaves a mark, and looks once a second for the
+# mark of the other. When they meet, the marks stay: one that is taken away can be missed.
+# The other one stays 3 s longer, so a second try that is not alone fails as the first did.
 meet() {
   cat > meet.sh <<SH
 . ./src/lib.sh
 d="$BATS_TEST_TMPDIR/meet"; mkdir -p "\$d"
 if [ "\$UNREAD" = 1 ]; then bash t.sh; exit; fi
 : > "\$d/\$UNREAD"
-i=0; while [ "\$(ls "\$d" | wc -l)" -lt 2 ] && [ "\$i" -lt 3 ]; do sleep 1; i=\$((i + 1)); done
-if [ "\$i" -lt 3 ] && [ "\$UNREAD" = 2 ] && [ ! -e "$BATS_TEST_TMPDIR/said" ]; then
-  : > "$BATS_TEST_TMPDIR/said"
-  echo "not ok 1 low"; echo "# $1"; exit 1
-fi
-sleep 1; rm -f "\$d/\$UNREAD"
+i=0; while [ "\$(ls "\$d" | wc -l)" -lt 2 ] && [ "\$i" -lt 10 ]; do sleep 1; i=\$((i + 1)); done
+if [ "\$(ls "\$d" | wc -l)" -lt 2 ]; then rm -f "\$d/\$UNREAD"
+elif [ "\$UNREAD" = 3 ]; then sleep 3; : > "$BATS_TEST_TMPDIR/left"
+elif [ ! -e "$BATS_TEST_TMPDIR/left" ]; then echo "not ok 1 low"; echo "# $1"; exit 1; fi
 bash t.sh
 SH
   git add -A && git commit -qm meet
@@ -98,9 +98,9 @@ SH
   meet 'Error: listen EADDRINUSE: address already in use :::3000'
   cat >> meet.sh <<SH
 SH
-  sed -i.bak 's|^if \[ "$UNREAD" = 1 \].*|if [ "$UNREAD" = 1 ]; then if [ -e "'"$BATS_TEST_TMPDIR"'/said" ]; then echo "not ok 1 low"; exit 1; fi; bash t.sh; exit; fi|' meet.sh
+  sed -i.bak 's|^if \[ "$UNREAD" = 1 \].*|if [ "$UNREAD" = 1 ]; then if [ -e "'"$BATS_TEST_TMPDIR"'/left" ]; then echo "not ok 1 low"; exit 1; fi; bash t.sh; exit; fi|' meet.sh
   rm meet.sh.bak
-  grep -qF 'said" ]; then echo "not ok 1 low"; exit 1; fi; bash t.sh' meet.sh
+  grep -qF 'left" ]; then echo "not ok 1 low"; exit 1; fi; bash t.sh' meet.sh
   git add -A && git commit -qm red
   fr
   ends 2
