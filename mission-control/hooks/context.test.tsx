@@ -489,27 +489,32 @@ test('context: where the new messages are in at once, what they fill shows befor
   await ui.unmount()
 })
 
-test('context: the first read after a compaction ends only after the answer, and does not hide it', ENGINE, async ($, on) => {
-  compacted(on)
-  answers(on, () => 40_000)
-  let held: Promise<void> | undefined
-  usageIs(on, () => ({ tokens: 40_000 }), () => held)
-  const clock = await begin($, on)
-  await $.turn.start({ text: 'go', turnId: 't-1' })
-  await clock.advance(5 * SEC)
-  let free = () => undefined as void
-  held = new Promise<void>(done => (free = done))
-  await compact($)
-  await clock.settle()
-  await answer($)
-  held = undefined
-  free()
-  await clock.settle()
-  await clock.advance(5 * SEC)
-  const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
-  expect(await at(ui, 'hdr-ctx')).toContain('40k')
-  await ui.unmount()
-})
+// A count as before the compaction, and one far from it.
+for (const before of [40_000, 360_000])
+  test(`context: the first read after a compaction ends only after the answer, and does not hide it (${before})`, ENGINE, async ($, on) => {
+    compacted(on)
+    answers(on, () => 40_000)
+    let now: Now = { tokens: before }
+    let held: Promise<void> | undefined
+    usageIs(on, () => now, () => held)
+    const clock = await begin($, on)
+    await $.turn.start({ text: 'go', turnId: 't-1' })
+    await clock.advance(5 * SEC)
+    const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+    let free = () => undefined as void
+    held = new Promise<void>(done => (free = done))
+    await compact($)
+    await clock.settle()
+    now = { tokens: 40_000 }
+    await answer($)
+    held = undefined
+    free()
+    await clock.settle()
+    expect(await at(ui, 'hdr-ctx')).toContain('40k')
+    await clock.advance(5 * SEC)
+    expect(await at(ui, 'hdr-ctx')).toContain('40k')
+    await ui.unmount()
+  })
 
 test('context: what filled it before a compaction does not come back with an answer near the old count', ENGINE, async ($, on) => {
   compacted(on)
