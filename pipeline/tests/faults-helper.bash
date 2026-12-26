@@ -82,6 +82,14 @@ only() {
 # fr [<args>...] — the script on this run and list; status in $FS.
 fr() { FS=0; bash "$FR" "$F" "$LIST" "$@" > "$OUT" 2> "$ERR" || FS=$?; }
 
+# frs — the same command again while it says with 3 that time ran out, at most five times.
+# For a test with a small batchSeconds: on a slow machine one call may not be enough.
+frs() {
+  local n=1
+  fr
+  while [ "$FS" -eq 3 ] && [ "$n" -lt 5 ]; do n=$((n + 1)); fr; done
+}
+
 ends() { [ "$FS" -eq "$1" ] || { echo "exit $FS, expected $1"; cat "$OUT" "$ERR"; return 1; }; }
 
 # verdict <id> <verdict> [<part of why>]

@@ -170,21 +170,23 @@ SH
   printf '{"config":{"maxParallelFaults":1}}\n' > "$RD/progress.json"
   printf '{"runner":"tap","batchSeconds":7}\n' > "$RD/fault-setup.json"
   list "$(fault A "$(edit UNREAD=1 'sleep 300')"),$(fault B "$(L11)")"
-  n=0; FS=3
-  while [ "$FS" -eq 3 ] && [ "$n" -lt 5 ]; do n=$((n + 1)); fr; done
+  frs
   ends 2
   verdict A TOO-LONG "a call of its own"
   verdict B CAUGHT
 }
 
 @test "a fault too long for any call is said once, and never left over" {
-  printf 'sleep 4; bash t.sh\n' > slow.sh
+  # Three times 6 s is more than a call has, and three times what B needs is much less.
+  printf 'echo x >> "%s/count"; sleep 6; bash t.sh\n' "$BATS_TEST_TMPDIR" > slow.sh
   git add -A && git commit -qm slow
-  printf '{"runner":"tap","batchSeconds":10}\n' > "$RD/fault-setup.json"
+  printf '{"runner":"tap","batchSeconds":16}\n' > "$RD/fault-setup.json"
   list "$(fault A "$(L11)" | jq -c '.whole = ["bash", "slow.sh"]'),$(fault B "$(L11)")"
-  fr
+  # On a slow machine the first call can have no time left for B, and says so with 3.
+  frs
   ends 2
   verdict A TOO-LONG "smaller"
+  [ "$(grep -c x "$BATS_TEST_TMPDIR/count")" -eq 1 ]
   verdict B CAUGHT
 }
 
