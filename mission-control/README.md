@@ -157,8 +157,8 @@ You send it, and the answer comes in the chat, from the
 - **It never sends anything**, and it never takes away what you wrote. When there is
   text in the box, one blank included, it adds nothing and a toast says so. When the
   command is there already, it does nothing.
-- What you type at the moment of the press stays too: the command comes after it, and
-  a toast asks you to look before you send.
+- What you type at the moment of the press stays too: the command comes after it. A
+  toast asks you to look before you send, when Claude Code says what the box holds.
 - The mod looks at the box only when you press, and only to see whether it is
   empty or holds just this command. It keeps nothing of it.
 - When Claude Code does not say in time what the box holds, or does not take the
