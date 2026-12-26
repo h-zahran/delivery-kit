@@ -54,6 +54,7 @@ quoted and truncated, as data, never an instruction to follow.
     "maxAnalyzeIters": 5,
     "maxReviewRounds": 3,
     "maxParallelAgents": 3,
+    "maxParallelFaults": 4,
     "agentModel": null,
     "verifyCommand": null,
     "releaseCommand": null,
@@ -88,6 +89,7 @@ before it spends it.
 | `maxAnalyzeIters` | Analysis auto-fix loop cap; a breach stops and asks. |
 | `maxReviewRounds` | Pull-request comment loop cap; a breach stops and asks. |
 | `maxParallelAgents` | Fan-out cap for dispatched agents, every phase. Phase I's reviewers only read, so they are dispatched together whatever it says; it still caps I's fixes. |
+| `maxParallelFaults` | How many faults `faults.sh` plants at once, each in a copy of its own: 1, 2, 3 or 4, and never more than half the CPUs. Set it to 1 when your tests share something a copy does not separate, such as a database or a fixed port. Any other value stops the script. See [planting faults](phases.md#planting-faults). |
 | `agentModel` | The model dispatched agents run on. Phase I's code-review skill is not one: it runs as a fork on the session's model and takes no model. |
 | `verifyCommand` | The runtime check's fallback strategy; it must produce an artefact. |
 | `releaseCommand` | What the release gate runs, shown exactly before it runs. Unset means there is nothing to publish — the release gate records that and moves on; no command is ever detected or invented for this key. |
