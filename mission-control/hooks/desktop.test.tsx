@@ -683,7 +683,8 @@ test('desktop: the pace is unknown before there is a history, and a known price 
 
 test('desktop: a folded part says what matters in it before it is opened', ENGINE, async ($, on) => {
   const draw = studio($, on)
-  const s = await draw(FULL)
+  // Requests opens by itself while one is open; here the person closed it.
+  const s = await draw({ ...FULL, view: { sections: ['-asks'] } })
   expect(s.at('s-asks')).toBe('▸ Requests 2 open · 1 done')
   expect(s.at('s-finished')).toBe('▸ Finished 1 done · 1 failed')
   expect(s.at('s-files')).toBe('▸ Files 1 edited · 1 read')
@@ -693,7 +694,7 @@ test('desktop: a folded part says what matters in it before it is opened', ENGIN
   expect(s.keys.filter(k => k.startsWith('open-'))).toEqual([])
   // Main ended its turn and left them: a late request shows on the fold.
   const late = await draw({ main: loop({ isBusy: false, turnEndedAt: NOW - MIN }), asks: [ask('a1')] })
-  expect(late.at('s-asks')).toBe('▸ Requests 1 open · 1 late')
+  expect(late.at('s-asks')).toBe('▾ Requests 1 open · 1 late')
   // One is one.
   const one = await draw({ main: loop({ toolCount: 1, tools: [call('a')] }), view: { expanded: 'main' } })
   expect(one.at('s-activity')).toBe('▸ Activity 1 call')

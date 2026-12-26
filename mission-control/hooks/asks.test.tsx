@@ -153,6 +153,24 @@ test('asks: parseAskCall reads ids and statuses in their loose forms', async () 
   expect(parseAskCall('a1')).toBeUndefined()
 })
 
+test('asks: a note that the app put around the words is not the request', async () => {
+  const note = '<system-reminder>\nAn MCP server did not start: `x`.\n</system-reminder>\n\n'
+  const own = 'one robot is enough'
+  expect(askText(note + own)).toBe(own)
+  expect(askText(`${note}<system-reminder id="7f">more</system-reminder id="7f">\n${own}\n${note}`)).toBe(own)
+  expect(askText(`${own} ${note}`)).toBe(own)
+  // Around no words, or around a mere yes, there is no request.
+  expect(askText(note)).toBe('')
+  expect(isAskWorthy(note)).toBe(false)
+  expect(isAskWorthy(`${note}yes`)).toBe(false)
+  expect(isAskWorthy(`yes\n${note}`)).toBe(false)
+  expect(isAskWorthy(note + own)).toBe(true)
+  expect(isAskWorthy(`${note}<command-name>/review</command-name>`)).toBe(false)
+  // A tag that the person wrote about is a word like any other.
+  expect(askText('<system-reminder> shows up in my list')).toBe('<system-reminder> shows up in my list')
+  expect(askText('why does </system-reminder> show?')).toBe('why does </system-reminder> show?')
+})
+
 test('asks: newAsk skips repeats and acknowledgements; isAskWorthy', async () => {
   const one = newAsk([], 'fix the login bug', 1)
   expect(newAsk(one, 'fix the login bug', 2)).toBe(one)
