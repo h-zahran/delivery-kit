@@ -152,10 +152,15 @@ export type FileTouch = {
 
 export type Usage = {
   startedAt: number
-  /** Absent before the first answer, and after a compaction until the next one. */
+  /**
+   * Of the model's whole window, as the engine gives it; a drawing takes the figure of
+   * `contextOf`. Absent before the first answer, and after a compaction until the next one.
+   */
   ctxPercent?: number
   /** Tokens in the main context window. */
   ctxTokens?: number
+  /** Absent where the engine does not say, and in what an older version of the mod stored. */
+  room?: ContextRoom
   /** Absent only where the host keeps no cost ledger. */
   cost?: Cost
   fiveHour?: number
@@ -164,6 +169,20 @@ export type Usage = {
   fiveReset?: string
   sevenReset?: string
 }
+
+/** What the engine measures the main context against, and what fills it. */
+export type ContextRoom = {
+  /** The window it goes by, in tokens: the model's, or a smaller one that it compacts within. */
+  window: number
+  /** The count at which it compacts by itself. */
+  compactsAt?: number
+  /** False: it does not compact by itself. */
+  isAuto: boolean
+  /** What fills it, the most first; the engine's own names and estimates. */
+  parts: ContextPart[]
+}
+
+export type ContextPart = { name: string; tokens: number }
 
 export type Compaction = {
   at: number
@@ -202,7 +221,7 @@ export type View = {
   /** True: DONE shows every agent, not only the newest few. */
   isDoneAll?: boolean
   isBandHidden: boolean
-  /** Desktop: the parts below the figures that are open, by name. */
+  /** The folded parts that are open, by name: `context` on every surface, the rest on the desktop. */
   sections?: string[]
   /** Desktop: every open helper shows, not only the first few. */
   isHelpersAll?: boolean

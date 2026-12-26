@@ -36,7 +36,8 @@ type and colors, in light and in dark. From top to bottom:
 - **Pipeline**, only when a run of the `pipeline` plugin left its card: see
   [below](#a-run-of-the-pipeline).
 - **Helpers**: one row each, who needs you first. Past six, a click shows the rest.
-- **The figures**: context, limits and cost.
+- **The figures**: context, limits and cost. Under the context, a click shows
+  [what fills it](#cost-and-context).
 - **Requests, Finished, Activity, Files, Messages** and **Commentary**, folded.
   Each says what is in it before you open it, and stays open once you do.
 
@@ -155,6 +156,20 @@ size of its own, and shows no zero for a figure nobody gave it.
 - `unknown` means Claude Code has not said yet. The context reads so before the
   first answer, and after a compaction until the next answer. `burn` reads so
   until there is a minute of history.
+- **The context's percentage** is of the window that Claude Code goes by, as in
+  its own `/context`. That window can be smaller than the model's.
+- **The mark on its bar** is where Claude Code compacts by itself, and the words
+  under it say how far that is: `compacts in 57k tokens`. With auto-compact off
+  they say `auto-compact is off`. The bar's color goes by what is left before the
+  mark, and so does the tired robot. Near the mark the band says what is left in
+  place of the percentage.
+- **What fills it** opens with a press, in the terminal also with `c` while the
+  pane has the keyboard: the messages, the system prompt, tools, skills and the
+  rest, the largest first. Each part is an estimate of Claude Code's, so together
+  they may differ a little from the total.
+- Where Claude Code says nothing of all this, there is no mark, and the
+  percentage is of the model's whole window. So it is for a helper, always: when
+  a helper compacts, Claude Code does not say.
 - `—` beside a helper means the same. Claude Code 2.1.311 does not tell the mod
   a helper's cost or the size of its context, so there you see a dash for the
   cost and only the tokens (`ctx 84k`). 2.1.358 tells both.

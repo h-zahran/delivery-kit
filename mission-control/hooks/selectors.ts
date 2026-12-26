@@ -10,18 +10,18 @@
 // drawing needs: the working row calls the parts it shows, the band has `bandOf`,
 // and only the pane, which reads everything, calls `paneOf`.
 
-import type { AgentRun, Ask, FileTouch, Held, MainLoop, PipeRun, RunStatus, Sample, StepTrack, ToolRow, Usage } from '../types'
+import type { AgentRun, Ask, ContextPart, FileTouch, Held, MainLoop, PipeRun, RunStatus, Sample, StepTrack, ToolRow, Usage } from '../types'
 
 import type { Cost } from './cost'
 import { etaOf, etaPart, isTodoPlan } from './eta'
 import { shortNames } from './fit'
 import { burnPerHour, runOut } from './forecast'
-import { fmtAge, modelName, shortTool } from './format'
+import { fmtAge, fmtTokens, modelName, shortTool } from './format'
 import { crewWords, isOpen, shownOf } from './held'
 import type { Shown } from './held'
 import { bareName } from './plugins'
 import type { State } from './robots'
-import { lookOf, roleById } from './roles'
+import { lookOf, roleById, TIRED_PCT } from './roles'
 import type { Role } from './roles'
 import { batchesOf } from './summary'
 import type { Batch } from './summary'
@@ -176,11 +176,11 @@ function planOf(m: MainLoop, list: readonly AgentRun[]): Plan | undefined {
   }
 }
 
-export function mainOf(m: MainLoop, u: { ctxPercent?: number }, list: readonly AgentRun[], tracks: Record<string, StepTrack>, now: number): MainView {
+export function mainOf(m: MainLoop, u: Pick<Usage, 'ctxPercent' | 'ctxTokens' | 'room'>, list: readonly AgentRun[], tracks: Record<string, StepTrack>, now: number): MainView {
   const state = mainStateOf(m, now)
   return {
     state,
-    look: lookOf(state, { ctxPct: u.ctxPercent, waitSince: m.waitSince, tools: m.tools }, now),
+    look: lookOf(state, { ctxPct: contextOf(u).fill, waitSince: m.waitSince, tools: m.tools }, now),
     call: state === 'work' ? m.tools[m.tools.length - 1] : undefined,
     error: lastErrorOf(m.tools),
     plan: planOf(m, list),
@@ -287,6 +287,61 @@ export function asksOf(list: readonly Ask[], m: { isBusy: boolean; turnEndedAt?:
     answered: list.filter(x => x.status === 'answered').length,
   }
 }
+
+// --- the main conversation's context
+
+export type ContextView = {
+  /** Of the window the engine goes by, as `/context` counts. Absent until an answer tells. */
+  percent?: number
+  tokens?: number
+  window?: number
+  /** The count at which the engine compacts by itself. */
+  compactsAt?: number
+  /** False only where the engine says that it does not compact by itself. */
+  isAuto?: boolean
+  /** The tokens that still fit before that; never below 0. */
+  left?: number
+  /** Where that count stands on the bar, in percent. */
+  mark?: number
+  /** In percent of what fits before that, else of the window: what the colors and the tired robot go by. */
+  fill?: number
+  parts: readonly ContextPart[]
+}
+
+export function contextOf(u: Pick<Usage, 'ctxPercent' | 'ctxTokens' | 'room'>): ContextView {
+  const { ctxTokens: tokens, room } = u
+  if (!room) return { percent: u.ctxPercent, tokens, fill: u.ctxPercent, parts: [] }
+  const { window, compactsAt, isAuto, parts } = room
+  const of = (whole: number) => (tokens === undefined ? undefined : Math.round((tokens / whole) * 100))
+  return {
+    percent: of(window),
+    tokens,
+    window,
+    compactsAt,
+    isAuto,
+    left: tokens === undefined || compactsAt === undefined ? undefined : Math.max(0, compactsAt - tokens),
+    mark: compactsAt === undefined ? undefined : Math.round((compactsAt / window) * 100),
+    fill: of(compactsAt ?? window),
+    parts,
+  }
+}
+
+/** When it compacts, in words; '' where the engine does not say. */
+export function roomText({ compactsAt, isAuto, left }: ContextView): string {
+  if (isAuto === false) return 'auto-compact is off'
+  if (compactsAt === undefined) return ''
+  if (left === undefined) return `compacts at ${fmtTokens(compactsAt)} tokens`
+  return left ? `compacts in ${fmtTokens(left)} tokens` : 'compaction is due'
+}
+
+/** Near its end the band says how much is left: the percentage of the window would not tell. */
+export const nearText = ({ fill = 0, left }: ContextView): string => (fill >= TIRED_PCT && left !== undefined ? (left ? `compacts in ${fmtTokens(left)}` : 'compaction is due') : '')
+
+/** The lines the opened part ends with: the count itself, and what kind of figures these are. */
+export const partsText = ({ compactsAt, window = 0 }: ContextView): string[] => [
+  compactsAt === undefined ? `of ${fmtTokens(window)} tokens` : `compacts at ${fmtTokens(compactsAt)} of ${fmtTokens(window)}`,
+  'each is an estimate',
+]
 
 // --- limits and spend
 
@@ -415,6 +470,7 @@ export type BandView = {
   others: string
   /** Requests main's turn left behind. */
   late: number
+  context: ContextView
   limits: Limits
   /** The last batch, once no work is on its way. */
   last?: Batch
@@ -436,6 +492,7 @@ export function bandOf(s: { main: MainLoop; agents: readonly AgentRun[]; asks: r
     status: crewWords(crew.states) || (isAllDone ? 'all done' : 'helpers ended'),
     others: crewWords(crew.states.filter((_, i) => !needs.some(n => n.owner === crew.open[i]?.id))),
     late: late.length,
+    context: contextOf(s.usage),
     limits: limitsOf(s.usage, s.samples, now),
     last: crew.isOn ? undefined : lastBatchOf(batchesOf(s.agents, now), true),
   }
@@ -474,6 +531,7 @@ export type PaneView = {
   crew: Crew
   main: MainView
   asks: Asks
+  context: ContextView
   limits: Limits
   /** The last batch, over or not. */
   batch?: Batch
@@ -493,6 +551,7 @@ export function paneOf(s: PaneIn, now: number): PaneView {
     crew,
     main: mainOf(s.main, s.usage, s.agents, s.tracks, now),
     asks: asksOf(s.asks, s.main, s.agents),
+    context: contextOf(s.usage),
     limits: limitsOf(s.usage, s.samples, now),
     batch: lastBatchOf(batches),
     nameOf: ownerNames(s.agents, batches),

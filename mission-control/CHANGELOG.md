@@ -26,12 +26,24 @@ All notable changes to the `mission-control` plugin.
   waited for you longest waves; else the main loop taps or thinks while it works,
   else the first helper at work. It stands still as soon as you leave the window. It moves only where Claude
   Code says that nobody asked for less motion, so not on 2.1.311.
+- **When the context compacts, and what fills it.** The context's bar has a mark
+  where Claude Code compacts by itself, and says how far that is: `compacts in 57k
+  tokens`, `compaction is due` or `auto-compact is off`. A press, or `c` in the
+  terminal, shows what fills it, the largest part first. In the desktop app, the
+  terminal, VS Code and on mobile.
 - **A Motion option.** In `/config`, beside Sounds: off, no robot, spinner or
   blinking dot of the mod moves, in the terminal and in the desktop app. On by
   default.
 
 ### Changed
 
+- **The context's percentage has another meaning, so yours may jump.** It is now of
+  the window that Claude Code goes by, as in `/context`, and no longer of the
+  model's whole window. Where Claude Code compacts long before the model's window
+  is full, the old one stayed low and green to the end. The colors, and the tired
+  robot, now go by what is left before that. Near the end the band says so in place
+  of the percentage: `compacts in 17k`. A helper's percentage is as it was.
+- **In the terminal, who needs you stands at the very top**, above the header too.
 - **The band says `all done` only when nothing is left.** While the main loop still
   works, or a helper failed, or a request is still open, it says `helpers ended`.
 - **Less motion stops the blinking dot too.** The dot beside a running time stood
@@ -40,6 +52,13 @@ All notable changes to the `mission-control` plugin.
 
 ### Fixed
 
+- **After `/clear`, the pane no longer tells of a compaction** of the conversation
+  before.
+- **A figure read late no longer replaces a newer one.**
+- **An Arabic or Hebrew helper keeps the beginning of its name** in the desktop
+  app's Activity, where a name too long is cut.
+- **A screen reader hears more of what `Show 3 more` shows**: helpers, or finished
+  helpers.
 - **The robots are back in VS Code and on mobile.** Their place in the pane was
   empty there. They go with the pane's clock.
 - **The band no longer says `needs you` after you answered.** In the terminal a

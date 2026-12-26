@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, Register, RenderChildren } from 'claude-code'
 
-import type { AgentRun, Ask, Compaction, FileTouch, Held, MainLoop, PipeRun, RunStatus, SkillRun, Todo, ToolRow, Usage, View } from '../types'
+import type { AgentRun, Ask, Compaction, ContextRoom, FileTouch, Held, MainLoop, PipeRun, RunStatus, SkillRun, Todo, ToolRow, Usage, View } from '../types'
 
 import { costFrom, fmtCost, sameCost } from './cost'
 import type { Cost } from './cost'
@@ -12,7 +12,7 @@ import { applyStep, parseStep, stepToolArgs, stepToolFullName, withHint } from '
 import { batchesOf, receipt, timeline } from './summary'
 import { addAsk, applyAskCall, ASK_TOOL_FULL, askToolArgs, composeContext, composePlanLine, composePlanRule, composeSection, fromPerson, markAnswered, parseAskCall, shownAsk, takeBack } from './asks'
 import { cellsOf, cutCells, planParts, wrapWords } from './fit'
-import { roleOf, sayOf, shadeOf } from './roles'
+import { roleOf, sayOf, shadeOf, TIRED_PCT } from './roles'
 import type { PlanTone } from './fit'
 import { isLongTurn, isNeedsYou, platformOf, playersFor, SOUND_ASSETS } from './chime'
 import type { Platform, SoundKind } from './chime'
@@ -25,7 +25,7 @@ import { callLabel, cleanName, fromPlugin, pluginOf, skillRun } from './plugins'
 import { CARD_BYTES, CARD_PATH, parseCard } from './cards'
 import { arcs, commentLine, commentRequest, msgOf, pushMsg, pushTalk, turnDigest } from './talk'
 import type { Digest } from './talk'
-import { askedBy, bandOf, helperOf, HIDDEN_TOOLS, lateText, mainTrackOf, modelText, needLine, needsOf, needText, paneOf, pipeAge, pipeRow, shownNow, stateOf } from './selectors'
+import { askedBy, bandOf, helperOf, HIDDEN_TOOLS, lateText, mainTrackOf, modelText, nearText, needLine, needsOf, needText, paneOf, partsText, pipeAge, pipeRow, roomText, shownNow, stateOf } from './selectors'
 import type { Limit, PipeTone } from './selectors'
 import { activityRows, kindCounts, squares } from './timeline'
 
@@ -204,16 +204,56 @@ const sameUsage = (a: Usage, b: Usage): boolean =>
   a.fiveHour === b.fiveHour &&
   a.sevenDay === b.sevenDay &&
   a.fiveReset === b.fiveReset &&
-  a.sevenReset === b.sevenReset
+  a.sevenReset === b.sevenReset &&
+  JSON.stringify(a.room) === JSON.stringify(b.room)
+
+/** What the context is measured against, or nothing where the engine does not say. */
+async function roomOf($: EngineInterface): Promise<ContextRoom | undefined> {
+  try {
+    const b = (await $.session.usage({ breakdown: 'summary' })).context.breakdown
+    if (!b || !(b.rawMaxTokens > 0)) return undefined
+    const { rawMaxTokens: window, isAutoCompactEnabled: isAuto, autoCompactThreshold: at = 0 } = b
+    return {
+      window,
+      isAuto,
+      // A count of nothing, or past the window, is none that it could compact at.
+      ...(isAuto && at > 0 && at <= window ? { compactsAt: at } : {}),
+      parts: b.categories
+        .filter(c => c.kind === 'used' && c.tokens > 0)
+        .map(({ name, tokens }) => ({ name, tokens }))
+        .sort((x, y) => y.tokens - x.tokens),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+// That answer takes the engine up to 70 ms where many tools are connected, the plain
+// one a tenth of it. So it is kept for half a minute, or until it cannot hold any more:
+// another conversation, another model's window, or the first answer after none, which
+// brings the account's own count (measured: 967k before it, 367k after).
+const ROOM_MS = 30_000
+let roomAsked: { key: string; at: number; room: Promise<ContextRoom | undefined> } | undefined
+
+// Reads overlap (a beat, a turn's end, a compaction), and only the newest may write:
+// an older one that ends after it would put its old figures back.
+let lastRead = 0
 
 async function refreshUsage($: EngineInterface): Promise<void> {
+  const mine = ++lastRead
   try {
     const u = await $.session.usage()
+    const at = await $.clock.now()
+    const key = `${u.startedAt} ${u.context.window} ${u.context.tokens === undefined}`
+    if (roomAsked?.key !== key || at - roomAsked.at >= ROOM_MS) roomAsked = { key, at, room: roomOf($) }
+    const room = await roomAsked.room
+    if (mine !== lastRead) return
     const rate = (kind: string) => u.rateLimits.find(r => r.kind === kind)
     const next: Usage = {
       startedAt: u.startedAt,
       ctxPercent: u.context.percent === undefined ? undefined : Math.round(u.context.percent),
       ctxTokens: u.context.tokens,
+      room,
       cost: costFrom(u.cost),
       fiveHour: rate('five_hour')?.percentUsed,
       sevenDay: rate('seven_day')?.percentUsed,
@@ -223,11 +263,13 @@ async function refreshUsage($: EngineInterface): Promise<void> {
     // /clear starts the session over (d.ts SessionUsage.startedAt): the pane may open itself again.
     if (usageStartedAt !== 0 && u.startedAt !== usageStartedAt) autoOpened = false
     usageStartedAt = u.startedAt
-    const at = await $.clock.now()
     const sample = { at, costUsd: next.cost?.usd, fiveHour: next.fiveHour, sevenDay: next.sevenDay }
     // A session that started over counts its cost from zero: the one before is no part of its burn.
     const held = await read($, usage)
-    if (held.startedAt !== 0 && held.startedAt !== next.startedAt) await update($, hist, dropCosts)
+    if (held.startedAt !== 0 && held.startedAt !== next.startedAt) {
+      await update($, hist, dropCosts)
+      await update($, compactions, () => [])
+    }
     // The read only skips a no-op write; the write folds into what is there by then.
     const prev = await read($, hist)
     if (pushSample(prev, sample) !== prev) await update($, hist, cur => pushSample(cur, sample))
@@ -1172,7 +1214,10 @@ export const register: Register = (on, options) => {
     await refreshUsage($)
     // The engine still gives the fill from before here, and drops it once the new
     // messages are in: until the next answer nobody knows how full the context is.
-    await safe(() => update($, usage, u => ({ ...u, ctxPercent: undefined, ctxTokens: undefined })))
+    // A read on its way would bring it back.
+    lastRead++
+    roomAsked = undefined
+    await safe(() => update($, usage, u => ({ ...u, ctxPercent: undefined, ctxTokens: undefined, room: u.room && { ...u.room, parts: [] } })))
     return result
   }).catch(($, e, next) => next(e))
 
@@ -1389,6 +1434,8 @@ export const register: Register = (on, options) => {
     // A refused write is caught here, as on the band: a press never rejects.
     const look = (to: (v: View) => Partial<View>) => void update($, view, prev => ({ ...prev, ...to(prev) })).catch(() => undefined)
     const toggle = (id: string) => look(prev => ({ expanded: prev.expanded === id ? '' : id }))
+    const toggleSection = (id: string) =>
+      look(({ sections = [] }) => ({ sections: sections.includes(id) ? sections.filter(x => x !== id) : [...sections, id] }))
 
     // The app draws with pictures and its own type; every other surface with characters.
     if (e.surface === 'desktop') {
@@ -1413,8 +1460,7 @@ export const register: Register = (on, options) => {
         },
         {
           toggle,
-          toggleSection: id =>
-            look(({ sections = [] }) => ({ sections: sections.includes(id) ? sections.filter(x => x !== id) : [...sections, id] })),
+          toggleSection,
           showHelpers: () => look(prev => ({ isHelpersAll: !prev.isHelpersAll })),
           showFinished: () => look(prev => ({ isDoneAll: !prev.isDoneAll })),
         },
@@ -1606,6 +1652,17 @@ export const register: Register = (on, options) => {
     // ================= HEADER =================
     const { burn, isSpending, fiveHour, sevenDay } = facts.limits
     const lastCompact = compacts[compacts.length - 1]
+    // The bar in cells, and on it the cell where the engine compacts, full or not.
+    const meterBar = (pct: number, fill: string, mark?: number) => {
+      const full = Math.round((BAR * Math.min(100, Math.max(0, pct))) / 100)
+      const cells = (from: number, to: number) => {
+        const end = Math.min(to, Math.max(from, full))
+        return [end > from && <Text color={fill}>{'━'.repeat(end - from)}</Text>, to > end && <Text color={C.faint}>{'╍'.repeat(to - end)}</Text>]
+      }
+      if (mark === undefined) return cells(0, BAR)
+      const at = Math.min(BAR - 1, Math.floor((BAR * mark) / 100))
+      return [...cells(0, at), <Text color={C.fg}>┃</Text>, ...cells(at + 1, BAR)]
+    }
     const meter = (
       key: string,
       label: string,
@@ -1613,6 +1670,7 @@ export const register: Register = (on, options) => {
       fill: string,
       pctColor: string,
       right: string,
+      mark?: number,
     ) =>
       cardRow(
         key,
@@ -1625,16 +1683,33 @@ export const register: Register = (on, options) => {
           ) : (
             <Text>
               <Text color={C.muted}>{label.padEnd(4)}</Text>
-              <Text color={fill}>{bar(pct, BAR, '━', '')}</Text>
-              <Text color={C.faint}>{'╍'.repeat(Math.max(0, BAR - Math.round((BAR * Math.min(100, Math.max(0, pct))) / 100)))}</Text>
+              {meterBar(pct, fill, mark)}
               <Text bold color={pctColor}>{`${Math.round(pct)}%`.padStart(5)}</Text>
               <Text color={C.muted}>{'  '}{right.padStart(8)}</Text>
             </Text>
           ),
         ),
       )
-    const subRow = (key: string, child: RenderChildren) =>
-      cardRow(key, C.frame, line(`${key}-t`, <Text><Text color={C.faint}>{'    ╰ '}</Text>{child}</Text>))
+    const subRow = (key: string, child: RenderChildren, right?: RenderChildren) =>
+      cardRow(key, C.frame, line(`${key}-t`, <Text><Text color={C.faint}>{'    ╰ '}</Text>{child}</Text>), right)
+
+    // When it compacts by itself, and behind a press what fills it.
+    const ctx = facts.context
+    const isCtxOpen = ctx.parts.length > 0 && v.sections?.includes('context') === true
+    const roomRow = (roomText(ctx) || ctx.parts.length > 0) &&
+      subRow(
+        'hdr-room',
+        <Text color={(ctx.fill ?? 0) >= TIRED_PCT ? C.bad : C.muted}>{roomText(ctx) || 'what fills it'}</Text>,
+        ctx.parts.length > 0 && fixed('hdr-room-x', <Button key="x-context" label={isCtxOpen ? '▾' : '▸'} plain hotkey="c" onPress={() => toggleSection('context')} />),
+      )
+    const partRows = isCtxOpen && (
+      <Box key="ctx-parts" flexDirection="column">
+        {ctx.parts.map((p, i) =>
+          cardRow(`ctx-part-${i}`, C.frame, line(`ctx-part-${i}-t`, <Text color={C.fg2}>{`      ${p.name}`}</Text>), fixed(`ctx-part-${i}-n`, <Text color={C.muted}> {fmtTokens(p.tokens)}</Text>)),
+        )}
+        {partsText(ctx).map((t, i) => cardRow(`ctx-end-${i}`, C.frame, line(`ctx-end-${i}-t`, <Text color={C.muted}>{`      ${t}`}</Text>)))}
+      </Box>
+    )
 
     const forecastRow = (key: string, { outMs }: Limit) => {
       if (outMs === undefined) return null
@@ -1693,7 +1768,9 @@ export const register: Register = (on, options) => {
         )}
         {u.cost?.isGuess && subRow('hdr-guess', <Text color={C.muted}>one model's price is unknown</Text>)}
         {cardRow('hdr-gap', C.frame, line('hdr-gap-t', <Text> </Text>))}
-        {meter('hdr-ctx', 'ctx', u.ctxPercent, ctxColor(u.ctxPercent ?? 0), ctxColor(u.ctxPercent ?? 0), u.ctxTokens ? fmtTokens(u.ctxTokens) : '')}
+        {meter('hdr-ctx', 'ctx', ctx.percent, ctxColor(ctx.fill ?? 0), ctxColor(ctx.fill ?? 0), ctx.tokens ? fmtTokens(ctx.tokens) : '', ctx.mark)}
+        {roomRow}
+        {partRows}
         {lastCompact &&
           subRow(
             'hdr-cmp',
@@ -1717,7 +1794,7 @@ export const register: Register = (on, options) => {
     )
 
     // ================= WHO WAITS FOR YOU =================
-    // One row above every card: a small pane shows it before any scroll.
+    // Drawn above every card: a small pane shows it before any scroll.
     const [asker, ...askers] = facts.needs
     const needsRow = asker && (
       <Box key="needs" flexDirection="row" width={cols}>
@@ -2549,8 +2626,8 @@ export const register: Register = (on, options) => {
 
     return (
       <Box flexDirection="column">
-        {header}
         {needsRow}
+        {header}
         {mainBlock}
         {pipeCard}
         {asksCard}
@@ -2614,16 +2691,18 @@ export const register: Register = (on, options) => {
     type Part = { key: string; text: string; node: RenderChildren }
     const sep = <Text color={C.faint}>{'  │  '}</Text>
     const parts: Part[] = []
-    if (u.ctxPercent !== undefined)
+    const { percent, fill = 0 } = band.context
+    const near = nearText(band.context)
+    if (!near && percent !== undefined)
       parts.push({
         key: 'ctx',
-        text: `  │  ctx ▰▰▰▰▰▰ ${u.ctxPercent}%`,
+        text: `  │  ctx ▰▰▰▰▰▰ ${percent}%`,
         node: (
           <Text key="b-ctx">
             {sep}
             <Text color={C.muted}>ctx </Text>
-            <Text color={ctxColor(u.ctxPercent)}>{bar(u.ctxPercent, 6, '▰', '▱')}</Text>
-            <Text color={C.muted}> {u.ctxPercent}%</Text>
+            <Text color={ctxColor(fill)}>{bar(percent, 6, '▰', '▱')}</Text>
+            <Text color={C.muted}> {percent}%</Text>
           </Text>
         ),
       })
@@ -2657,6 +2736,18 @@ export const register: Register = (on, options) => {
               ''
             )}
             <Text color={C.muted}>{lastPar ? ' · ' : ''}{fmtTime(last.wallMs)}</Text>
+          </Text>
+        ),
+      })
+    // Its last room: this one goes after every other.
+    if (near)
+      parts.push({
+        key: 'ctx',
+        text: `  │  ${near}`,
+        node: (
+          <Text key="b-ctx">
+            {sep}
+            <Text color={C.bad}>{near}</Text>
           </Text>
         ),
       })

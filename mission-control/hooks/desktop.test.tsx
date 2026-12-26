@@ -7,7 +7,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 import type { Args, On } from 'claude-code'
 
-import type { AgentRun, Ask, Compaction, FileTouch, MainLoop, Msg, PipeCard, PipeRun, Sample, StepTrack, TalkLine, ToolRow, Usage, View } from '../types'
+import type { AgentRun, Ask, Compaction, ContextRoom, FileTouch, MainLoop, Msg, PipeCard, PipeRun, Sample, StepTrack, TalkLine, ToolRow, Usage, View } from '../types'
 import { desktopPane } from './desktop-pane'
 import type { Acts, DesktopIn } from './desktop-pane'
 import { paneOf } from './selectors'
@@ -186,7 +186,29 @@ const FULL: Session = {
   isTalkOn: true,
   messages: [{ at: NOW - MIN, from: 'main', to: 'h1', text: 'look at auth.ts' }],
 }
-const ALL_OPEN = ['asks', 'finished', 'activity', 'files', 'messages', 'talk']
+const ALL_OPEN = ['context', 'asks', 'finished', 'activity', 'files', 'messages', 'talk']
+const room = (over: Partial<ContextRoom> = {}): ContextRoom => ({ window: 400_000, compactsAt: 367_000, isAuto: true, parts: [{ name: 'Messages', tokens: 46_689 }, { name: 'System prompt', tokens: 2757 }], ...over })
+
+// Each word that a person, a model or a file brings, in Arabic.
+const ARABIC: Session = {
+  main: loop({
+    tools: [call('a', { label: 'صفحة الدخول.ts' }), call('b', { status: 'err', label: 'الإعدادات.ts', error: 'الملف غير موجود' }), going('c', { tool: 'Bash', label: 'شغّل الاختبارات' })],
+    progress: { done: 1, total: 3, note: 'أبني الصفحة', steps: ['أقرأ', 'أبني', 'أختبر'], at: NOW - MIN },
+    lastSkill: { label: 'مهارة', plugin: 'إضافة' },
+  }),
+  agents: [
+    run('w', { description: 'راجع الاختبارات', tools: [going('x', { label: 'الدخول.ts' })], progress: { done: 1, total: 2, note: 'أراجع الملف', at: NOW - MIN } }),
+    run('n', { description: 'ارفع التغييرات', waitSince: NOW - 9 * SEC, waitTool: 'Bash' }),
+    ended('d', { description: 'ابحث في الوثائق', answer: 'وجدت ثلاث صفحات' }),
+    ended('f', { description: 'اكتب الدليل', status: 'failed', endReason: 'error' }),
+  ],
+  files: [touch('/w/الصفحات/الدخول.ts')],
+  asks: [ask('a1', { text: 'أصلح صفحة الدخول' }), ask('a2', { text: 'اكتب الدليل', status: 'done', proof: 'الدليل مكتوب', doneAt: NOW - MIN })],
+  messages: [{ at: NOW - MIN, from: 'main', to: 'w', text: 'انظر إلى ملف auth.ts' }],
+  talk: [{ at: NOW - MIN, text: 'ساعة مزدحمة.' }],
+  isTalkOn: true,
+  pipe: pipe({ feature: 'صفحة-الدخول' }),
+}
 
 // --- what an engine takes
 
@@ -232,6 +254,9 @@ const SHAPES: Record<string, Session> = {
   'a run, as at 200% zoom': { pipe: pipe(), bodyColumns: 21 },
   'a run of another session': { pipe: pipe({ feature: 'صفحة-الدخول' }, false) },
   'a run of another session, narrow': { pipe: pipe({}, false), bodyColumns: 21 },
+  'the context, opened': { usage: { ctxTokens: 63_000, room: room() }, view: { sections: ['context'] } },
+  'the context past its count, as at 200% zoom': { usage: { ctxTokens: 399_000, room: room() }, bodyColumns: 21, view: { sections: ['context'] } },
+  'every word in Arabic': { ...ARABIC, view: { expanded: 'w', sections: ALL_OPEN } },
   minimized: { ...FULL, bodyColumns: 24, placement: 'widget', pipe: pipe() },
   'minimized, nothing yet': { bodyColumns: 24, placement: 'widget' },
   'a seat of a later version': { ...FULL, placement: 'somewhere-new' },
@@ -497,7 +522,95 @@ test('desktop: words that open in a right-to-left script say so, and no others',
   expect(dirs['أصلح الدخول']).toBe('rtl')
 })
 
+// The app reads a line from the left unless it is told: an Arabic one cut in a cell too short loses its beginning.
+for (const [where, over] of [['main', { expanded: 'main' }], ['a helper', { expanded: 'w' }], ['a finished one', { expanded: 'd' }]] as const)
+  for (const bodyColumns of [56, 30, 21])
+    test(`desktop: every line that opens in Arabic says so, ${where} opened, ${bodyColumns} columns wide`, ENGINE, async ($, on) => {
+      const s = await studio($, on)({ ...ARABIC, bodyColumns, view: { ...over, sections: ALL_OPEN } })
+      const silent: string[] = []
+      let told = 0
+      walk(s.root, n => {
+        if (n.type !== 'Text' || !/^[^\p{L}]*[\u0600-\u06ff]/u.test(textOf(n))) return
+        if (n.props?.dir === 'rtl') told++
+        else silent.push(textOf(n))
+      })
+      expect(silent).toEqual([])
+      expect(told).toBeGreaterThan(9)
+    })
+
+// --- the keyboard and a screen reader
+
+test('desktop: each Button has a name of its own, in words, that says what a press does', ENGINE, async ($, on) => {
+  const names = async (s: Session) => {
+    const found: string[] = []
+    walk((await draw(s)).root, n => {
+      if (n.type === 'Button') found.push(String(n.props?.label))
+    })
+    return found
+  }
+  const draw = studio($, on)
+  const many = { ...FULL, usage: { ...FULL.usage, room: room() }, agents: [...crowd(9), ...Array.from({ length: 7 }, (_, i) => ended(`e${i}`))] }
+  const closed = await names(many)
+  const opened = await names({ ...many, view: { expanded: 'h1', sections: ALL_OPEN } })
+  for (const list of [closed, opened]) {
+    expect(new Set(list).size).toBe(list.length)
+    expect(list.filter(l => !/^(Open|Close|Show) [\p{L}\d]/u.test(l))).toEqual([])
+  }
+  expect(closed).toContain('Open What fills it: Messages 47k')
+  expect(opened).toContain('Close What fills it: Messages 47k')
+  expect(opened).toContain('Show 3 more helpers')
+  expect(opened).toContain('Show 2 more finished helpers')
+})
+
+// The focus goes back to a Button by its key: a press that changed it would drop the keyboard at the top.
+test('desktop: a press leaves every Button that was there where it was', ENGINE, async ($, on) => {
+  const buttons = (s: Seen) => {
+    const keys: unknown[] = []
+    walk(s.root, n => {
+      if (n.type === 'Button') keys.push(n.props?.key)
+    })
+    return keys
+  }
+  const draw = studio($, on)
+  const s = { ...FULL, usage: { ...FULL.usage, room: room() } }
+  const before = buttons(await draw(s))
+  for (const view of [{ expanded: 'main' }, { expanded: 'h1' }, ...ALL_OPEN.map(id => ({ sections: [id] }))]) {
+    const after = buttons(await draw({ ...s, view }))
+    expect(after.filter(k => before.includes(k))).toEqual(before)
+  }
+})
+
 // --- the figures
+
+test('desktop: the mark stands where it compacts, before the bar reaches it and after', ENGINE, async ($, on) => {
+  const draw = studio($, on)
+  const widths = async (ctxTokens: number) => {
+    const s = await draw({ usage: { ctxTokens, room: room() } })
+    return ['fill-ctx', 'gap-ctx', 'mark-ctx', 'past-ctx'].map(k => propOf(s, k, 'width'))
+  }
+  // 367k of 400k is 92 %.
+  expect(await widths(63_000)).toEqual(['16%', '76%', '1%', undefined])
+  expect(await widths(368_000)).toEqual(['92%', undefined, '1%', undefined])
+  expect(await widths(399_000)).toEqual(['92%', undefined, '1%', '7%'])
+  // One at the very end is still on the bar.
+  const last = await draw({ usage: { ctxTokens: 1000, room: room({ window: 1_000_000, compactsAt: 1_000_000 }) } })
+  expect(['fill-ctx', 'gap-ctx', 'mark-ctx'].map(k => propOf(last, k, 'width'))).toEqual(['0%', '99%', '1%'])
+})
+
+test('desktop: the bar takes its color from what is left before it compacts, and the words say it', ENGINE, async ($, on) => {
+  const draw = studio($, on)
+  const tight = room({ window: 150_000, compactsAt: 117_000 })
+  const seenAt = async (ctxTokens: number) => {
+    const s = await draw({ usage: { ctxTokens, room: tight } })
+    return [s.at('res-ctx'), s.at('res-room'), propOf(s, 'fill-ctx', 'backgroundColor')]
+  }
+  expect(await seenAt(60_000)).toEqual(['Context 40% 60k of 150k tokens', 'Compacts in 57k tokens', 'success'])
+  expect(await seenAt(75_000)).toEqual(['Context 50% 75k of 150k tokens', 'Compacts in 42k tokens', 'warning'])
+  expect(await seenAt(100_000)).toEqual(['Context 67% 100k of 150k tokens', 'Compacts in 17k tokens', 'error'])
+  // Narrow, the count goes and when it compacts stays.
+  const narrow = await draw({ usage: { ctxTokens: 100_000, room: tight }, bodyColumns: 21 })
+  expect([narrow.at('res-ctx'), narrow.at('res-room')]).toEqual(['Context 67%', 'Compacts in 17k tokens'])
+})
 
 test('desktop: a figure nobody has is unknown, never a zero, and has no bar', ENGINE, async ($, on) => {
   const s = await studio($, on)({})
