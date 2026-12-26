@@ -2,7 +2,7 @@
 
 All notable changes to the `mission-control` plugin.
 
-## [Unreleased]
+## [0.11.0] - 2026-12-26
 
 ### Highlights
 
