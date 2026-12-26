@@ -83,6 +83,8 @@ type Now = {
   categories?: { name: string; kind: string; tokens: number }[]
   /** The engine refuses the breakdown. */
   refuses?: boolean
+  /** The engine gives no figures at all. */
+  fails?: boolean
 }
 const CATEGORIES = [
   { name: 'System prompt', kind: 'used', tokens: 2757 },
@@ -101,7 +103,8 @@ function usageIs(on: On, now: () => Now, wait?: () => Promise<void> | undefined)
     const isFull = (e as { breakdown?: string }).breakdown !== undefined
     if (isFull) asked.breakdowns++
     await wait?.()
-    if (isFull && n.refuses) throw new Error('no breakdown here')
+    // `full` names files of the person's; nobody needs them here.
+    if (n.fails || (isFull && (n.refuses || (e as { breakdown?: string }).breakdown !== 'summary'))) throw new Error('not here')
     const { startedAt = START, whole = 1_000_000, tokens, raw = 400_000, threshold = 367_000, isAuto = true, categories = CATEGORIES } = n
     return {
       value: {
@@ -198,6 +201,15 @@ test('context: an engine that refuses the breakdown leaves its own plain figure'
   await ui.unmount()
 })
 
+test('context: a window of nothing is no window to measure against', ENGINE, async ($, on) => {
+  usageIs(on, () => ({ tokens: 63_000, raw: 0 }))
+  await begin($, on)
+  const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+  expect(await at(ui, 'hdr-ctx')).toMatch(/6%.*63k/)
+  expect(await at(ui, 'hdr-room')).toBeUndefined()
+  await ui.unmount()
+})
+
 test('context: a count that cannot be true is not drawn', ENGINE, async ($, on) => {
   let threshold = 0
   let whole = 1_000_000
@@ -237,7 +249,7 @@ test('context: the count is asked for anew with the first answer, after /clear a
   await ui.unmount()
 })
 
-test('context: the costly part is asked for twice a minute, however busy the session', ENGINE, async ($, on) => {
+test('context: the costly part is asked for twice a minute while the count goes up slowly', ENGINE, async ($, on) => {
   let tokens = 63_000
   const asked = usageIs(on, () => ({ tokens: (tokens += 1000) }))
   const clock = await begin($, on)
@@ -245,26 +257,103 @@ test('context: the costly part is asked for twice a minute, however busy the ses
   const before = asked.breakdowns
   for (let i = 0; i < 12; i++) await clock.advance(5 * SEC)
   expect(asked.breakdowns - before).toBe(2)
+  // The count itself is as new as ever, also where no other figure moved with it.
+  const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+  expect(await at(ui, 'hdr-ctx')).toContain(`${tokens / 1000}k`)
+  await ui.unmount()
 })
 
-test('context: a read that ends late does not put old figures back', ENGINE, async ($, on) => {
+test('context: the first answer brings the count of the account, also a short one', ENGINE, async ($, on) => {
+  let now: Now = { raw: 1_000_000, threshold: 967_000 }
+  usageIs(on, () => now)
+  const clock = await begin($, on)
+  await $.turn.start({ text: 'go', turnId: 't-1' })
+  await clock.advance(5 * SEC)
+  now = { tokens: 12_000 }
+  await clock.advance(5 * SEC)
+  const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+  expect(await at(ui, 'hdr-room')).toContain('compacts in 355k tokens')
+  await ui.unmount()
+})
+
+test('context: the count and what it is measured against are of one moment', ENGINE, async ($, on) => {
+  // Between the plain figures and those with the breakdown a new answer came in.
+  const counts = [63_000, 90_000]
+  usageIs(on, () => ({ tokens: counts.shift() ?? 90_000 }))
+  await begin($, on)
+  const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+  expect(await at(ui, 'hdr-ctx')).toContain('90k')
+  await ui.unmount()
+})
+
+test('context: a count that leaps brings what fills it with it', ENGINE, async ($, on) => {
   let now: Now = { tokens: 63_000 }
-  let held: Promise<void> | undefined
-  usageIs(on, () => now, () => held)
+  usageIs(on, () => now)
+  const clock = await begin($, on)
+  await $.turn.start({ text: 'go', turnId: 't-1' })
+  await clock.advance(5 * SEC)
+  const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+  await ui.press({ key: 'x-context' })
+  expect(await at(ui, 'ctx-parts')).toMatch(/Messages.*47k/)
+  // One big answer of a tool, five seconds later.
+  now = { tokens: 190_000, categories: [{ name: 'Messages', kind: 'used', tokens: 180_000 }] }
+  await clock.advance(5 * SEC)
+  expect(await at(ui, 'hdr-ctx')).toContain('190k')
+  expect(await at(ui, 'ctx-parts')).toMatch(/Messages.*180k/)
+  await ui.unmount()
+})
+
+// The same window, and another count: no other figure tells of it.
+test('context: a new turn asks again when it compacts, and that it does not any more', ENGINE, async ($, on) => {
+  let now: Now = { tokens: 100_000, raw: 200_000, threshold: 110_000 }
+  usageIs(on, () => now)
   const clock = await begin($, on)
   const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+  expect(await at(ui, 'hdr-room')).toContain('compacts in 10k tokens')
+  now = { ...now, threshold: 167_000 }
   await $.turn.start({ text: 'go', turnId: 't-1' })
-  // One read is on its way with 63k while the next one gives 80k at once.
+  await clock.advance(5 * SEC)
+  expect(await at(ui, 'hdr-room')).toContain('compacts in 67k tokens')
+  now = { ...now, isAuto: false }
+  await $.turn.start({ text: 'go', turnId: 't-2' })
+  await clock.advance(5 * SEC)
+  expect(await at(ui, 'hdr-room')).toContain('auto-compact is off')
+  await ui.unmount()
+})
+
+// The end of a turn asks for the figures while a read of the clock's is held back.
+async function overlapping($: Engine, on: On, second: Now) {
+  let now: Now = { tokens: 63_000 }
+  let held: Promise<void> | undefined
+  on('turn.complete', () => ({ text: '' }))
+  usageIs(on, () => now, () => held)
+  const clock = await begin($, on)
+  await $.turn.start({ text: 'go', turnId: 't-1' })
+  // The first read of a turn asks for the breakdown too; the one held back is a plain one.
+  await clock.advance(5 * SEC)
   let free = () => undefined as void
+  now = { tokens: 70_000 }
   held = new Promise<void>(done => (free = done))
   await clock.advance(5 * SEC)
   held = undefined
-  now = { tokens: 80_000 }
-  await clock.advance(5 * SEC)
-  expect(await at(ui, 'hdr-ctx')).toContain('80k')
+  now = second
+  const ended = $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't-1', reason: 'answer' } as unknown as Args<'turn.complete'>)
+  await clock.settle()
   free()
-  await clock.advance(SEC)
+  await ended
+  await clock.settle()
+  return (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+}
+
+test('context: a read that ends late does not put old figures back', ENGINE, async ($, on) => {
+  const ui = await overlapping($, on, { tokens: 80_000 })
   expect(await at(ui, 'hdr-ctx')).toContain('80k')
+  await ui.unmount()
+})
+
+test('context: a read that fails does not take the one before it along', ENGINE, async ($, on) => {
+  const ui = await overlapping($, on, { fails: true })
+  expect(await at(ui, 'hdr-ctx')).toContain('70k')
   await ui.unmount()
 })
 
@@ -273,14 +362,30 @@ const compacted = (on: On) => on('session.compact', () => ({ messages: [{ role: 
 
 test('context: just compacted, what filled it is gone and when it compacts is not', ENGINE, async ($, on) => {
   compacted(on)
-  usageIs(on, () => ({ tokens: 360_000 }))
-  await begin($, on)
+  let now: Now = { tokens: 360_000 }
+  usageIs(on, () => now)
+  const clock = await begin($, on)
+  await $.turn.start({ text: 'go', turnId: 't-1' })
   const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
-  expect(await at(ui, 'x-context')).toBeDefined()
+  await ui.press({ key: 'x-context' })
+  expect(await at(ui, 'ctx-parts')).toBeDefined()
   await compact($)
-  expect(await at(ui, 'hdr-ctx')).toContain('ctx unknown')
-  expect(await at(ui, 'hdr-room')).toContain('compacts at 367k tokens')
-  expect(await at(ui, 'x-context')).toBeUndefined()
+  const isUnknown = async () => {
+    expect(await at(ui, 'hdr-ctx')).toContain('ctx unknown')
+    expect(await at(ui, 'hdr-room')).toContain('compacts at 367k tokens')
+    expect(await at(ui, 'x-context')).toBeUndefined()
+    expect(await at(ui, 'ctx-parts')).toBeUndefined()
+  }
+  await isUnknown()
+  // The engine may give the count from before for a moment, then none until the next answer.
+  await clock.advance(5 * SEC)
+  await isUnknown()
+  now = { categories: [] }
+  await clock.advance(5 * SEC)
+  await isUnknown()
+  now = { tokens: 40_000 }
+  await clock.advance(5 * SEC)
+  expect(await at(ui, 'hdr-ctx')).toMatch(/10%.*40k/)
   await ui.unmount()
 })
 
@@ -298,6 +403,54 @@ test('context: after /clear the compactions of the conversation before are not t
   await ui.unmount()
 })
 
+test('context: a compaction soon after /clear is one of the new conversation', ENGINE, async ($, on) => {
+  compacted(on)
+  let now: Now = { tokens: 360_000 }
+  usageIs(on, () => now)
+  const clock = await begin($, on)
+  now = { startedAt: START + 10 * SEC, tokens: 360_000 }
+  // An idle session reads its figures every 30 seconds: nobody has seen the new start yet.
+  await clock.advance(20 * SEC)
+  await compact($)
+  const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+  expect(await at(ui, 'hdr-cmp')).toContain('160k→20k')
+  await ui.unmount()
+})
+
+// The colors of the terminal, by name in its palette: calm, then a warning, then bad.
+const [CALM, WARN, BAD] = ['#5fd38d', '#f5c542', '#ff6b6b']
+const colorOf = async (ui: Drawing, key: string | undefined, text: RegExp) => {
+  const [n] = (await all(ui)).filter(x => key === undefined || x.props?.key === key)
+  return n && nodesOf(n).find(x => x.type === 'Text' && x.props?.color && text.test(textOf(x)))?.props?.color
+}
+test('context in the terminal: every color goes by what is left before it compacts', ENGINE, async ($, on) => {
+  let tokens = 60_000
+  usageIs(on, () => ({ tokens, raw: 150_000, threshold: 117_000 }))
+  const clock = await begin($, on)
+  await helper($)
+  // 40 % of the window and 51 % of what fits; 53 and 68; 67 and 85.
+  for (const [count, percent, color] of [[60_000, '40%', CALM], [80_000, '53%', WARN], [100_000, '67%', BAD]] as const) {
+    tokens = count
+    await clock.advance(31 * SEC)
+    const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+    expect(await colorOf(ui, 'hdr-ctx', /^━+$/)).toBe(color)
+    expect(await colorOf(ui, 'hdr-ctx', new RegExp(percent))).toBe(color)
+    expect((await colorOf(ui, 'hdr-room', /compacts/)) === BAD).toBe(color === BAD)
+    await ui.unmount()
+    const row = (await $.ui.mount(band('terminal'))) as unknown as Drawing
+    expect(await colorOf(row, undefined, color === BAD ? /^compacts in 17k$/ : /^▰+▱*$/)).toBe(color)
+    await row.unmount()
+  }
+})
+
+test('context in the terminal: a count at the very end of the window is on the bar', ENGINE, async ($, on) => {
+  usageIs(on, () => ({ tokens: 40_000, threshold: 400_000 }))
+  await begin($, on)
+  const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+  expect(await at(ui, 'hdr-ctx')).toMatch(/ ━{2}╍{18}┃ /)
+  await ui.unmount()
+})
+
 // The figure alone would mislead: two thirds of the window, and nearly at its end.
 for (const surface of ['terminal', 'desktop'] as const)
   test(`context in the band on ${surface}: near its end it says how much is left`, ENGINE, async ($, on) => {
@@ -308,6 +461,11 @@ for (const surface of ['terminal', 'desktop'] as const)
     const ui = (await $.ui.mount(band(surface))) as unknown as Drawing
     const text = async () => textOf((await ui.drawn()) as Node)
     expect(await text()).toContain('42%')
+    expect(await text()).not.toMatch(/compacts/i)
+    // 77 % of what fits is not its end yet.
+    tokens = 90_000
+    await clock.advance(5 * SEC)
+    expect(await text()).toContain('60%')
     expect(await text()).not.toMatch(/compacts/i)
     tokens = 100_000
     await clock.advance(5 * SEC)
@@ -352,6 +510,7 @@ test('context in the terminal: its key of the keyboard is no other Button\'s', E
   await ui.press({ key: 'x-context' })
   // The later of two would win, unseen.
   const hotkeys = (await all(ui)).map(n => n.props?.hotkey).filter(Boolean)
+  expect((await all(ui)).find(n => n.props?.key === 'x-context')?.props?.label).toBe('Close what fills the context')
   expect(hotkeys).toContain('c')
   expect(hotkeys).toContain('1')
   expect(new Set(hotkeys).size).toBe(hotkeys.length)

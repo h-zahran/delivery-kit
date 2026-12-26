@@ -200,6 +200,7 @@ const trimAgents = (list: AgentRun[]): AgentRun[] => {
 const sameUsage = (a: Usage, b: Usage): boolean =>
   a.startedAt === b.startedAt &&
   a.ctxPercent === b.ctxPercent &&
+  a.ctxTokens === b.ctxTokens &&
   sameCost(a.cost, b.cost) &&
   a.fiveHour === b.fiveHour &&
   a.sevenDay === b.sevenDay &&
@@ -207,47 +208,81 @@ const sameUsage = (a: Usage, b: Usage): boolean =>
   a.sevenReset === b.sevenReset &&
   JSON.stringify(a.room) === JSON.stringify(b.room)
 
+type Figures = Awaited<ReturnType<EngineInterface['session']['usage']>>
+
 /** What the context is measured against, or nothing where the engine does not say. */
-async function roomOf($: EngineInterface): Promise<ContextRoom | undefined> {
-  try {
-    const b = (await $.session.usage({ breakdown: 'summary' })).context.breakdown
-    if (!b || !(b.rawMaxTokens > 0)) return undefined
-    const { rawMaxTokens: window, isAutoCompactEnabled: isAuto, autoCompactThreshold: at = 0 } = b
-    return {
-      window,
-      isAuto,
-      // A count of nothing, or past the window, is none that it could compact at.
-      ...(isAuto && at > 0 && at <= window ? { compactsAt: at } : {}),
-      parts: b.categories
-        .filter(c => c.kind === 'used' && c.tokens > 0)
-        .map(({ name, tokens }) => ({ name, tokens }))
-        .sort((x, y) => y.tokens - x.tokens),
-    }
-  } catch {
-    return undefined
+function roomIn({ context: { breakdown: b } }: Figures): ContextRoom | undefined {
+  if (!b || !(b.rawMaxTokens > 0)) return undefined
+  const { rawMaxTokens: window, isAutoCompactEnabled: isAuto, autoCompactThreshold: at = 0 } = b
+  return {
+    window,
+    isAuto,
+    // A count of nothing, or past the window, is none that it could compact at.
+    ...(isAuto && at > 0 && at <= window ? { compactsAt: at } : {}),
+    parts: b.categories
+      .filter(c => c.kind === 'used' && c.tokens > 0)
+      .map(({ name, tokens }) => ({ name, tokens }))
+      .sort((x, y) => y.tokens - x.tokens),
   }
 }
 
-// That answer takes the engine up to 70 ms where many tools are connected, the plain
-// one a tenth of it. So it is kept for half a minute, or until it cannot hold any more:
-// another conversation, another model's window, or the first answer after none, which
-// brings the account's own count (measured: 967k before it, 367k after).
+// The figures with the breakdown take the engine up to 70 ms where many tools are
+// connected, the plain ones a tenth of it. So what the breakdown said is kept for half a
+// minute, or until it cannot hold any more: a new turn, which may be another model's;
+// another conversation or window; the first answer after none, which brings the account's
+// own count (measured: 967k before it, 367k after); a fill that leapt.
 const ROOM_MS = 30_000
-let roomAsked: { key: string; at: number; room: Promise<ContextRoom | undefined> } | undefined
+let kept: { of: string; at: number; tokens: number; room?: ContextRoom } | undefined
+const kindOf = ({ startedAt, context: { window, tokens } }: Figures): string => `${startedAt} ${window} ${tokens === undefined}`
 
-// Reads overlap (a beat, a turn's end, a compaction), and only the newest may write:
-// an older one that ends after it would put its old figures back.
-let lastRead = 0
-
-async function refreshUsage($: EngineInterface): Promise<void> {
-  const mine = ++lastRead
+/** The engine's figures of one moment, and what the context was last measured against. */
+async function figuresNow($: EngineInterface, at: number): Promise<{ u: Figures; room?: ContextRoom }> {
+  const u = await $.session.usage()
+  const leapt = kept && Math.abs((u.context.tokens ?? 0) - kept.tokens) > (kept.room?.window ?? u.context.window) / 20
+  if (kept?.of === kindOf(u) && at - kept.at < ROOM_MS && !leapt) return { u, room: kept.room }
+  let full: Figures | undefined
+  let room: ContextRoom | undefined
   try {
-    const u = await $.session.usage()
+    full = await $.session.usage({ breakdown: 'summary' })
+    room = roomIn(full)
+  } catch {
+    // The plain figures do without it.
+  }
+  // It holds the plain ones too: taken from it, all are of one moment.
+  const now = full ?? u
+  kept = { of: kindOf(now), at, tokens: now.context.tokens ?? 0, room }
+  return { u: now, room }
+}
+
+/** Nobody knows how full the context is; what it is measured against stays known. */
+const emptied = (u: Usage): Usage => ({ ...u, ctxPercent: undefined, ctxTokens: undefined, room: u.room && { ...u.room, parts: [] } })
+
+// The fill a compaction took away. The engine gives it until the new messages are in.
+let gone: number | undefined
+
+// One read at a time, or an older one that ends last would put its figures back. Who
+// asks meanwhile shares the next one: it begins after they asked.
+let reading: Promise<void> | undefined
+let queued: Promise<void> | undefined
+
+function refreshUsage($: EngineInterface): Promise<void> {
+  if (reading) {
+    queued ??= reading.then(() => {
+      queued = undefined
+      return refreshUsage($)
+    })
+    return queued
+  }
+  reading = readUsage($).finally(() => {
+    reading = undefined
+  })
+  return reading
+}
+
+async function readUsage($: EngineInterface): Promise<void> {
+  try {
     const at = await $.clock.now()
-    const key = `${u.startedAt} ${u.context.window} ${u.context.tokens === undefined}`
-    if (roomAsked?.key !== key || at - roomAsked.at >= ROOM_MS) roomAsked = { key, at, room: roomOf($) }
-    const room = await roomAsked.room
-    if (mine !== lastRead) return
+    const { u, room } = await figuresNow($, at)
     const rate = (kind: string) => u.rateLimits.find(r => r.kind === kind)
     const next: Usage = {
       startedAt: u.startedAt,
@@ -268,14 +303,15 @@ async function refreshUsage($: EngineInterface): Promise<void> {
     const held = await read($, usage)
     if (held.startedAt !== 0 && held.startedAt !== next.startedAt) {
       await update($, hist, dropCosts)
-      await update($, compactions, () => [])
+      await update($, compactions, list => list.filter(c => c.at >= next.startedAt))
     }
     // The read only skips a no-op write; the write folds into what is there by then.
     const prev = await read($, hist)
     if (pushSample(prev, sample) !== prev) await update($, hist, cur => pushSample(cur, sample))
     // Write only a change: each write redraws the pane and the band.
-    if (sameUsage(held, next) && held.ctxTokens === next.ctxTokens) return
-    await update($, usage, () => next)
+    if (next.ctxTokens !== gone) gone = undefined
+    const told = () => (gone === undefined ? next : emptied(next))
+    if (!sameUsage(held, told())) await update($, usage, told)
   } catch {
     // No figures yet: keep the last ones.
   }
@@ -872,6 +908,7 @@ export const register: Register = (on, options) => {
 
   on('turn.start', async ($, e, next) => {
     const at = await $.clock.now()
+    kept = undefined
     await update($, main, m => ({
       ...m,
       isBusy: true,
@@ -1214,10 +1251,10 @@ export const register: Register = (on, options) => {
     await refreshUsage($)
     // The engine still gives the fill from before here, and drops it once the new
     // messages are in: until the next answer nobody knows how full the context is.
-    // A read on its way would bring it back.
-    lastRead++
-    roomAsked = undefined
-    await safe(() => update($, usage, u => ({ ...u, ctxPercent: undefined, ctxTokens: undefined, room: u.room && { ...u.room, parts: [] } })))
+    await safe(async () => {
+      gone = (await read($, usage)).ctxTokens
+      await update($, usage, emptied)
+    })
     return result
   }).catch(($, e, next) => next(e))
 
@@ -1700,7 +1737,9 @@ export const register: Register = (on, options) => {
       subRow(
         'hdr-room',
         <Text color={(ctx.fill ?? 0) >= TIRED_PCT ? C.bad : C.muted}>{roomText(ctx) || 'what fills it'}</Text>,
-        ctx.parts.length > 0 && fixed('hdr-room-x', <Button key="x-context" label={isCtxOpen ? '▾' : '▸'} plain hotkey="c" onPress={() => toggleSection('context')} />),
+        ctx.parts.length > 0 && fixed('hdr-room-x', <Button key="x-context" label={`${isCtxOpen ? 'Close' : 'Open'} what fills the context`} plain hotkey="c" onPress={() => toggleSection('context')}>
+            <Text>{isCtxOpen ? '▾' : '▸'}</Text>
+          </Button>),
       )
     const partRows = isCtxOpen && (
       <Box key="ctx-parts" flexDirection="column">

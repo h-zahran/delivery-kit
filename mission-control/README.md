@@ -165,8 +165,8 @@ size of its own, and shows no zero for a figure nobody gave it.
   place of the percentage.
 - **What fills it** opens with a press, in the terminal also with `c` while the
   pane has the keyboard: the messages, the system prompt, tools, skills and the
-  rest, the largest first. Each part is an estimate of Claude Code's, so together
-  they may differ a little from the total.
+  rest, the largest first. Each part is an estimate of Claude Code's, and may be half
+  a minute old, so together they can differ from the total.
 - Where Claude Code says nothing of all this, there is no mark, and the
   percentage is of the model's whole window. So it is for a helper, always: when
   a helper compacts, Claude Code does not say.
