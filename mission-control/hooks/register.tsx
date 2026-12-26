@@ -6,11 +6,12 @@ import type { AgentRun, Ask, Compaction, FileTouch, Held, MainLoop, PipeRun, Run
 import { costFrom, fmtCost, sameCost } from './cost'
 import type { Cost } from './cost'
 import { costSpark, dropCosts, fmtEta, pushSample } from './forecast'
+import { desktopBand } from './desktop-band'
 import { desktopPane } from './desktop-pane'
 import { applyStep, parseStep, stepToolArgs, stepToolFullName, withHint } from './progress'
 import { batchesOf, receipt, timeline } from './summary'
 import { addAsk, applyAskCall, ASK_TOOL_FULL, askToolArgs, composeContext, composePlanLine, composePlanRule, composeSection, fromPerson, markAnswered, parseAskCall, shownAsk, takeBack } from './asks'
-import { cellsOf, planParts, wrapWords } from './fit'
+import { cellsOf, cutCells, planParts, wrapWords } from './fit'
 import { roleOf, sayOf, shadeOf } from './roles'
 import type { PlanTone } from './fit'
 import { isLongTurn, isNeedsYou, platformOf, playersFor, SOUND_ASSETS } from './chime'
@@ -24,7 +25,7 @@ import { callLabel, cleanName, fromPlugin, pluginOf, skillRun } from './plugins'
 import { CARD_BYTES, CARD_PATH, parseCard } from './cards'
 import { arcs, commentLine, commentRequest, msgOf, pushMsg, pushTalk, turnDigest } from './talk'
 import type { Digest } from './talk'
-import { askedBy, asksOf, crewOf, helperOf, HIDDEN_TOOLS, lastBatchOf, limitsOf, mainStateOf, mainTrackOf, modelText, needText, paneOf, pipeAge, pipeRow, shownNow, stateOf } from './selectors'
+import { askedBy, bandOf, helperOf, HIDDEN_TOOLS, lateText, mainTrackOf, modelText, needLine, needsOf, needText, paneOf, pipeAge, pipeRow, shownNow, stateOf } from './selectors'
 import type { Limit, PipeTone } from './selectors'
 import { activityRows, kindCounts, squares } from './timeline'
 
@@ -50,6 +51,7 @@ const view = atom({ plugin: 'mission-control', key: 'view' } as const, {
 })
 const tick = atom({ plugin: 'mission-control', key: 'tick' } as const, 0)
 const seq = atom({ plugin: 'mission-control', key: 'seq' } as const, 0)
+// How many wait for you while the engine says that the session waits; else 0.
 const waitN = atom({ plugin: 'mission-control', key: 'waitN' } as const, 0)
 const hist = atom({ plugin: 'mission-control', key: 'hist' } as const, [])
 const compactions = atom({ plugin: 'mission-control', key: 'compactions' } as const, [])
@@ -83,6 +85,8 @@ const KEEP_AGENTS = 60
 const IDLE_USAGE_BEATS = 30
 // The robot column: 7 cells of robot and a gap of 2.
 const ROBOT_W = 9
+// Cells the band keeps for the name of who needs you.
+const NEED_NAME = 24
 
 // --- palette: status is ok/warn/bad only, identity is agent colors only,
 // money is money only, time and pace are pace only; the rest is grey
@@ -694,7 +698,8 @@ export const register: Register = (on, options) => {
           return
         }
         const now = await $.clock.now()
-        const w = list.filter(a => stateOf(a, now) === 'wait').length + (mainStateOf(m, now) === 'wait' ? 1 : 0)
+        // The band's count: nothing but the waits the engine itself tells of (endAnswered).
+        const w = told.size ? needsOf(m, list, now).length : 0
         if (w !== lastWaitN) {
           await update($, waitN, () => w)
           lastWaitN = w
@@ -2505,25 +2510,32 @@ export const register: Register = (on, options) => {
     const v: View = await read($, view)
     if (e.props.hasSurvey || list.length === 0 || v.isBandHidden) return next(e)
 
+    const now = await $.clock.now()
+    const u: Usage = await read($, usage)
+    // Written by the clock only when it changes: the band never redraws per tick.
+    const isTold = (await read($, waitN)) > 0
+    const mm = await read($, main)
+    const band = bandOf({ main: mm, agents: list, asks: await read($, asks), usage: u, samples: await read($, hist), isTold }, now)
+    const open = () => void togglePane($).catch(() => undefined)
+    const hide = () => void update($, view, prev => ({ ...prev, isBandHidden: true })).catch(() => undefined)
+    if (e.surface === 'desktop')
+      return desktopBand($.ui.resolve(e), { band, main: mm, usage: u, bodyColumns: e.props.bodyColumns || 80, now }, { open, hide })
+
     const els = $.ui.resolve(e)
     const { Box, Text, Button } = els
     const Client = 'Client' in els ? els.Client : undefined
-    const now = await $.clock.now()
-    const u: Usage = await read($, usage)
-    const samples = await read($, hist)
-    const { states, done, failed, lead, isOn } = crewOf(list, now)
-    // Written by the clock only when it changes: the band never redraws per tick.
-    const waiting = await read($, waitN)
-    const mm = await read($, main)
-    const late = asksOf(await read($, asks), mm, list).late.length
-    const lateText = late ? `  ! ${late} request${late === 1 ? '' : 's'} open` : ''
-    const { burn, isSpending, fiveHour } = limitsOf(u, samples, now)
-    const last = lastBatchOf(batchesOf(list, now), true)
+    const { crew, needs, last } = band
+    const { states, done, failed, lead } = crew
+    const { burn, isSpending, fiveHour } = band.limits
+    const isAsked = needs.length > 0
+    // A long name gives way, so what is asked stays in sight.
+    const asked = isAsked ? `! ${needLine(needs.map(n => ({ ...n, name: cellsOf(n.name) > NEED_NAME ? `${cutCells(n.name, NEED_NAME - 1)}…` : n.name })))}` : ''
+    const late = band.late ? `  ! ${lateText(band.late)}` : ''
 
     // A held or resting helper is neither working nor done.
-    const crew = crewWords(states)
-    const face = waiting ? '◕o◕' : lead ? '◉‿◉' : crew ? '˘_˘' : failed && !done ? 'x_x' : '^‿^'
-    const status = crew || 'all done'
+    const face = isAsked ? '◕o◕' : lead ? '◉‿◉' : states.length ? '˘_˘' : failed && !done ? 'x_x' : '^‿^'
+    const status = isAsked ? band.others : band.status
+    const statusColor = states.length ? (lead ? C.run : C.muted) : band.status === 'all done' ? C.ok : C.muted
     const counts = `✓${done}${failed ? ` ✗${failed}` : ''}`
     // The band has no room to say "unknown": a figure nobody has is left out.
     const money = u.cost ? `${fmtCost(u.cost)}${burn && isSpending ? ` · ${fmtCost(burn)}/h` : ''}` : ''
@@ -2545,7 +2557,7 @@ export const register: Register = (on, options) => {
           </Text>
         ),
       })
-    if (isOn && fiveHour?.outMs !== undefined)
+    if (crew.isOn && fiveHour?.outMs !== undefined)
       parts.push({
         key: 'five',
         text: `  │  5h ${Math.round(fiveHour.percent)}% · out in ${fmtEta(fiveHour.outMs)}`,
@@ -2559,8 +2571,7 @@ export const register: Register = (on, options) => {
         ),
       })
     const lastPar = last?.parallelism === undefined ? '' : `${last.parallelism.toFixed(1)}×`
-    // While work is on its way, the batch has not ended.
-    if (!isOn && last)
+    if (last)
       parts.push({
         key: 'batch',
         text: `  │  last batch ${lastPar}${lastPar ? ' · ' : ''}${fmtTime(last.wallMs)}`,
@@ -2579,13 +2590,14 @@ export const register: Register = (on, options) => {
           </Text>
         ),
       })
-    const fixedText = `◆ ${face} ${status}${waiting ? `  ! ${waiting} needs you` : ''}${lateText}  ${counts}${money ? `  │  ${money}` : ''}`
+    const fixed = cellsOf(`◆ ${face} ${[asked, status].filter(Boolean).join('  ')}${late}  ${counts}${money ? `  │  ${money}` : ''}`)
+    // The spinner takes 2 cells, the two buttons 10.
     const room = (e.props.bodyColumns || 80) - 12
     // Drop the ctx bar first, then the forecast or batch, then the counts.
     let kept = [...parts]
-    const width = () => fixedText.length + kept.reduce((n, p) => n + p.text.length, 0)
+    const width = () => fixed + kept.reduce((n, p) => n + cellsOf(p.text), 0)
     while (kept.length && width() > room) kept = kept.slice(1)
-    const showCounts = fixedText.length <= room
+    const showCounts = fixed <= room
 
     return (
       <Box flexDirection="row">
@@ -2597,18 +2609,19 @@ export const register: Register = (on, options) => {
         <Box flexGrow={1} flexShrink={1}>
           <Text wrap="truncate-end">
             <Text color={C.brand}>◆ </Text>
-            <Text color={waiting ? C.warn : (lead?.color ?? C.ok)}>{face} </Text>
-            <Text bold color={lead ? C.run : crew ? C.muted : C.ok}>
-              {status}
-            </Text>
-            {waiting > 0 && (
+            <Text color={isAsked ? C.warn : (lead?.color ?? C.ok)}>{face} </Text>
+            {isAsked && (
               <Text bold color={C.warn}>
-                {'  '}! {waiting} need{waiting === 1 ? 's' : ''} you
+                {asked}
+                {status ? '  ' : ''}
               </Text>
             )}
-            {late > 0 && (
+            <Text bold={!isAsked} color={statusColor}>
+              {status}
+            </Text>
+            {late && (
               <Text bold color={C.warn}>
-                {lateText}
+                {late}
               </Text>
             )}
             {showCounts && (
@@ -2624,15 +2637,9 @@ export const register: Register = (on, options) => {
         </Box>
         <Box flexShrink={0} flexDirection="row">
           <Text> </Text>
-          <Button key="mc-open" label="open" plain hotkey="o" onPress={() => void togglePane($).catch(() => undefined)} />
+          <Button key="mc-open" label="open" plain hotkey="o" onPress={open} />
           <Text> </Text>
-          <Button
-            key="mc-hide"
-            label="✕"
-            plain
-            role="dismiss"
-            onPress={() => void update($, view, prev => ({ ...prev, isBandHidden: true })).catch(() => undefined)}
-          />
+          <Button key="mc-hide" label="✕" plain role="dismiss" onPress={hide} />
         </Box>
       </Box>
     )

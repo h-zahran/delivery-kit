@@ -357,7 +357,7 @@ export const BASELINE: Record<string, readonly string[]> = {
     " {#5a5f73 wrap=truncate-end|╰──────────────────────────────────────────╯}",
   ],
   "band over": [
-    "[row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#b48cff|◆ }{#5fd38d|^‿^ }{bold #5fd38d|all done}{#5fd38d|  ✓3}{#ff6b6b| ✗1}{#4a4f63|  │  }{#737a94|last batch }{bold #5fd38d|3.9×}{#737a94| · 0:48}}][flexShrink=0 row| [Button* key=mc-open label=open hotkey=o plain|] [Button* key=mc-hide label=✕ plain role=dismiss|]]]",
+    "[row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#b48cff|◆ }{#5fd38d|^‿^ }{bold #737a94|helpers ended}{#5fd38d|  ✓3}{#ff6b6b| ✗1}{#4a4f63|  │  }{#737a94|last batch }{bold #5fd38d|3.9×}{#737a94| · 0:48}}][flexShrink=0 row| [Button* key=mc-open label=open hotkey=o plain|] [Button* key=mc-hide label=✕ plain role=dismiss|]]]",
   ],
   "band 100": [
     "Box row",
@@ -656,7 +656,7 @@ export const BASELINE: Record<string, readonly string[]> = {
     " {#f5c542 wrap=truncate-end|╰──────────────────────────────────────────╯}",
   ],
   "late: band": [
-    "[row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#b48cff|◆ }{#5fd38d|^‿^ }{bold #5fd38d|all done}{bold #f5c542|  ! 6 requests open}{#5fd38d|  ✓1}}][flexShrink=0 row| [Button* key=mc-open label=open hotkey=o plain|] [Button* key=mc-hide label=✕ plain role=dismiss|]]]",
+    "[row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#b48cff|◆ }{#5fd38d|^‿^ }{bold #737a94|helpers ended}{bold #f5c542|  ! 6 requests open}{#5fd38d|  ✓1}}][flexShrink=0 row| [Button* key=mc-open label=open hotkey=o plain|] [Button* key=mc-hide label=✕ plain role=dismiss|]]]",
   ],
   "limits: hdr": [
     "Box column",
@@ -994,7 +994,7 @@ export const BASELINE: Record<string, readonly string[]> = {
     " {#5a5f73 wrap=truncate-end|╰──────────────────────────────────────────╯}",
   ],
   "one by one: band": [
-    "[row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#b48cff|◆ }{#5fd38d|^‿^ }{bold #5fd38d|all done}{bold #f5c542|  ! 1 request open}{#5fd38d|  ✓2}{#4a4f63|  │  }{#737a94|last batch }{bold #5fd38d|0.8×}{#737a94| · 2:10}}][flexShrink=0 row| [Button* key=mc-open label=open hotkey=o plain|] [Button* key=mc-hide label=✕ plain role=dismiss|]]]",
+    "[row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#b48cff|◆ }{#5fd38d|^‿^ }{bold #737a94|helpers ended}{bold #f5c542|  ! 1 request open}{#5fd38d|  ✓2}{#4a4f63|  │  }{#737a94|last batch }{bold #5fd38d|0.8×}{#737a94| · 2:10}}][flexShrink=0 row| [Button* key=mc-open label=open hotkey=o plain|] [Button* key=mc-hide label=✕ plain role=dismiss|]]]",
   ],
   "one rests: band": [
     "[row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#b48cff|◆ }{#5fd38d|˘_˘ }{bold #737a94|1 idle}{bold #f5c542|  ! 1 request open}{#5fd38d|  ✓1}{#4a4f63|  │  }{#737a94|last batch }{bold #5fd38d|0.8×}{#737a94| · 2:10}}][flexShrink=0 row| [Button* key=mc-open label=open hotkey=o plain|] [Button* key=mc-hide label=✕ plain role=dismiss|]]]",
@@ -1034,11 +1034,11 @@ export const BASELINE: Record<string, readonly string[]> = {
     "  Client key=mc-spin module=hooks/robot-clip.ts width=1 height=1",
     "   Box column",
     "    {#4fd6e8|⠋}",
-    " [flexGrow=1 flexShrink=1|{wrap=truncate-end|{#b48cff|◆ }{#f5c542|◕o◕ }{bold #4fd6e8|1 working}{bold #f5c542|  ! 2 need you}{#5fd38d|  ✓0}}]",
+    " [flexGrow=1 flexShrink=1|{wrap=truncate-end|{#b48cff|◆ }{#ff9f43|◉‿◉ }{bold #4fd6e8|1 working}{#5fd38d|  ✓0}}]",
     " [flexShrink=0 row| [Button* key=mc-open label=open hotkey=o plain|] [Button* key=mc-hide label=✕ plain role=dismiss|]]",
   ],
   "main needs an OK: band": [
-    "[row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#b48cff|◆ }{#f5c542|◕o◕ }{bold #5fd38d|all done}{bold #f5c542|  ! 1 needs you}{#5fd38d|  ✓1}}][flexShrink=0 row| [Button* key=mc-open label=open hotkey=o plain|] [Button* key=mc-hide label=✕ plain role=dismiss|]]]",
+    "[row|[flexGrow=1 flexShrink=1|{wrap=truncate-end|{#b48cff|◆ }{#5fd38d|^‿^ }{bold #737a94|helpers ended}{#5fd38d|  ✓1}}][flexShrink=0 row| [Button* key=mc-open label=open hotkey=o plain|] [Button* key=mc-hide label=✕ plain role=dismiss|]]]",
   ],
   "young: hdr": [
     "Box column",

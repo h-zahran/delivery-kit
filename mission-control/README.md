@@ -83,6 +83,12 @@ The line of MAIN and the band above the prompt count them by the same words.
   after you answer. In the terminal, and with Claude Code 2.1.311, they stay
   until the tool ends: there nothing tells the mod for certain that you answered.
 
+The band names who needs you only where it can stop as soon as you answer: in
+the desktop app, with a Claude Code that says so (2.1.358 does, 2.1.311 does
+not). In the terminal the question takes the band's place, so there is nothing
+to add. The band says `all done` when nothing is left. While the main loop still
+works, or a helper failed, or a request is still open, it says `helpers ended`.
+
 `waiting`, `not started` and `idle` are what Claude Code's own list says. The
 mod looks at the list when a helper's turn ends, and every five seconds. A
 helper that wakes keeps its robot, its tool log and its cost; its timer starts
@@ -175,11 +181,11 @@ are on by default.
 
 ## Motion
 
-The robots and the band's small spinner move. If you asked for less motion,
-they stand still: each robot holds one clear pose, and still changes it when
+In the terminal the robots and the band's small spinner move. In the desktop app
+both the pane and the band stand still. If you asked for less motion, all of it
+stands still: each robot holds one clear pose, and still changes it when
 its helper waits, finishes or fails. The mod follows the **Reduce motion**
 setting in Claude Code's `/config` or, where that is unset, your computer's.
-In the desktop app it follows the app's own motion setting, or your system's.
 
 - Claude Code 2.1.311 does not tell the mod about this choice, so there the
   robots keep moving. 2.1.358 does.

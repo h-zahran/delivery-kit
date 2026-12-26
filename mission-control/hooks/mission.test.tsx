@@ -27,7 +27,7 @@ const PANE = {
 const BAND = {
   plugin: 'mission-control',
   component: 'AbovePrompt',
-  props: { hasSurvey: false, isWorking: true, maxRows: 4, bodyColumns: 100, scroll: { offset: 0, bodyRows: 4 }, view: {} },
+  props: { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 4, bodyColumns: 100, scroll: { offset: 0, bodyRows: 4 }, view: {} },
 } as const
 
 // Calls a subagent's loop makes carry its id.
@@ -87,7 +87,7 @@ test('the pane shows main, a finished helper with its answer and tools, and the 
   }
   for (const surface of ['terminal', 'desktop'] as const) {
     const band = await $.ui.mount({ ...BAND, surface })
-    expect(await band.find({ text: /all done/ })).toBeDefined()
+    expect(await band.find({ text: /all done/i })).toBeDefined()
     expect(await band.find({ key: 'mc-open' })).toBeDefined()
     await band.unmount()
   }
@@ -192,20 +192,41 @@ test('/mission-band brings back a band the person closed', ENGINE, async ($, on)
   on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'ag-1' }))
   await $.agent.spawn(spawnArgs('look around'))
 
-  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await band.press({ key: 'mc-hide' })
-  await band.unmount()
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const band = await $.ui.mount({ ...BAND, surface })
+    await band.press({ key: 'mc-hide' })
+    await band.unmount()
 
-  // Closed stays closed, even when a new helper starts.
-  await $.agent.spawn(spawnArgs('look again'))
-  const hidden = await $.ui.mount({ ...BAND, surface: 'terminal' }).catch(() => undefined)
-  expect(await hidden?.find({ key: 'mc-open' })).toBeUndefined()
-  await hidden?.unmount()
+    // Closed stays closed, even when a new helper starts.
+    await $.agent.spawn(spawnArgs('look again'))
+    const hidden = await $.ui.mount({ ...BAND, surface }).catch(() => undefined)
+    expect(await hidden?.find({ key: 'mc-open' })).toBeUndefined()
+    await hidden?.unmount()
 
-  await $.command.run({ command: 'mission-band', args: '' } as unknown as Args<'command.run'>)
-  const again = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await again.find({ key: 'mc-open' })).toBeDefined()
-  await again.unmount()
+    await $.command.run({ command: 'mission-band', args: '' } as unknown as Args<'command.run'>)
+    const again = await $.ui.mount({ ...BAND, surface })
+    expect(await again.find({ key: 'mc-open' })).toBeDefined()
+    await again.unmount()
+  }
+})
+
+test('a press of Open on the band opens the pane', ENGINE, async ($, on) => {
+  mock.clock(on)
+  on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'ag-1' }))
+  on('ui.panes', () => ({ value: [] }))
+  let opened = 0
+  on('ui.open', () => {
+    opened++
+    return { value: { isPlaced: true } } as never
+  })
+  await $.agent.spawn(spawnArgs('look around'))
+  for (const [i, surface] of (['terminal', 'desktop'] as const).entries()) {
+    const band = await $.ui.mount({ ...BAND, surface })
+    await band.press({ key: 'mc-open' })
+    expect(opened).toBe(i + 1)
+    expect(await band.find({ key: 'mc-open' })).toBeDefined()
+    await band.unmount()
+  }
 })
 
 test('a pane drawn over state an older version wrote does not break', ENGINE, async ($, on) => {

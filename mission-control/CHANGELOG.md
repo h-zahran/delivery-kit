@@ -15,6 +15,27 @@ All notable changes to the `mission-control` plugin.
   never counts as someone who needs you: the pipeline writes down that an answer
   is missing before it asks, and may answer by itself. It is there only when the
   run left a card, which `pipeline` 1.13.3 and older do not.
+- **A band of its own in the desktop app.** One row above the message box, in the
+  app's own type and colors: a robot, what the helpers do, what failed and what is
+  done, then the limit, the cost and the context, as far as there is room. When a
+  helper or the main loop asks for you, the row says who and for what: `needs you`,
+  `OK for Bash`. It keeps one height in every state. Its robot stands still, and
+  the small spinner is gone from there.
+
+### Changed
+
+- **The band says `all done` only when nothing is left.** While the main loop still
+  works, or a helper failed, or a request is still open, it says `helpers ended`.
+
+### Fixed
+
+- **The band no longer says `needs you` after you answered.** In the terminal a
+  question takes the band's place, so its `needs you` was seen only after the
+  answer, for as long as the approved command ran. The terminal's band now tells of
+  no wait, and other surfaces tell of one only while Claude Code says that the
+  session waits. The pane is as it was.
+- A name with wide letters, Chinese or Japanese for example, no longer makes the
+  band think that it has more room than it has.
 
 ## [0.10.0] - 2026-12-26
 

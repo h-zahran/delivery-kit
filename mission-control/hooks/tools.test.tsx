@@ -330,17 +330,20 @@ test('tools: an idle clock asks for no pane list and reads usage only every 30 s
   expect(panes).toBe(settled)
   expect(reads).toBe(settledReads + 1)
 
+  // The wait shows in the pane while it lasts, and goes with the turn it was in, though nothing runs then.
+  const needs = async () => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    const isShown = Boolean(await ui.find({ text: /NEEDS YOUR OK/ }))
+    await ui.unmount()
+    return isShown
+  }
   await $.agent.spawn({ tool_use_id: 'tu-1', prompt: 'fix', description: 'fix', subagentType: 'general-purpose' } as unknown as Args<'agent.spawn'>)
   await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'git push' }, agent_id: 'ag-1' } as never)
   await clock.advance(3000)
-  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await band.find({ text: /1 needs you/ })).toBeDefined()
-  await band.unmount()
+  expect(await needs()).toBe(true)
   await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 'ag-1', agentId: 'ag-1', reason: 'answer' })
   await clock.advance(1000)
-  const after = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await after.find({ text: /needs you/ })).toBeUndefined()
-  await after.unmount()
+  expect(await needs()).toBe(false)
 })
 
 function field(e: unknown, k: string): string {
