@@ -2,6 +2,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 import type { Args, On } from 'claude-code'
+import { isOpenIn } from './sections'
 
 const ENGINE = { timeoutMs: 15_000 }
 const PANE = {
@@ -178,6 +179,11 @@ test('sections: with a store that refuses, a press still opens, and no press fai
 })
 
 // --- Requests open by themselves
+
+test('sections: no other part opens by itself, as a close by hand would not hold there', async () => {
+  expect(isOpenIn([], 'asks', true)).toBe(true)
+  expect(isOpenIn([], 'finished', true)).toBe(false)
+})
 
 test('sections: Requests is open while a request is, and folds when the last one is answered', ENGINE, async ($, on) => {
   const k = await started($, on)
