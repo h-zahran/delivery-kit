@@ -154,8 +154,11 @@ the message box. In the terminal the key is `t`, while the pane has the keyboard
 You send it, and the answer comes in the chat, from the
 [team](../team/README.md) plugin.
 
-- **It never sends anything**, and it never changes what you wrote. When the box
-  is not empty, one blank included, it stays as it is and a toast says so.
+- **It never sends anything**, and it never takes away what you wrote. When there is
+  text in the box, one blank included, it adds nothing and a toast says so. When the
+  command is there already, it does nothing.
+- What you type at the moment of the press stays too: the command comes after it, and
+  a toast asks you to look before you send.
 - The mod looks at the box only when you press, and only to see whether it is
   empty. It keeps nothing of it.
 - When Claude Code does not say in time what the box holds, or does not take the
@@ -164,7 +167,7 @@ You send it, and the answer comes in the chat, from the
 
 The button is there when `.delivery-kit.json` names a team, in the folder where you
 started Claude Code, and the `team` plugin is on. So there is none when you started
-in a folder below it, or when that file is a link.
+in a folder below it, or when that file is a link or over 64 KB.
 
 ## Cost and context
 

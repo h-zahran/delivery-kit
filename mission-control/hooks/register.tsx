@@ -401,17 +401,16 @@ async function readTeam($: EngineInterface): Promise<boolean> {
   }
 }
 
-let isTeamRead = false
+// Not one at a time, as the card: a look that never ended would keep an old
+// Button. Each counts, unless one that began after it has already told.
+let looks = 0
+let told = 0
 async function refreshTeam($: EngineInterface): Promise<void> {
-  // One at a time, as the card.
-  if (isTeamRead) return
-  isTeamRead = true
-  try {
-    const next = await readTeam($)
-    if ((await read($, team)) !== next) await update($, team, () => next)
-  } finally {
-    isTeamRead = false
-  }
+  const own = ++looks
+  const next = await readTeam($)
+  if (own < told) return
+  told = own
+  if ((await read($, team)) !== next) await update($, team, () => next)
 }
 
 let isPutting = false

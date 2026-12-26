@@ -188,8 +188,8 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const first = await words($, surface)
     for (const part of ['061-login', 'no answer yet', 'phase 15 of 20', '5m ago', '2 questions wait for the next stop']) expect(first).toContain(part)
     expect(first.toLowerCase()).not.toContain('needs you')
-    await clock.advance(10 * MIN)
-    expect(await words($, surface)).toContain('15m ago')
+    await clock.advance(MIN)
+    expect(await words($, surface)).toContain('6m ago')
   })
 
   test(`card: one of another session is two quiet rows (${surface})`, ENGINE, async ($, on) => {
