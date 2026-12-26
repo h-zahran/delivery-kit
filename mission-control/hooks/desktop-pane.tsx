@@ -21,6 +21,7 @@ import { crewWords } from './held'
 import type { Shown } from './held'
 import type { State } from './robots'
 import { sayOf, TIRED_PCT } from './roles'
+import { isOpenIn } from './sections'
 import { helperOf, modelText, needText, partsText, pipeRow, roomText } from './selectors'
 import type { HelperView, Limit, PaneView, PipeTone, Plan } from './selectors'
 import { receipt } from './summary'
@@ -53,7 +54,8 @@ export type DesktopIn = {
 /** What a press does. None may throw. */
 export type Acts = {
   toggle: (id: string) => void
-  toggleSection: (id: string) => void
+  /** `isOpen`: how the part showed when it was pressed. */
+  toggleSection: (id: string, isOpen: boolean) => void
   showHelpers: () => void
   showFinished: () => void
   /** Puts `/team:status` in the message box, if that is empty. */
@@ -469,11 +471,11 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
 
   // --- a part that a press opens
 
-  const section = (id: string, title: string, meta: string, body: () => RenderChildren) => {
-    const isOpen = sections.includes(id)
+  const section = (id: string, title: string, meta: string, body: () => RenderChildren, isDue = false) => {
+    const isOpen = isOpenIn(sections, id, isDue)
     return (
       <Box key={`section-${id}`} flexDirection="column" gap="xs">
-        <Button key={`s-${id}`} label={`${isOpen ? 'Close' : 'Open'} ${title}: ${meta}`} plain onPress={() => acts.toggleSection(id)}>
+        <Button key={`s-${id}`} label={`${isOpen ? 'Close' : 'Open'} ${title}: ${meta}`} plain onPress={() => acts.toggleSection(id, isOpen)}>
           <Text>{isOpen ? '▾' : '▸'} </Text>
           <Text weight="medium">{title}</Text>
           <Text color="inactive"> {meta}</Text>
@@ -616,7 +618,7 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
             open.length > LINES_SHOWN ? small(`and ${open.length - LINES_SHOWN} older open`) : null,
             newestClosed ? askRow(newestClosed) : null,
             earlierClosed > 0 ? small(`and ${earlierClosed} closed before`) : null,
-          ])
+          ], open.length > 0)
         : null}
       {crew.finished.length
         ? section('finished', 'Finished', counted([[crew.done, 'done'], [crew.failed, 'failed']]), () => [

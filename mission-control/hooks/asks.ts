@@ -90,6 +90,24 @@ const words = (s: string): string[] =>
 // The wrapper Claude Code puts around pasted text; its lines are the request.
 const PASTE_TAG = /<\/?pasted_content[^>]*>/g
 
+// A note that the app put around the words, as the desktop app does when an MCP
+// server did not start: read by the model, written by no person. A tag that is
+// never closed is a word of theirs.
+const NOTE = '<system-reminder'
+const NOTE_END = '</system-reminder'
+function ownWords(text: string): string {
+  let own = ''
+  let at = 0
+  for (;;) {
+    const from = text.indexOf(NOTE, at)
+    const end = from < 0 ? -1 : text.indexOf(NOTE_END, from)
+    const to = end < 0 ? -1 : text.indexOf('>', end)
+    if (to < 0) return own + text.slice(at)
+    own += `${text.slice(at, from)}\n`
+    at = to + 1
+  }
+}
+
 /** An ask's text as shown: an old wrapper-only text reads "pasted text". */
 export const shownAsk = (text: string): string => text.replace(PASTE_TAG, '').trim() || 'pasted text'
 
@@ -98,7 +116,7 @@ export const shownAsk = (text: string): string => text.replace(PASTE_TAG, '').tr
  * the first one inside a fence only when nothing stands outside. Collapsed, ≤ 80 chars.
  */
 export function askText(text: string): string {
-  const lines = text
+  const lines = ownWords(text)
     .replace(PASTE_TAG, '\n')
     .split(/\r?\n/)
     .map(l => l.trim())
@@ -122,7 +140,7 @@ export function askText(text: string): string {
  * starts with a path (`/etc/hosts is wrong`) does, and is an ask.
  */
 export function isAskWorthy(text: string): boolean {
-  const t = (text ?? '').trim()
+  const t = ownWords(text ?? '').trim()
   if (!t || t.startsWith('<command-') || t.startsWith('<local-command')) return false
   if (!askText(t)) return false
   const w = words(t)

@@ -24,6 +24,7 @@ import type { Shown } from './held'
 import { callLabel, cleanName, fromPlugin, pluginOf, skillRun } from './plugins'
 import { CARD_BYTES, CARD_PATH, parseCard } from './cards'
 import { hasTeam, isTeamStatus, LATE_MS, TEAM_BYTES, TEAM_PATH, TEAM_SAYS, TEAM_STATUS } from './team'
+import { pressed } from './sections'
 import { arcs, commentLine, commentRequest, msgOf, pushMsg, pushTalk, turnDigest } from './talk'
 import type { Digest } from './talk'
 import { askedBy, bandOf, helperOf, HIDDEN_TOOLS, lateText, mainTrackOf, modelText, nearText, needLine, needsOf, needText, paneOf, partsText, pipeAge, pipeRow, roomText, shownNow, stateOf } from './selectors'
@@ -744,13 +745,10 @@ async function recallSections($: EngineInterface): Promise<void> {
   })
 }
 
-// Opens a folded part or closes it, and keeps that. A store that refuses loses only the keeping.
-async function toggleSection($: EngineInterface, id: string): Promise<void> {
+// Opens a folded part or closes it, by how it showed, and keeps that. A store that refuses loses only the keeping.
+async function toggleSection($: EngineInterface, id: string, isOpen: boolean): Promise<void> {
   await safe(async () => {
-    const { sections = [] } = await update($, view, v => {
-      const was = v.sections ?? leftOpen
-      return { ...v, sections: was.includes(id) ? was.filter(x => x !== id) : [...was, id] }
-    })
+    const { sections = [] } = await update($, view, v => ({ ...v, sections: pressed(v.sections ?? leftOpen, id, isOpen) }))
     leftOpen = sections
     keeping = keeping.then(() => safe(() => $.store.set('sections', sections)))
     await keeping
@@ -1614,7 +1612,7 @@ export const register: Register = (on, options) => {
         },
         {
           toggle,
-          toggleSection: id => void toggleSection($, id),
+          toggleSection: (id, isOpen) => void toggleSection($, id, isOpen),
           showHelpers: () => look(prev => ({ isHelpersAll: !prev.isHelpersAll })),
           showFinished: () => look(prev => ({ isDoneAll: !prev.isDoneAll })),
           teamStatus,
@@ -1857,7 +1855,7 @@ export const register: Register = (on, options) => {
       subRow(
         'hdr-room',
         <Text color={(ctx.fill ?? 0) >= TIRED_PCT ? C.bad : C.muted}>{roomWords || 'what fills it'}</Text>,
-        ctx.parts.length > 0 && fixed('hdr-room-x', <Button key="x-context" label={`${isCtxOpen ? 'Close' : 'Open'} what fills the context`} plain hotkey="c" onPress={() => void toggleSection($, 'context')}>
+        ctx.parts.length > 0 && fixed('hdr-room-x', <Button key="x-context" label={`${isCtxOpen ? 'Close' : 'Open'} what fills the context`} plain hotkey="c" onPress={() => void toggleSection($, 'context', isCtxOpen)}>
             <Text>{isCtxOpen ? '▾' : '▸'}</Text>
           </Button>),
       )

@@ -18,7 +18,7 @@ type Kept = { held: unknown; sets: unknown[]; isDown: boolean; isSilent: boolean
 
 const START = { cwd: '/w/app', source: 'startup', isInteractive: false } as unknown as Args<'session.start'>
 
-/** A session with one request and one finished helper, so that two parts are there to open. */
+/** A session with one answered request and one finished helper, so that two parts are there to open and none opens by itself. */
 async function started($: Engine, on: On, held?: unknown, isSilent = false): Promise<Kept> {
   const k: Kept = { held, sets: [], isDown: false, isSilent, views: [] }
   mock.clock(on)
@@ -51,9 +51,14 @@ async function started($: Engine, on: On, held?: unknown, isSilent = false): Pro
   await $.session.start(START)
   await $.agent.spawn({ tool_use_id: 'tu-1', prompt: 'look', description: 'look around', subagentType: 'general-purpose' } as unknown as Args<'agent.spawn'>)
   await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 'h1', agentId: 'ag-1', reason: 'answer' })
-  await $.prompt.submit({ text: 'mend the login page' } as unknown as Args<'prompt.submit'>)
+  await ask($, 'mend the login page')
+  await answer($, 'm1')
   return k
 }
+
+/** The person asks for something: a request is open until the turn that answers it ends. */
+const ask = ($: Engine, text: string) => $.prompt.submit({ text } as unknown as Args<'prompt.submit'>)
+const answer = ($: Engine, turnId: string) => $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
 
 /** Which of the two parts a freshly drawn pane shows open. */
 async function openIn($: Engine): Promise<string[]> {
@@ -170,4 +175,56 @@ test('sections: with a store that refuses, a press still opens, and no press fai
   // The next press writes them all.
   await press($, 'finished')
   expect(k.held).toEqual(['asks', 'finished'])
+})
+
+// --- Requests open by themselves
+
+test('sections: Requests is open while a request is, and folds when the last one is answered', ENGINE, async ($, on) => {
+  const k = await started($, on)
+  expect(await openIn($)).toEqual([])
+  await ask($, 'now the logout page')
+  expect(await openIn($)).toEqual(['asks'])
+  await answer($, 'm2')
+  expect(await openIn($)).toEqual([])
+  // Nobody pressed, so there is no choice to keep.
+  expect(k.sets).toEqual([])
+})
+
+test('sections: Requests closed by hand stays closed, for the next request and in the next session', ENGINE, async ($, on) => {
+  const k = await started($, on)
+  await ask($, 'now the logout page')
+  await press($, 'asks')
+  expect(await openIn($)).toEqual([])
+  await answer($, 'm2')
+  await ask($, 'and the settings page')
+  expect(await openIn($)).toEqual([])
+  expect(k.held).toEqual(['-asks'])
+})
+
+test('sections: a last session that closed Requests by hand keeps it closed in this one', ENGINE, async ($, on) => {
+  await started($, on, ['-asks', 'finished'])
+  await ask($, 'now the logout page')
+  expect(await openIn($)).toEqual(['finished'])
+})
+
+test('sections: Requests opened by hand stays open with no request left', ENGINE, async ($, on) => {
+  const k = await started($, on, ['-asks'])
+  await press($, 'asks')
+  expect(await openIn($)).toEqual(['asks'])
+  await ask($, 'now the logout page')
+  await answer($, 'm2')
+  expect(await openIn($)).toEqual(['asks'])
+  expect(k.held).toEqual(['asks'])
+})
+
+test('sections: a press does what its button says, though the request was answered since it was drawn', ENGINE, async ($, on) => {
+  const k = await started($, on)
+  await ask($, 'now the logout page')
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 's-asks' })
+  await answer($, 'm2')
+  expect(k.held).toEqual(['-asks'])
+  await pane.press({ key: 's-asks' })
+  expect(k.held).toEqual(['asks'])
+  await pane.unmount()
 })

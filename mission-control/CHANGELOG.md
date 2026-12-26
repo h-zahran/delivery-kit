@@ -10,6 +10,15 @@ All notable changes to the `mission-control` plugin.
   Activity, Files, Messages and Commentary, and what fills the context, which the
   terminal has too. Before, each new session and each `/clear` folded them again.
   They start folded for someone who never opened one.
+- **Requests is open while one of yours is**, in the desktop app, and folds when
+  none is left. Close it, and it stays closed, in your next sessions too, until you
+  open it.
+
+### Fixed
+
+- **A request goes by your own words.** When the desktop app put a note of its own
+  before them, as it does when an MCP server did not start, the request was named
+  `<system-reminder>`, and a mere "yes" became one.
 
 ## [0.11.0] - 2026-12-26
 
