@@ -54,9 +54,9 @@ export type Acts = {
 }
 
 // Below this many columns the small print goes; names and states stay.
-const NARROW = 44
+export const NARROW = 44
 // And below this, a pane at 200% zoom, the times and what main calls now.
-const TINY = 26
+export const TINY = 26
 const NEEDS_SHOWN = 3
 const HELPERS_SHOWN = 6
 const FINISHED_SHOWN = 5
@@ -66,7 +66,7 @@ const LINES_SHOWN = 8
 type Word = { text: string; color: string }
 
 /** The word for a state, the same on the row, the robot and the small form. */
-function wordOf(state: State, shown: Shown): Word {
+export function wordOf(state: State, shown: Shown): Word {
   if (state === 'wait') return { text: 'Needs you', color: 'warning' }
   if (shown === 'failed') return { text: 'Failed', color: 'error' }
   if (shown === 'done') return { text: 'Done', color: 'success' }
@@ -80,7 +80,7 @@ function wordOf(state: State, shown: Shown): Word {
 const RANK: Record<Shown, number> = { running: 1, waiting: 2, pending: 3, idle: 4, done: 5, failed: 5 }
 
 const PIPE_COLOR: Record<PipeTone, string> = { plain: 'text', ask: 'warning', bad: 'error' }
-const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
+export const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 const callText = (r: ToolRow): string => [shortTool(r.tool), callLabel(r)].filter(Boolean).join(' ')
 const failText = (r: ToolRow): string => `${shortTool(r.tool)} failed: ${r.error}`
 const levelColor = (percent: number): string => (percent >= 85 ? 'error' : percent >= 60 ? 'warning' : 'success')
@@ -90,7 +90,7 @@ const counted = (parts: readonly (readonly [number, string])[]): string => parts
 // Words that open in a right-to-left script. Without the word for it, a cell too
 // short for them cuts off their beginning and keeps their end.
 const RTL = /^[^\p{L}]*[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/u
-const reads = (text: string): { dir?: 'rtl' } => (RTL.test(text) ? { dir: 'rtl' } : {})
+export const reads = (text: string): { dir?: 'rtl' } => (RTL.test(text) ? { dir: 'rtl' } : {})
 
 /** The first `limit`, and an opened one that would fall behind them. */
 const shownOf = (list: readonly AgentRun[], limit: number, opened: string): AgentRun[] => list.filter((a, i) => i < limit || a.id === opened)

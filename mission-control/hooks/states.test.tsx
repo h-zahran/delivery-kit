@@ -153,8 +153,8 @@ async function drawn($: Engine, surface: (typeof SURFACES)[number] = 'terminal',
     return n ? textOf(n) : ''
   }
 }
-async function bandText($: Engine): Promise<string> {
-  const ui = await $.ui.mount(BAND)
+async function bandText($: Engine, surface: (typeof SURFACES)[number] = 'terminal'): Promise<string> {
+  const ui = await $.ui.mount({ ...BAND, surface })
   const all = textOf((await ui.drawn()) as Node)
   await ui.unmount()
   return all
@@ -540,6 +540,75 @@ test('states: in a terminal a wait ends with its call, whatever the session says
   state = ANSWERED
   await s.clock.advance(3_000)
   expect((await drawn($))('needs')).toContain('Main · OK for Bash')
+})
+
+// The band stands beside the app's own card, so it names a wait only while that
+// is sure: a wait that ends with its call would be told of long after your answer.
+test('states: the band says who needs you while the engine says so, and not after you answer', ENGINE, async ($, on) => {
+  let state = WAITS
+  if (isTold) on('session.info', () => ({ value: { transcriptPath: '', state } }) as never)
+  on('classic.PermissionRequest', () => ({}))
+  const s = await session($, on, false)
+  await $.turn.start({ text: 'go', turnId: 't-main' })
+  await s.spawn('ag-1')
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {}, agent_id: 'ag-1' } as never)
+  await s.clock.advance(3_000)
+  for (const surface of SURFACES) expect((await bandText($, surface)).includes('needs you')).toBe(isTold)
+  state = ANSWERED
+  await s.clock.advance(2_000)
+  for (const surface of SURFACES) {
+    const band = await bandText($, surface)
+    expect(band).not.toContain('needs you')
+    expect(band).toContain('1 working')
+    // Each surface has a drawing of its own.
+    expect(band.includes('◆')).toBe(surface === 'terminal')
+  }
+})
+
+// VS Code and the phone draw the band with characters, and there the engine does say it.
+test('states: a band of characters names who needs you first, then the others at work', ENGINE, async ($, on) => {
+  if (!isTold) return
+  on('session.info', () => ({ value: { transcriptPath: '', state: WAITS } }) as never)
+  on('classic.PermissionRequest', () => ({}))
+  const s = await session($, on, false)
+  await $.turn.start({ text: 'go', turnId: 't-main' })
+  await s.spawn('ag-1', { description: 'check every page of the guide against the app' })
+  await s.spawn('ag-2')
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {}, agent_id: 'ag-1' } as never)
+  await s.clock.advance(3_000)
+  // What is asked stays whole: the long name gives way.
+  expect((await bandText($)).replace(/\s+/g, ' ')).toContain('◆ ◕o◕ ! check every page of the… needs you · OK for Bash 1 working ✓0')
+})
+
+test('states: in a terminal the band tells of no wait: a dialog takes its place, and the call may run long after your answer', ENGINE, async ($, on) => {
+  if (isTold) on('session.info', () => ({ value: { transcriptPath: '', state: WAITS } }) as never)
+  on('classic.PermissionRequest', () => ({}))
+  const s = await session($, on)
+  await $.turn.start({ text: 'go', turnId: 't-main' })
+  await s.spawn('ag-1')
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {} } as never)
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {}, agent_id: 'ag-1' } as never)
+  await s.clock.advance(3_000)
+  const band = await bandText($)
+  expect(band).not.toContain('need')
+  expect(band).not.toContain('◕o◕')
+  expect(band).toContain('1 working')
+  // The pane, which a dialog does not cover, still tells of both.
+  expect((await drawn($))('needs')).toContain('+1')
+})
+
+test('states: a wait brings no band where no helper ran', ENGINE, async ($, on) => {
+  if (isTold) on('session.info', () => ({ value: { transcriptPath: '', state: WAITS } }) as never)
+  on('classic.PermissionRequest', () => ({}))
+  on('ui.render', { component: 'AbovePrompt' }, ($$, e) => {
+    const { Text } = $$.ui.resolve(e)
+    return <Text>the engine's own</Text>
+  })
+  const s = await session($, on, false)
+  await $.turn.start({ text: 'go', turnId: 't-main' })
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {} } as never)
+  await s.clock.advance(3_000)
+  for (const surface of SURFACES) expect(await bandText($, surface)).toBe("the engine's own")
 })
 
 test('states: a dialog that opens as another one is answered still waits for you', ENGINE, async ($, on) => {

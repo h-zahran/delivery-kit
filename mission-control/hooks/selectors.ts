@@ -7,8 +7,8 @@
 //
 // A hook hands in what it has read itself. An atom read in a drawing hook draws
 // that hook again at its every write, so nothing here asks for more than the
-// drawing needs: the band and the working row call the parts they show, and only
-// the pane, which reads everything, calls `paneOf`.
+// drawing needs: the working row calls the parts it shows, the band has `bandOf`,
+// and only the pane, which reads everything, calls `paneOf`.
 
 import type { AgentRun, Ask, FileTouch, Held, MainLoop, PipeRun, RunStatus, Sample, StepTrack, ToolRow, Usage } from '../types'
 
@@ -17,7 +17,7 @@ import { etaOf, etaPart, isTodoPlan } from './eta'
 import { shortNames } from './fit'
 import { burnPerHour, runOut } from './forecast'
 import { fmtAge, modelName, shortTool } from './format'
-import { isOpen, shownOf } from './held'
+import { crewWords, isOpen, shownOf } from './held'
 import type { Shown } from './held'
 import { bareName } from './plugins'
 import type { State } from './robots'
@@ -399,6 +399,60 @@ export function pipeOf(run: PipeRun | null, now: number): PipeView | undefined {
 
 /** The second of the two rows of a run that gets no card. The first has its name and its age. */
 export const pipeRow = (p: PipeView): string => [p.whose, p.now].filter(Boolean).join(' · ')
+
+// --- the band above the prompt
+
+export type BandView = {
+  crew: Crew
+  /** Who needs you, and only while the engine says that the session waits. */
+  needs: Need[]
+  /**
+   * What the line says of the helpers: the open ones by state, else `all done`
+   * where nothing is left, not even main's turn, else `helpers ended`.
+   */
+  status: string
+  /** The open helpers but those in `needs`, by state; '' when there is none. */
+  others: string
+  /** Requests main's turn left behind. */
+  late: number
+  limits: Limits
+  /** The last batch, once no work is on its way. */
+  last?: Batch
+}
+
+/**
+ * The band is drawn beside the question itself, or in its place: a wait it names
+ * after your answer is a false alarm for as long as the approved call runs. So
+ * it names one only while `isTold`: the engine says that the session waits.
+ */
+export function bandOf(s: { main: MainLoop; agents: readonly AgentRun[]; asks: readonly Ask[]; usage: Usage; samples: Sample[]; isTold: boolean }, now: number): BandView {
+  const crew = crewOf(s.agents, now)
+  const needs = s.isTold ? needsOf(s.main, s.agents, now) : []
+  const late = asksOf(s.asks, s.main, s.agents).late.length
+  const isAllDone = !s.main.isBusy && crew.failed === 0 && late === 0
+  return {
+    crew,
+    needs,
+    status: crewWords(crew.states) || (isAllDone ? 'all done' : 'helpers ended'),
+    others: crewWords(crew.states.filter((_, i) => !needs.some(n => n.owner === crew.open[i]?.id))),
+    late,
+    limits: limitsOf(s.usage, s.samples, now),
+    last: crew.isOn ? undefined : lastBatchOf(batchesOf(s.agents, now), true),
+  }
+}
+
+/**
+ * Who needs you, as one line. Two or more are a number alone: one of them may be
+ * answered already, and the engine does not say which.
+ */
+export function needLine(needs: readonly Need[]): string {
+  const [first] = needs
+  if (!first) return ''
+  return needs.length > 1 ? `${needs.length} need you` : `${first.name} needs you · ${needText(first.tool)}`
+}
+
+/** `2 requests open`: the ones left behind. */
+export const lateText = (n: number): string => (n ? `${n} request${n === 1 ? '' : 's'} open` : '')
 
 // --- the whole pane
 

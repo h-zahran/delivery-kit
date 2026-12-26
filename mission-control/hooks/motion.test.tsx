@@ -75,11 +75,11 @@ const play = async (ui: Moving, key: string, ms: number, ticks: number) => {
   return seen
 }
 
-// Each moving part, on each surface that draws one. The desktop's robots are
-// pictures that stand still (desktop-robot.test.ts).
+// Each moving part, on each surface that draws one. The desktop's robots, in the
+// pane and on the band, are pictures that stand still (desktop-robot.test.ts).
 const PARTS = [
   { what: 'a robot in the pane', site: PANE, key: 'r-ag-1-c', surfaces: ['terminal'] },
-  { what: "the band's spinner", site: BAND, key: 'mc-spin', surfaces: ['terminal', 'desktop'] },
+  { what: "the band's spinner", site: BAND, key: 'mc-spin', surfaces: ['terminal'] },
 ] as const
 
 for (const { what, site, key, surfaces } of PARTS) {
