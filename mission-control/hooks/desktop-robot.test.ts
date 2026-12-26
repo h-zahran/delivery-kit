@@ -94,7 +94,9 @@ test('robot: the moving picture stands still by itself on a system that asks for
   for (const face of MOVING) {
     const svg = robotSvg(face, MAIN_TINT, false, true)
     expect(svg).toContain('@media (prefers-reduced-motion:reduce)')
-    for (const [, name] of svg.matchAll(/class="(\w+)"/g)) expect(svg).toContain(`.${name}{visibility:`)
+    // What shows at rest is held in sight, and its moved twin out of it.
+    for (const [, name, rest] of svg.matchAll(/class="(\w+)"([^>]*)>/g))
+      expect(svg).toContain(`.${name}{visibility:${rest?.includes('visibility="hidden"') ? 'hidden' : 'inherit'}!important}`)
     const open: string[] = []
     for (const tag of svg.match(/<[^>]*>/g) ?? []) {
       if (tag === '</g>') open.pop()

@@ -187,9 +187,11 @@ are on by default.
 ## Motion
 
 In the terminal every robot moves, and so do the band's small spinner and the
-dot beside a running time. In the desktop app one robot of the pane moves: who
-has waited for you longest, else the main loop while it works, else the first
-helper at work. The others, the band and a minimized pane stand still.
+dot beside a running time. In the desktop app one robot of the pane moves. Of the
+robots in sight it is the one that has waited for you longest, else the main loop
+while it works, else the first helper at work. The others, the band and a
+minimized pane stand still. In VS Code and on mobile the robots go with the
+pane's clock.
 
 There is one switch of the mod's own, and it follows yours:
 
@@ -198,9 +200,9 @@ There is one switch of the mod's own, and it follows yours:
 - If you asked for less motion, all of it stands still, whatever that switch
   says: each robot holds one clear pose, and still changes it when its helper
   waits, finishes or fails. The mod follows the **Reduce motion** setting in
-  Claude Code's `/config` or, where that is unset, your computer's. In the
-  desktop app it follows the app's own setting too. A change of the one in
-  `/config` can take half a minute to show.
+  Claude Code's `/config` everywhere; a change of it can take half a minute to
+  show. In the terminal and the desktop app it also follows what they say of your
+  computer's setting, or of the app's own. VS Code and mobile say nothing of it.
 - In the desktop app the robot also rests while the window is not the one you use.
 
 Claude Code 2.1.311 tells the mod of its own **Reduce motion** setting and of no

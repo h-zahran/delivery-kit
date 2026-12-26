@@ -483,7 +483,6 @@ const mapStatus = (s: string): RunStatus =>
   s === 'completed' ? 'done' : s === 'failed' || s === 'killed' ? 'failed' : s === 'idle' ? 'idle' : 'running'
 
 async function openPane($: EngineInterface, focus: boolean): Promise<boolean> {
-  turns.clear()
   await refreshUsage($)
   await refreshMotion($)
   await safe(() => refreshPipe($))
@@ -1324,8 +1323,18 @@ export const register: Register = (on, options) => {
   // name of the pane's present life, which no other Client was handed.
   on('ui.message', async ($, e, next) => {
     const told = toldOf(e.data)
-    if (told && told.turn === turns.get(e.surface)) await safe(() => update($, motion, m => ({ ...m, told: { ...m.told, [e.surface]: told } })))
+    if (told && told.turn === turns.get(e.surface))
+      await update($, motion, m => ({ ...m, told: { ...m.told, [e.surface]: told } })).catch(() => {
+        // The Client says it once. Not kept, it may have been a stop: ask again.
+        turns.delete(e.surface)
+      })
     return next(e)
+  })
+  // However it was closed: the next one asks anew.
+  on('ui.close', { id: PANE }, async ($, e, next) => {
+    const closed = await next(e)
+    turns.clear()
+    return closed
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -1356,8 +1365,8 @@ export const register: Register = (on, options) => {
     // What stops all motion here, whatever this surface's own Client says.
     const { isLess, told } = await read($, motion)
     const isOff = !motionOn || isLess
-    // The small form holds no Client to ask, so the whole pane asks anew after it.
-    if (e.props.placement === 'widget') turns.delete(e.surface)
+    // Neither a stopped pane nor the small form holds a Client that would say what changed, so the next one asks anew.
+    if (isOff || e.props.placement === 'widget') turns.delete(e.surface)
     const turn = isOff ? undefined : turnOf(e.surface, now)
     const isStill = mustRest(isOff, told[e.surface], turn ?? '')
     // The pane redraws once a second: a pulse reads better than a slow spinner.
