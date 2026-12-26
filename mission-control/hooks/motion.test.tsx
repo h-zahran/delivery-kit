@@ -129,6 +129,19 @@ for (const { what, site, key, surfaces } of PARTS) {
   })
 }
 
+// A part that moves there again belongs in PARTS, and in CI's count of them.
+test('motion: nothing on the desktop moves by itself', ENGINE, async ($, on) => {
+  mock.clock(on)
+  on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'ag-1' }))
+  await $.agent.spawn(spawnArgs('scan docs'))
+  const clients = (n: Node | string): number => (typeof n === 'string' ? 0 : (n.type === 'Client' ? 1 : 0) + (n.children ?? []).reduce((sum, c) => sum + clients(c), 0))
+  for (const site of [PANE, BAND]) {
+    const ui = (await $.ui.mount({ ...site, surface: 'desktop' } as never)) as unknown as Moving
+    expect(clients((await ui.drawn()) as Node)).toBe(0)
+    await ui.unmount()
+  }
+})
+
 test('motion: a robot that stands still changes its pose when its state changes', ENGINE, async ($, on) => {
   mock.clock(on)
   on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'ag-1' }))
