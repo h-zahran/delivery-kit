@@ -56,6 +56,8 @@ All notable changes to the `mission-control` plugin.
   before.
 - **A figure read late no longer replaces a newer one**, and the fill from before a
   compaction no longer comes back for a moment.
+- **Nothing waits for figures that are only drawn**: neither the end of a turn and its
+  sound, nor the pane when you open it.
 - **An Arabic or Hebrew helper keeps the beginning of its name** in the desktop
   app's Activity, where a name too long is cut.
 - **A screen reader hears more of what `Show 3 more` shows**: helpers, or finished

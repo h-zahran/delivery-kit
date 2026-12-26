@@ -237,8 +237,7 @@ let stretch = 0
 let kept: { of: string; at: number; tokens: number; room?: ContextRoom } | undefined
 
 /** The engine's figures of one moment, and what the context was last measured against. */
-async function figuresNow($: EngineInterface, at: number): Promise<{ u: Figures; room?: ContextRoom }> {
-  const own = stretch
+async function figuresNow($: EngineInterface, at: number, own: number): Promise<{ u: Figures; room?: ContextRoom }> {
   const kindOf = ({ startedAt, context: { window, tokens } }: Figures): string => `${own} ${startedAt} ${window} ${tokens === undefined}`
   const u = await $.session.usage()
   const leapt = kept && Math.abs((u.context.tokens ?? 0) - kept.tokens) > (kept.room?.window ?? u.context.window) / 20
@@ -287,7 +286,13 @@ async function readUsage($: EngineInterface): Promise<void> {
   try {
     const first = gone?.isRead === false ? gone : undefined
     const at = await $.clock.now()
-    const { u, room } = await figuresNow($, at)
+    const own = stretch
+    const { u, room } = await figuresNow($, at, own)
+    // A turn began or an answer came meanwhile: these figures are of before it.
+    if (own !== stretch) {
+      isAsked = true
+      return
+    }
     const rate = (kind: string) => u.rateLimits.find(r => r.kind === kind)
     const next: Usage = {
       startedAt: u.startedAt,
