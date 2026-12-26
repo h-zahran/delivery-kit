@@ -30,9 +30,10 @@ cases() {
 # eval's scaffold step does, checks the run it built waits at K, is valid
 # and holds no lock, and leaves the shell in that folder.
 #
-# One build per test: a fixture makes some forty progress.sh calls, which
-# take 22 to 34 s on the Windows runner, so two builds in one test passed
-# 60 s there.
+# One build per test: a fixture makes some fifty progress.sh calls. On the
+# Windows runner that took 30 s on a fast machine and 58 s on a slow one, so two
+# builds in one test passed 60 s there, and a call that starts more programs
+# than it needs can take one build past it.
 build() {
   WS="$BATS_TEST_TMPDIR/ws-$1"
   mkdir -p "$WS"
