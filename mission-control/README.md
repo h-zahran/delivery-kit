@@ -43,6 +43,10 @@ type and colors, in light and in dark. From top to bottom:
 Minimized, the pane is one robot and one line: how many need you, or what the
 main loop does.
 
+The band above the message box is one row there: a robot, who needs you or how
+many helpers work, then what failed, what is done, the limit, the cost and the
+context, as far as there is room.
+
 The terminal and the editors draw the same facts with characters. There one row
 above the cards says who needs you, and for what.
 
