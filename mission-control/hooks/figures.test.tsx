@@ -242,6 +242,7 @@ test('header: the burn of a session priced in part by a guess is a guess too', E
   let usd = 1
   usageIs(on, () => ({ cost: { usd, hasUnknownPrice: true }, percent: 1, tokens: 10 }))
   await begin($)
+  await clock.settle()
   usd = 2
   await clock.advance(5 * MIN)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -256,6 +257,7 @@ test('header: after /clear the spend of the session before is no part of the bur
   let now: Figures = { cost: { usd: 1 }, percent: 1, tokens: 10 }
   usageIs(on, () => now)
   await begin($)
+  await clock.settle()
   now = { ...now, cost: { usd: 9 } }
   await clock.advance(2 * MIN)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })

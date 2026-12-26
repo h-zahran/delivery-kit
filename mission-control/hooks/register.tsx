@@ -242,7 +242,7 @@ async function figuresNow($: EngineInterface, at: number): Promise<{ u: Figures;
   const kindOf = ({ startedAt, context: { window, tokens } }: Figures): string => `${own} ${startedAt} ${window} ${tokens === undefined}`
   const u = await $.session.usage()
   const leapt = kept && Math.abs((u.context.tokens ?? 0) - kept.tokens) > (kept.room?.window ?? u.context.window) / 20
-  if (gone === undefined && kept?.of === kindOf(u) && at - kept.at < ROOM_MS && !leapt) return { u, room: kept.room }
+  if (!gone && kept?.of === kindOf(u) && at - kept.at < ROOM_MS && !leapt) return { u, room: kept.room }
   let full: Figures | undefined
   let room: ContextRoom | undefined
   try {
@@ -260,33 +260,32 @@ async function figuresNow($: EngineInterface, at: number): Promise<{ u: Figures;
 /** Nobody knows how full the context is; what it is measured against stays known. */
 const emptied = (u: Usage): Usage => ({ ...u, ctxPercent: undefined, ctxTokens: undefined, room: u.room && { ...u.room, parts: [] } })
 
-// The fill a compaction took away: the engine gives it until the new messages are in. The
-// first read that begins after the compaction (`isCompacted`) tells which count that is.
-let gone: number | undefined
-let isCompacted = false
+// After a compaction, until an answer: nobody knows how full the context is. The engine
+// gives the fill from before until the new messages are in; the first read that begins
+// after the compaction tells which count that is.
+let gone: { isRead: boolean; tokens?: number } | undefined
 
-// One read at a time, or an older one that ends last would put its figures back. Who
-// asks meanwhile shares the next one: it begins after they asked.
-let reading: Promise<void> | undefined
-let queued: Promise<void> | undefined
+// One read at a time, or an older one that ends last would put its figures back; asked for
+// meanwhile, one more follows. The figures are only drawn, so nothing waits for them.
+let isReading = false
+let isAsked = false
 
-function refreshUsage($: EngineInterface): Promise<void> {
-  if (reading) {
-    queued ??= reading.then(() => {
-      queued = undefined
-      return refreshUsage($)
-    })
-    return queued
-  }
-  reading = readUsage($).finally(() => {
-    reading = undefined
-  })
-  return reading
+function refreshUsage($: EngineInterface): void {
+  isAsked = true
+  if (isReading) return
+  isReading = true
+  void (async () => {
+    while (isAsked) {
+      isAsked = false
+      await readUsage($)
+    }
+    isReading = false
+  })()
 }
 
 async function readUsage($: EngineInterface): Promise<void> {
   try {
-    const isFirst = isCompacted
+    const first = gone?.isRead === false ? gone : undefined
     const at = await $.clock.now()
     const { u, room } = await figuresNow($, at)
     const rate = (kind: string) => u.rateLimits.find(r => r.kind === kind)
@@ -315,9 +314,9 @@ async function readUsage($: EngineInterface): Promise<void> {
     const prev = await read($, hist)
     if (pushSample(prev, sample) !== prev) await update($, hist, cur => pushSample(cur, sample))
     // Write only a change: each write redraws the pane and the band.
-    if (isFirst) isCompacted = false
-    if (isFirst || next.ctxTokens !== gone) gone = isFirst ? next.ctxTokens : undefined
-    const told = () => (isCompacted || gone !== undefined ? emptied(next) : next)
+    if (first) Object.assign(first, { isRead: true, tokens: next.ctxTokens })
+    if (gone?.isRead && (next.ctxTokens === undefined || next.ctxTokens !== gone.tokens)) gone = undefined
+    const told = () => (gone ? emptied(next) : next)
     if (!sameUsage(held, told())) await update($, usage, told)
   } catch {
     // No figures yet: keep the last ones.
@@ -568,7 +567,7 @@ const mapStatus = (s: string): RunStatus =>
   s === 'completed' ? 'done' : s === 'failed' || s === 'killed' ? 'failed' : s === 'idle' ? 'idle' : 'running'
 
 async function openPane($: EngineInterface, focus: boolean): Promise<boolean> {
-  await refreshUsage($)
+  refreshUsage($)
   await refreshMotion($)
   await safe(() => refreshPipe($))
   const opened = await $.ui.open({
@@ -760,7 +759,7 @@ export const register: Register = (on, options) => {
       isWindows = (await $.env.get('OS')) === 'Windows_NT'
       homeDir = (isWindows ? await $.env.get('USERPROFILE') : undefined) || (await $.env.get('HOME')) || undefined
     })
-    await refreshUsage($)
+    refreshUsage($)
     await refreshMotion($)
 
     // Animation ticks only while something works; usage and the agent list every 5 s.
@@ -815,7 +814,7 @@ export const register: Register = (on, options) => {
         if (!isWorking && lastWaitN === 0) {
           if (beat % 5 === 0) await safe(() => reconcile($))
           if (beat % IDLE_USAGE_BEATS === 0) {
-            await refreshUsage($)
+            refreshUsage($)
             await refreshMotion($)
           }
           return
@@ -831,7 +830,7 @@ export const register: Register = (on, options) => {
           if (isWorking && (await isPaneShown($))) await update($, tick, t => t + 1)
         })
         if (beat % 5 === 0) {
-          await refreshUsage($)
+          refreshUsage($)
           await refreshMotion($)
           await safe(() => reconcile($))
         }
@@ -1207,9 +1206,9 @@ export const register: Register = (on, options) => {
     const effort = typeof e.effort === 'string' ? e.effort : undefined
     if (!owner) {
       // An answer: the engine's count is of the new messages, also where it equals the old one.
-      if (u) {
+      if (u && gone) {
         gone = undefined
-        isCompacted = false
+        stretch++
       }
       await safe(() => update($, main, m => ({ ...m, model, effort: effort ?? m.effort })))
       return result
@@ -1261,9 +1260,9 @@ export const register: Register = (on, options) => {
     }
     await safe(() => update($, compactions, list => [...list, row].slice(-20)))
     // Until the next answer nobody knows how full the context is.
-    isCompacted = true
+    gone = { isRead: false }
     await safe(() => update($, usage, emptied))
-    void refreshUsage($)
+    refreshUsage($)
     return result
   }).catch(($, e, next) => next(e))
 
@@ -1327,8 +1326,7 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     if (!isKnown) return result
     if (owner && e.reason === 'answer') await safe(() => holdEnded($, owner, at))
-    // Only drawn, and it never fails: what follows does not wait for it.
-    void refreshUsage($)
+    refreshUsage($)
 
     // The work is over: main answered and no helper still running. An idle one
     // (a teammate waiting for mail, a helper waiting on its own background job)

@@ -139,6 +139,8 @@ async function begin($: Engine, on: On) {
   on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: `ag-${++helpers}` }))
   on('turn.start', ($, e) => ({ turnId: e.turnId }))
   await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true } as unknown as Args<'session.start'>)
+  // The start does not wait for the first figures.
+  await clock.settle()
   return clock
 }
 const helper = ($: Engine) => $.agent.spawn({ tool_use_id: 'tu', prompt: 'look', description: 'look', subagentType: 'Explore' } as unknown as Args<'agent.spawn'>)
@@ -363,6 +365,14 @@ test('context: a read that fails does not take the one before it along', ENGINE,
 })
 
 const compact = ($: Engine) => $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'hello', toolUses: [] }] } as never)
+/** Main's answers: each says how full the context was. */
+const answers = (on: On, tokens: () => number) =>
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: { model: e.model, input_tokens: tokens(), output_tokens: 1 } } as never
+  })
+async function answer($: Engine) {
+  for await (const _ of $.turn.step({ turnId: 't-1', index: 0, model: 'claude-opus-5-5', messageCount: 1 } as never)) void _
+}
 const compacted = (on: On) => on('session.compact', () => ({ messages: [{ role: 'user', text: 'summary', toolUses: [] }], tokensBefore: 160_000, tokensAfter: 20_000 }) as never)
 
 test('context: just compacted, what filled it is gone until the engine tells anew, and when it compacts is not', ENGINE, async ($, on) => {
@@ -436,9 +446,7 @@ test('context: a read from before a new turn does not keep the old limit for it'
 
 test('context: an answer that fills it exactly as before the compaction is told of', ENGINE, async ($, on) => {
   compacted(on)
-  on('turn.step', async function* (_, e) {
-    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: { model: e.model, input_tokens: 40_000, output_tokens: 1 } } as never
-  })
+  answers(on, () => 40_000)
   let held: Promise<void> | undefined
   usageIs(on, () => ({ tokens: 40_000 }), () => held)
   const clock = await begin($, on)
@@ -454,13 +462,94 @@ test('context: an answer that fills it exactly as before the compaction is told 
     await compact($)
     await clock.settle()
     expect(await at(ui, 'hdr-ctx')).toContain('ctx unknown')
-    for await (const _ of $.turn.step({ turnId: 't-1', index: 0, model: 'claude-opus-5-5', messageCount: 1 } as never)) void _
+    await answer($)
     held = undefined
     free()
     await clock.advance(5 * SEC)
     expect(await at(ui, 'hdr-ctx')).toContain('40k')
   }
   await ui.unmount()
+})
+
+test('context: where the new messages are in at once, what they fill shows before the answer', ENGINE, async ($, on) => {
+  compacted(on)
+  let now: Now = { tokens: 360_000 }
+  usageIs(on, () => now)
+  const clock = await begin($, on)
+  await $.turn.start({ text: 'go', turnId: 't-1' })
+  await clock.advance(5 * SEC)
+  const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+  await ui.press({ key: 'x-context' })
+  now = { categories: [{ name: 'Messages', kind: 'used', tokens: 9000 }] }
+  await compact($)
+  await clock.settle()
+  await clock.advance(5 * SEC)
+  expect(await at(ui, 'hdr-ctx')).toContain('ctx unknown')
+  expect(await at(ui, 'ctx-parts')).toMatch(/Messages.*9k/)
+  await ui.unmount()
+})
+
+test('context: the first read after a compaction ends only after the answer, and does not hide it', ENGINE, async ($, on) => {
+  compacted(on)
+  answers(on, () => 40_000)
+  let held: Promise<void> | undefined
+  usageIs(on, () => ({ tokens: 40_000 }), () => held)
+  const clock = await begin($, on)
+  await $.turn.start({ text: 'go', turnId: 't-1' })
+  await clock.advance(5 * SEC)
+  let free = () => undefined as void
+  held = new Promise<void>(done => (free = done))
+  await compact($)
+  await clock.settle()
+  await answer($)
+  held = undefined
+  free()
+  await clock.settle()
+  await clock.advance(5 * SEC)
+  const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+  expect(await at(ui, 'hdr-ctx')).toContain('40k')
+  await ui.unmount()
+})
+
+test('context: what filled it before a compaction does not come back with an answer near the old count', ENGINE, async ($, on) => {
+  compacted(on)
+  let now: Now = { tokens: 40_000 }
+  answers(on, () => 25_000)
+  usageIs(on, () => now)
+  const clock = await begin($, on)
+  await $.turn.start({ text: 'go', turnId: 't-1' })
+  await clock.advance(5 * SEC)
+  const ui = (await $.ui.mount(pane('terminal'))) as unknown as Drawing
+  await ui.press({ key: 'x-context' })
+  await compact($)
+  await clock.settle()
+  now = { tokens: 25_000, categories: [{ name: 'Messages', kind: 'used', tokens: 9000 }] }
+  await answer($)
+  await clock.advance(5 * SEC)
+  expect(await at(ui, 'hdr-ctx')).toContain('25k')
+  expect(await at(ui, 'ctx-parts')).toMatch(/Messages.*9k/)
+  await ui.unmount()
+})
+
+test('context: a read that never ends keeps the pane from nobody', ENGINE, async ($, on) => {
+  const opened: string[] = []
+  on('ui.panes', () => ({ value: [] }))
+  on('ui.open', (_, e) => {
+    opened.push(String((e as { id?: string }).id))
+    return { value: { isPlaced: true } } as never
+  })
+  let held: Promise<void> | undefined
+  usageIs(on, () => ({ tokens: 63_000 }), () => held)
+  const clock = await begin($, on)
+  let free = () => undefined as void
+  held = new Promise<void>(done => (free = done))
+  await clock.advance(31 * SEC)
+  opened.length = 0
+  const run = $.command.run({ command: 'mission', args: '', origin: { kind: 'composer' } } as unknown as Args<'command.run'>)
+  await clock.settle()
+  expect(opened).toEqual(['mission-control'])
+  free()
+  await run
 })
 
 // The figures are only drawn: neither the end of a turn nor a compaction waits for them.
