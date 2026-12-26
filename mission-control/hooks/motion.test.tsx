@@ -269,6 +269,61 @@ test('motion: closed and opened again, the pane asks anew', ENGINE, async ($, on
   expect(new Set(turns).size).toBe(4)
 })
 
+test('motion: closed and shown again before the clock looks, the pane asks anew all the same', ENGINE, async ($, on) => {
+  on('ui.panes', () => ({ value: [{ id: 'mission-control', isShown: true, isPlaced: true }] as never }))
+  on('ui.close', () => ({ value: undefined as never }))
+  const { begin } = await helperAtWork($, on)
+  await begin()
+  const turns: string[] = []
+  for (let i = 0; i < 2; i++) {
+    const ui = await mount($, PANE, 'desktop')
+    turns.push(turnIn((await ui.drawn()) as Node))
+    await ui.unmount()
+    // Shown, so this closes it; nothing here opens it again but the app.
+    await $.command.run({ command: 'mission', args: '' } as never)
+  }
+  expect(new Set(turns).size).toBe(2)
+})
+
+test('motion: a stop that could not be stored takes the yes before it along', ENGINE, async ($, on) => {
+  let isFailing = false
+  on('state.set', (_, e, next) => {
+    if (isFailing && e.key === 'motion') return { deny: 'no room' }
+    return next(e)
+  })
+  const { begin } = await helperAtWork($, on)
+  await begin()
+  const ui = await mount($, PANE, 'desktop')
+  const turn = turnIn((await ui.drawn()) as Node)
+  await ui.post({ turn, ...YES }, { in: SENSE })
+  expect((await look(ui)).moves.length).toBe(1)
+  isFailing = true
+  await ui.post({ turn, isReduced: true, isFocused: true }, { in: SENSE })
+  // The next drawing, a second later at the most, asks under a new name.
+  await ui.redraw({ ...PANE.props })
+  expect(turnIn((await ui.drawn()) as Node)).not.toBe(turn)
+  expect((await look(ui)).moves).toEqual([])
+  await ui.unmount()
+})
+
+test('motion: "Reduce motion" on and off again leaves no yes from before', ENGINE, async ($, on) => {
+  let isLess = false
+  on('ui.panes', () => ({ value: [{ id: 'mission-control', isShown: true, isPlaced: true }] as never }))
+  on('settings.read', () => ({ value: { prefersReducedMotion: isLess } }) as never)
+  const { clock, begin } = await helperAtWork($, on)
+  await start($)
+  await begin()
+  const ui = await mount($, PANE, 'desktop')
+  const turn = turnIn((await ui.drawn()) as Node)
+  isLess = true
+  await clock.advance(5000)
+  expect(await look(ui)).toEqual({ moves: [], clients: [] })
+  isLess = false
+  await clock.advance(5000)
+  expect(turnIn((await ui.drawn()) as Node)).not.toBe(turn)
+  await ui.unmount()
+})
+
 // --- all of it off: by the mod's own option, or by Claude Code's "Reduce motion", which 2.1.311 tells too
 
 const DOT = /[●○](?= +\d+:\d\d)/
