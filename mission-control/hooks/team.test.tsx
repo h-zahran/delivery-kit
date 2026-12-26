@@ -249,6 +249,34 @@ test('team: a look that never ends keeps no old Button, and one that ends late b
   expect(await words($, 'terminal')).not.toContain(COMMAND)
 })
 
+test('team: a look that is overtaken while it reads the old answer writes nothing', ENGINE, async ($, on) => {
+  let hold: Promise<void> | undefined
+  let began = () => {}
+  on('state.get', async (_, e, next) => {
+    const was = await next(e)
+    if ((e as { key?: string }).key !== 'team' || !hold) return was
+    const own = hold
+    hold = undefined
+    began()
+    await own
+    return was
+  })
+  const { beat, world, clock } = await desk($, on, { files: {} })
+  await beat()
+  let free = () => {}
+  let isHeld = false
+  hold = new Promise<void>(done => (free = done))
+  began = () => (isHeld = true)
+  world.files = { [FILE]: SETUP }
+  await beat()
+  expect(isHeld).toBe(true)
+  world.files = {}
+  await beat()
+  free()
+  await clock.settle()
+  expect(await words($, 'terminal')).not.toContain(COMMAND)
+})
+
 test('team: looks that each take longer than the time between two still count', ENGINE, async ($, on) => {
   const { beat, world, clock } = await desk($, on)
   const free: (() => void)[] = []

@@ -410,7 +410,8 @@ async function refreshTeam($: EngineInterface): Promise<void> {
   const next = await readTeam($)
   if (own < told) return
   told = own
-  if ((await read($, team)) !== next) await update($, team, () => next)
+  // A newer one can tell while this one reads.
+  if ((await read($, team)) !== next && own === told) await update($, team, () => next)
 }
 
 let isPutting = false
