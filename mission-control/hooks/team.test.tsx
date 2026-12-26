@@ -32,7 +32,7 @@ test('team: a file without a team is none, whatever else it is', async () => {
 test('team: only the team plugin\'s own command counts', async () => {
   expect(isTeamStatus(STATUS)).toBe(true)
   // A project's `.claude/commands/team/status.md` has the same name.
-  for (const other of [{ ...STATUS, source: 'project', plugin: undefined }, { ...STATUS, plugin: 'crew' }, { ...STATUS, plugin: undefined }, { ...STATUS, name: 'team:start' }, { ...STATUS, name: 'status' }]) expect(isTeamStatus(other as never)).toBe(false)
+  for (const other of [{ ...STATUS, source: 'project', plugin: undefined }, { ...STATUS, source: 'mcp' }, { ...STATUS, plugin: 'crew' }, { ...STATUS, plugin: undefined }, { ...STATUS, name: 'team:start' }, { ...STATUS, name: 'status' }]) expect(isTeamStatus(other as never)).toBe(false)
 })
 
 // --- a session of the test's own
@@ -206,11 +206,22 @@ test('team: nothing is looked at while the pane is not shown', ENGINE, async ($,
 })
 
 test('team: neither the small form nor the band has it', ENGINE, async ($, on) => {
+  on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'ag-1' }))
   const { beat } = await desk($, on)
   await beat()
   expect(await words($, 'desktop', { placement: 'widget' })).not.toContain(COMMAND)
-  const band = await $.ui.render({ component: 'AbovePrompt', surface: 'terminal', plugin: 'mission-control', requestId: 'above', props: { bodyColumns: 100, hasSurvey: false } } as never).catch(() => '')
-  expect(JSON.stringify(band ?? '')).not.toContain(COMMAND)
+  // The band draws only while a helper is there.
+  await $.agent.spawn({ tool_use_id: 'tu-1', prompt: 'one', description: 'scan docs', subagentType: 'Explore' } as unknown as Args<'agent.spawn'>)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({
+      plugin: 'mission-control', component: 'AbovePrompt', surface,
+      props: { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 4, bodyColumns: 120, scroll: { offset: 0, bodyRows: 4 }, view: {} },
+    } as never)
+    const all = textOf((await ui.drawn()) as Node)
+    expect(all).toContain('1 working')
+    expect(all).not.toContain(COMMAND)
+    await ui.unmount()
+  }
 })
 
 test('team: a command list that never answers holds neither the pane nor the pipeline\'s card', ENGINE, async ($, on) => {
@@ -221,10 +232,52 @@ test('team: a command list that never answers holds neither the pane nor the pip
   expect(world.opened).toBe(1)
   world.isOpen = true
   expect(await words($, 'terminal')).toContain('061-login')
+})
+
+test('team: a look that never ends keeps no old Button, and one that ends late brings none back', ENGINE, async ($, on) => {
+  const { beat, world, clock } = await desk($, on)
   await beat()
+  expect(await words($, 'terminal')).toContain(COMMAND)
+  let free = () => {}
+  world.listed = new Promise<void>(done => (free = done))
   await beat()
-  // One look at a time: the open one is not joined by others.
-  expect(world.lists).toBe(1)
+  world.files = {}
+  await beat()
+  expect(await words($, 'terminal')).not.toContain(COMMAND)
+  free()
+  await clock.settle()
+  expect(await words($, 'terminal')).not.toContain(COMMAND)
+})
+
+test('team: looks that each take longer than the time between two still count', ENGINE, async ($, on) => {
+  const { beat, world, clock } = await desk($, on)
+  const free: (() => void)[] = []
+  const slow = () => (world.listed = new Promise<void>(done => free.push(done)))
+  slow()
+  await beat()
+  slow()
+  await beat()
+  free[0]!()
+  await clock.settle()
+  expect(await words($, 'terminal')).toContain(COMMAND)
+})
+
+test('team: a command list that never answers in an open pane leaves the pipeline\'s card fresh', ENGINE, async ($, on) => {
+  const card = `${ROOT}/.delivery-kit/cards/pipeline.json`
+  const { beat, world } = await desk($, on, { files: { [FILE]: SETUP, [card]: CARD } })
+  world.listed = new Promise<void>(() => undefined)
+  await beat()
+  expect(await words($, 'terminal')).toContain('061-login')
+  world.files = { [FILE]: SETUP, [card]: CARD.replace('061-login', '062-logout') }
+  await beat()
+  expect(await words($, 'terminal')).toContain('062-logout')
+})
+
+test('team: /mission looks at once', ENGINE, async ($, on) => {
+  const { clock } = await desk($, on, { isOpen: false })
+  await $.command.run({ command: 'mission', args: '', origin: { kind: 'composer' } } as unknown as Args<'command.run'>)
+  await clock.settle()
+  expect(await words($, 'terminal')).toContain(COMMAND)
 })
 
 test('team: a bad setup leaves the pipeline\'s card, and a bad card leaves the Button', ENGINE, async ($, on) => {
