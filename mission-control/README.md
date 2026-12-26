@@ -41,7 +41,9 @@ type and colors, in light and in dark. From top to bottom:
 - **The figures**: context, limits and cost. Under the context, a click shows
   [what fills it](#cost-and-context).
 - **Requests, Finished, Activity, Files, Messages** and **Commentary**, folded.
-  Each says what is in it before you open it, and stays open once you do.
+  Each says what is in it before you open it, and stays open once you do, in
+  your next sessions too, until you close it. With two sessions open, the last
+  change counts for the next one.
 
 Minimized, the pane is one robot and one line: how many need you, or what the
 main loop does.

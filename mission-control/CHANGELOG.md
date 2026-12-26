@@ -2,6 +2,15 @@
 
 All notable changes to the `mission-control` plugin.
 
+## [Unreleased]
+
+### Added
+
+- **The parts you open stay open in your next session.** Requests, Finished,
+  Activity, Files, Messages and Commentary, and what fills the context, which the
+  terminal has too. Before, each new session and each `/clear` folded them again.
+  They start folded for someone who never opened one.
+
 ## [0.11.0] - 2026-12-26
 
 ### Highlights
