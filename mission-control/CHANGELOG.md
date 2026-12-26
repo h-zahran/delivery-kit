@@ -4,6 +4,15 @@ All notable changes to the `mission-control` plugin.
 
 ## [Unreleased]
 
+### Highlights
+
+- The pane shows how a run of the `pipeline` plugin stands, says when the context
+  compacts and what fills it, and has a button for the team's status.
+- The desktop app has a band of its own above the message box, and one robot in its
+  pane moves. A Motion option stops that.
+- The context's percentage now goes by the window that Claude Code goes by, so
+  yours may jump.
+
 ### Added
 
 - **A run of the `pipeline` plugin, in the pane.** After MAIN, in the desktop
@@ -24,8 +33,9 @@ All notable changes to the `mission-control` plugin.
   the small spinner is gone from there.
 - **One robot moves in the desktop app's pane.** Of those in sight, the one that has
   waited for you longest waves; else the main loop taps or thinks while it works,
-  else the first helper at work. It stands still as soon as you leave the window. It moves only where Claude
-  Code says that nobody asked for less motion, so not on 2.1.311.
+  else the first helper at work. It stands still as soon as you leave the window. It
+  moves only where Claude Code says that nobody asked for less motion, so not on
+  2.1.311.
 - **When the context compacts, and what fills it.** The context's bar has a mark
   where Claude Code compacts by itself, and says how far that is: `compacts in 57k
   tokens`, `compaction is due` or `auto-compact is off`. A press, or `c` in the
@@ -46,7 +56,8 @@ All notable changes to the `mission-control` plugin.
   model's whole window. Where Claude Code compacts long before the model's window
   is full, the old one stayed low and green to the end. The colors, and the tired
   robot, now go by what is left before that. Near the end the band, where it has
-  room, says so in place of the percentage: `compacts in 17k`. A helper's percentage is as it was.
+  room, says so in place of the percentage: `compacts in 17k`. A helper's percentage
+  is as it was.
 - **In the terminal, who needs you stands at the very top**, above the header too.
 - **The band says `all done` only when nothing is left.** While the main loop still
   works, or a helper failed, or a request is still open, it says `helpers ended`.
