@@ -210,6 +210,15 @@ export type View = {
   tab?: 'live' | 'timeline' | 'files'
 }
 
+/** What a Client last said of the surface it is drawn on. Absent: that engine does not say. */
+export type Told = {
+  /** The pane's life there when it was said. */
+  turn: string
+  /** Less motion is asked for: Claude Code's setting, or the app's or the computer's own. */
+  isReduced?: boolean
+  isFocused?: boolean
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'mission-control': {
@@ -240,6 +249,8 @@ declare module 'claude-code' {
       milestone: number
       /** The pipeline's card of this folder; null when there is none to show. */
       pipe: PipeRun | null
+      /** What says whether anything may move: Claude Code's own setting, and the last word of each surface. */
+      motion: { isLess: boolean; told: Record<string, Told> }
       /** A batch of helpers ended while main worked: main's next answer plays "done". */
       doneOwed: boolean
     }

@@ -13,7 +13,7 @@ import type { ElementTable, RenderChildren, RenderElement } from 'claude-code'
 import type { AgentRun, Ask, Compaction, FileTouch, MainLoop, Msg, StepTrack, TalkLine, ToolRow, Usage, View } from '../types'
 import { shownAsk } from './asks'
 import { fmtCost } from './cost'
-import { faceOf, MAIN_TINT, robotSvg, tintOf } from './desktop-robot'
+import { faceOf, MAIN_TINT, moverOf, robotSvg, tintOf } from './desktop-robot'
 import type { Tint } from './desktop-robot'
 import { fmtEta } from './forecast'
 import { fmtAge, fmtReset, fmtTime, fmtTokens, shortTool } from './format'
@@ -42,6 +42,10 @@ export type DesktopIn = {
   bodyColumns: number
   /** Where the pane sits; `widget` is its small form. */
   placement: string
+  /** The person may see motion (motion.ts). */
+  mayMove: boolean
+  /** The pane's present life, for the Client that asks; absent where nothing may move anyway. */
+  turn?: string
   now: number
 }
 
@@ -57,6 +61,8 @@ export type Acts = {
 export const NARROW = 44
 // And below this, a pane at 200% zoom, the times and what main calls now.
 export const TINY = 26
+/** The Client that draws nothing and says whether motion may be seen. */
+export const SENSE = 'mc-motion'
 const NEEDS_SHOWN = 3
 const HELPERS_SHOWN = 6
 const FINISHED_SHOWN = 5
@@ -96,7 +102,7 @@ export const reads = (text: string): { dir?: 'rtl' } => (RTL.test(text) ? { dir:
 const shownOf = (list: readonly AgentRun[], limit: number, opened: string): AgentRun[] => list.filter((a, i) => i < limit || a.id === opened)
 
 export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Acts): RenderElement {
-  const { Box, Text, Button, Svg } = els
+  const { Box, Text, Button, Svg, Client } = els
   const { facts, now, view } = s
   const { crew, needs } = facts
   const isNarrow = s.bodyColumns < NARROW
@@ -105,9 +111,9 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
 
   // --- parts
 
-  const robot = (name: string, state: State, word: string, tint: Tint, isMain: boolean, width: number, height: number) => (
+  const robot = (name: string, state: State, word: string, tint: Tint, isMain: boolean, width: number, height: number, moves = false) => (
     <Box flexShrink={0}>
-      <Svg source={robotSvg(faceOf(state), tint, isMain)} alt={`${name}: ${word}`} width={width} height={height} />
+      <Svg source={robotSvg(faceOf(state), tint, isMain, moves)} alt={`${name}: ${word}`} width={width} height={height} />
     </Box>
   )
 
@@ -222,6 +228,15 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
     )
   }
 
+  // --- the helpers in sight, and whose robot moves
+
+  const ranked = crew.open
+    .map((a, i) => ({ a, rank: needs.some(n => n.owner === a.id) ? 0 : RANK[crew.states[i] ?? 'running'] }))
+    .sort((x, y) => x.rank - y.rank)
+    .map(x => x.a)
+  const helpers = view.isHelpersAll ? ranked : shownOf(ranked, HELPERS_SHOWN, view.expanded)
+  const mover = s.mayMove ? moverOf(needs, facts.main.state, helpers.map(a => ({ id: a.id, state: helperOf(a, s.agents, s.tracks[a.id], now).state }))) : undefined
+
   // --- who waits for you
 
   const needsCard =
@@ -260,7 +275,7 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
     'main',
     isWaiting ? 'warning' : 'promptBorder',
     <Box flexDirection="row" gap="sm" alignItems="center">
-      {robot('Main', facts.main.state, mainWord.text, MAIN_TINT, true, isTiny ? 45 : 72, isTiny ? 40 : 64)}
+      {robot('Main', facts.main.state, mainWord.text, MAIN_TINT, true, isTiny ? 45 : 72, isTiny ? 40 : 64, mover === 'main')}
       <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} gap="xs">
         <Box flexDirection="row" gap="sm" alignItems="center">
           <Text size="heading" weight="semibold">
@@ -380,7 +395,7 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
     return (
       <Box key={`helper-${a.id}`} flexDirection="column" gap="xs">
         <Box flexDirection="row" gap="sm" alignItems="center">
-          {robot(who.name, who.state, word.text, tintOf(a.color), false, 45, 40)}
+          {robot(who.name, who.state, word.text, tintOf(a.color), false, 45, 40, mover === a.id)}
           <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
             <Box flexDirection="row" gap="sm" alignItems="center">
               {grow(words(who.name, 'medium'), `name-${a.id}`)}
@@ -410,11 +425,6 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
 
   const askers = needs.filter(n => n.owner !== 'main').length
   const crewText = [askers ? `${askers} need${askers === 1 ? 's' : ''} you` : '', others].filter(Boolean).join(' · ')
-  const ranked = crew.open
-    .map((a, i) => ({ a, rank: needs.some(n => n.owner === a.id) ? 0 : RANK[crew.states[i] ?? 'running'] }))
-    .sort((x, y) => x.rank - y.rank)
-    .map(x => x.a)
-  const helpers = view.isHelpersAll ? ranked : shownOf(ranked, HELPERS_SHOWN, view.expanded)
   const helpersCard =
     ranked.length > 0 &&
     card(
@@ -634,6 +644,11 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
       {helpersCard}
       {resources}
       {folded}
+      {s.turn === undefined ? null : (
+        <Box key="asks" position="absolute" top={0} left={0} width={1} height={1}>
+          <Client key={SENSE} module="./robot-clip.ts" props={{ frames: [], colors: [], seq: [], ms: 0, k0: 0, still: 0, turn: s.turn }} width={1} height={1} />
+        </Box>
+      )}
     </Box>
   )
 }

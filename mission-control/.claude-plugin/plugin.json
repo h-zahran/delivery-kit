@@ -14,6 +14,12 @@
       "title": "Sounds",
       "description": "Play a short sound when Claude needs you and when long work is done. Off: no sound at all.",
       "default": true
+    },
+    "motion": {
+      "type": "boolean",
+      "title": "Motion",
+      "description": "Let the robots move. Off: every robot, spinner and blinking dot stands still. A wish for less motion, in Claude Code or on your computer, is followed either way.",
+      "default": true
     }
   }
 }
