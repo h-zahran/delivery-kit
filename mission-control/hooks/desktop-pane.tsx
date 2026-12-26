@@ -20,8 +20,8 @@ import { fmtAge, fmtReset, fmtTime, fmtTokens, shortTool } from './format'
 import { crewWords } from './held'
 import type { Shown } from './held'
 import type { State } from './robots'
-import { sayOf } from './roles'
-import { helperOf, modelText, needText, pipeRow } from './selectors'
+import { sayOf, TIRED_PCT } from './roles'
+import { helperOf, modelText, needText, partsText, pipeRow, roomText } from './selectors'
 import type { HelperView, Limit, PaneView, PipeTone, Plan } from './selectors'
 import { receipt } from './summary'
 import { callLabel, fromPlugin } from './plugins'
@@ -87,7 +87,7 @@ const PIPE_COLOR: Record<PipeTone, string> = { plain: 'text', ask: 'warning', ba
 export const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 const callText = (r: ToolRow): string => [shortTool(r.tool), callLabel(r)].filter(Boolean).join(' ')
 const failText = (r: ToolRow): string => `${shortTool(r.tool)} failed: ${r.error}`
-const levelColor = (percent: number): string => (percent >= 85 ? 'error' : percent >= 60 ? 'warning' : 'success')
+const levelColor = (percent: number): string => (percent >= TIRED_PCT ? 'error' : percent >= 60 ? 'warning' : 'success')
 const callsText = (n: number): string => `${n} call${n === 1 ? '' : 's'}`
 const counted = (parts: readonly (readonly [number, string])[]): string => parts.flatMap(([n, word]) => (n ? [`${n} ${word}`] : [])).join(' · ')
 
@@ -146,11 +146,22 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
     </Box>
   )
 
-  const bar = (key: string, percent: number, color: string) => (
-    <Box key={key} width="100%" height={0.3} backgroundColor="promptBorder">
-      <Box key={`fill-${key}`} width={`${Math.round(Math.min(100, Math.max(0, percent)))}%`} height={0.3} backgroundColor={color} />
-    </Box>
-  )
+  // `mark`: a place on the bar, in percent, that stays in sight when the bar has passed it.
+  const bar = (key: string, percent: number, color: string, mark?: number) => {
+    const full = Math.round(Math.min(100, Math.max(0, percent)))
+    const at = mark === undefined ? 100 : Math.min(99, mark)
+    const past = full - at - 1
+    return (
+      <Box key={key} flexDirection="row" width="100%" height={0.3} backgroundColor="promptBorder">
+        <Box key={`fill-${key}`} flexShrink={0} width={`${Math.min(full, at)}%`} height={0.3} backgroundColor={color} />
+        {mark !== undefined && [
+          full < at && <Box key={`gap-${key}`} flexShrink={0} width={`${at - full}%`} height={0.3} />,
+          <Box key={`mark-${key}`} flexShrink={0} width="1%" height={0.3} backgroundColor="text" />,
+          past > 0 && <Box key={`past-${key}`} flexShrink={0} width={`${past}%`} height={0.3} backgroundColor={color} />,
+        ]}
+      </Box>
+    )
+  }
 
   const card = (key: string, color: string, ...children: RenderChildren[]) => (
     <Box key={key} flexDirection="column" gap="sm" borderStyle="round" borderColor={color} padding="sm">
@@ -416,9 +427,12 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
     )
   }
 
-  const more = (key: string, hidden: number, isAll: boolean, press: () => void) =>
+  // Two of them can be in sight at once: the name says more of what.
+  const more = (key: string, what: string, hidden: number, isAll: boolean, press: () => void) =>
     hidden > 0 || isAll ? (
-      <Button key={key} label={isAll ? 'Show fewer' : `Show ${hidden} more`} plain dimColor onPress={press} />
+      <Button key={key} label={isAll ? `Show fewer ${what}` : `Show ${hidden} more ${what}`} plain dimColor onPress={press}>
+        <Text>{isAll ? 'Show fewer' : `Show ${hidden} more`}</Text>
+      </Button>
     ) : null
 
   const askers = needs.filter(n => n.owner !== 'main').length
@@ -435,19 +449,39 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
         {grow(small(crewText), 'helpers-meta')}
       </Box>,
       helpers.map(helperRow),
-      more('more-helpers', ranked.length - helpers.length, view.isHelpersAll === true && ranked.length > HELPERS_SHOWN, acts.showHelpers),
+      more('more-helpers', 'helpers', ranked.length - helpers.length, view.isHelpersAll === true && ranked.length > HELPERS_SHOWN, acts.showHelpers),
     )
+
+  // --- a part that a press opens
+
+  const section = (id: string, title: string, meta: string, body: () => RenderChildren) => {
+    const isOpen = sections.includes(id)
+    return (
+      <Box key={`section-${id}`} flexDirection="column" gap="xs">
+        <Button key={`s-${id}`} label={`${isOpen ? 'Close' : 'Open'} ${title}: ${meta}`} plain onPress={() => acts.toggleSection(id)}>
+          <Text>{isOpen ? '▾' : '▸'} </Text>
+          <Text weight="medium">{title}</Text>
+          <Text color="inactive"> {meta}</Text>
+        </Button>
+        {isOpen && (
+          <Box key={`open-${id}`} flexDirection="column" gap="sm" paddingX="sm">
+            {body()}
+          </Box>
+        )}
+      </Box>
+    )
+  }
 
   // --- the figures: what nobody knows says so, and has no bar
 
-  const level = (id: string, label: string, percent: number | undefined, note: string, extra?: RenderChildren) => (
+  const level = (id: string, label: string, percent: number | undefined, note: string, extra?: RenderChildren, on: { fill?: number; mark?: number } = {}) => (
     <Box key={`res-${id}`} flexDirection="column" gap="xs">
       <Box flexDirection="row" gap="sm">
         {grow(small(label))}
         {figure(percent === undefined ? 'unknown' : `${Math.round(percent)}%`)}
         {note && !isNarrow ? figure(note) : null}
       </Box>
-      {percent !== undefined && bar(id, percent, levelColor(percent))}
+      {percent !== undefined && bar(id, percent, levelColor(on.fill ?? percent), on.mark)}
       {extra}
     </Box>
   )
@@ -467,6 +501,8 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
     )
   }
   const u = s.usage
+  const ctx = facts.context
+  const [most] = ctx.parts
   const { burn, isSpending } = facts.limits
   const pace = burn === undefined ? 'pace unknown' : isSpending ? `${fmtCost(burn)}/h` : 'no spend now'
   const lastCompact = s.compactions[s.compactions.length - 1]
@@ -477,8 +513,26 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
   }
   const resources = (
     <Box key="resources" flexDirection="column" gap="sm" paddingX="sm">
-      {level('ctx', 'Context', u.ctxPercent, u.ctxPercent !== undefined && u.ctxTokens ? `${fmtTokens(u.ctxTokens)} tokens` : '')}
+      {level('ctx', 'Context', ctx.percent, ctx.percent !== undefined && ctx.tokens ? `${fmtTokens(ctx.tokens)}${ctx.window ? ` of ${fmtTokens(ctx.window)}` : ''} tokens` : '', null, ctx)}
+      {roomText(ctx) ? (
+        <Box key="res-room">
+          <Text size="caption" color={(ctx.fill ?? 0) >= TIRED_PCT ? 'error' : 'inactive'} wrap="truncate-end">
+            {capital(roomText(ctx))}
+          </Text>
+        </Box>
+      ) : null}
       {lastCompact ? note('res-compact', compactText()) : null}
+      {most
+        ? section('context', 'What fills it', `${most.name} ${fmtTokens(most.tokens)}`, () => [
+            ctx.parts.map(p => (
+              <Box key={`part-${p.name}`} flexDirection="row" gap="sm">
+                {grow(small(p.name))}
+                {figure(fmtTokens(p.tokens))}
+              </Box>
+            )),
+            partsText(ctx).map(t => small(capital(t))),
+          ])
+        : null}
       {limit('5h', '5h limit', facts.limits.fiveHour, u.fiveReset)}
       {limit('7d', 'Weekly limit', facts.limits.sevenDay, u.sevenReset)}
       <Box key="res-cost" flexDirection="row" gap="sm">
@@ -497,24 +551,6 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
     const short = facts.nameOf(owner)
     const a = short === owner ? s.agents.find(x => x.id === owner) : undefined
     return a ? a.description || a.type : short
-  }
-
-  const section = (id: string, title: string, meta: string, body: () => RenderChildren) => {
-    const isOpen = sections.includes(id)
-    return (
-      <Box key={`section-${id}`} flexDirection="column" gap="xs">
-        <Button key={`s-${id}`} label={`${isOpen ? 'Close' : 'Open'} ${title}: ${meta}`} plain onPress={() => acts.toggleSection(id)}>
-          <Text>{isOpen ? '▾' : '▸'} </Text>
-          <Text weight="medium">{title}</Text>
-          <Text color="inactive"> {meta}</Text>
-        </Button>
-        {isOpen && (
-          <Box key={`open-${id}`} flexDirection="column" gap="sm" paddingX="sm">
-            {body()}
-          </Box>
-        )}
-      </Box>
-    )
   }
 
   const { open, late, newestClosed, earlierClosed, done, answered } = facts.asks
@@ -571,7 +607,7 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
         ? section('finished', 'Finished', counted([[crew.done, 'done'], [crew.failed, 'failed']]), () => [
             batch?.endedAt ? small(`Last batch: ${receipt(batch)}`) : null,
             finished.map(helperRow),
-            more('more-finished', crew.finished.length - finished.length, view.isDoneAll === true && crew.finished.length > FINISHED_SHOWN, acts.showFinished),
+            more('more-finished', 'finished helpers', crew.finished.length - finished.length, view.isDoneAll === true && crew.finished.length > FINISHED_SHOWN, acts.showFinished),
           ])
         : null}
       {facts.activity.length
@@ -582,7 +618,9 @@ export function desktopPane(els: ElementTable<'desktop'>, s: DesktopIn, acts: Ac
               .reverse()
               .map(r => (
                 <Box key={`act-${r.owner}-${r.id}`} flexDirection="row" gap="sm">
-                  <Text size="caption">{who(r.owner)}</Text>
+                  <Text size="caption" {...reads(who(r.owner))}>
+                    {who(r.owner)}
+                  </Text>
                   {grow(small(callText(r)))}
                   {r.status === 'err' && (
                     <Text size="caption" color="error">

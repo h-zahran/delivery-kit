@@ -310,8 +310,9 @@ test('tools: an idle clock asks for no pane list and reads usage only every 30 s
     panes++
     return { value: [] }
   })
-  on('session.usage', () => {
-    reads++
+  on('session.usage', ($, e) => {
+    // What a read asks for besides, the breakdown, is counted in context.test.tsx.
+    if (!e.breakdown) reads++
     return { value: usageOf(5) }
   })
   on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'ag-1' }))

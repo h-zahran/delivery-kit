@@ -193,8 +193,9 @@ test('core L3: an idle clock reads usage every 30 s, so /clear is seen with noth
   let startedAt = 5
   let reads = 0
   let opened = 0
-  on('session.usage', () => {
-    reads++
+  on('session.usage', ($, e) => {
+    // What a read asks for besides, the breakdown, is counted in context.test.tsx.
+    if (!e.breakdown) reads++
     return { value: usageOf(startedAt) }
   })
   on('ui.render', { component: 'AbovePrompt' }, ($, e) => {

@@ -856,7 +856,10 @@ test('terminal: in a small pane with twenty helpers and a run of the pipeline, w
 
 test('terminal: in a small pane with twenty helpers, the one that waits for you is in sight', ENGINE, async ($, on) => {
   const s = await ownSession($, on, () => ({
-    context: { window: 200_000, percent: 71, tokens: 142_000 },
+    context: {
+      window: 200_000, percent: 71, tokens: 142_000,
+      breakdown: { rawMaxTokens: 200_000, isAutoCompactEnabled: true, autoCompactThreshold: 167_000, categories: [{ name: 'Messages', kind: 'used', tokens: 120_000 }] },
+    },
     rateLimits: ['five_hour', 'seven_day'].map(kind => ({ kind, percentUsed: 80, resetsAt: new Date(START + 60 * MIN).toISOString() })),
     cost: { usd: 3 },
   }))
@@ -870,25 +873,42 @@ test('terminal: in a small pane with twenty helpers, the one that waits for you 
     const ui = await $.ui.mount(site)
     const cards = ((await ui.drawn()) as Node).children ?? []
     await ui.unmount()
-    // The header is a card of plain rows; what waits for you follows it.
-    return cards.slice(0, 2).flatMap(card => {
-      if (typeof card === 'string') return []
-      const parts = card.props?.key === 'hdr' ? (card.children ?? []) : [card]
-      return parts.map(p => ({ key: typeof p === 'string' ? undefined : p.props?.key, text: runOf(p) }))
-    })
+    return cards.flatMap(card => (typeof card === 'string' ? [] : [{ key: card.props?.key, text: runOf(card) }]))
   }
   expect((await rows()).some(r => r.key === 'needs')).toBe(false)
   await s.leave({ tool: 'Bash', command: 'git push', agentId: 'ag-19' })
   await s.needsOk('Bash', 'ag-19')
   await s.clock.advance(12 * SEC)
   const seen = await rows()
-  const at = seen.findIndex(r => r.key === 'needs')
-  expect(at).toBeGreaterThan(4)
-  expect(at).toBeLessThan(18)
-  expect(seen[at]?.text).toContain('part 19')
-  expect(seen[at]?.text).toContain('OK for Bash')
+  // Above every card: nothing that grows below it, such as the opened context, moves it out of sight.
+  expect(seen.slice(0, 2).map(r => r.key)).toEqual(['needs', 'hdr'])
+  expect(seen[0]?.text).toContain('part 19')
+  expect(seen[0]?.text).toContain('OK for Bash')
   // It alone waits, so there are no others to count.
-  expect(seen[at]?.text).not.toContain('+')
+  expect(seen[0]?.text).not.toContain('+')
+  await s.close()
+})
+
+// The context with all the engine tells of it: closed, opened, and near its end.
+test('terminal baseline: the context', ENGINE, async ($, on) => {
+  let tokens = 63_000
+  const s = await ownSession($, on, () => ({
+    context: {
+      window: 1_000_000, percent: Math.round(tokens / 10_000), tokens,
+      breakdown: {
+        rawMaxTokens: 400_000, isAutoCompactEnabled: true, autoCompactThreshold: 367_000,
+        categories: [{ name: 'System prompt', kind: 'used', tokens: 2757 }, { name: 'Messages', kind: 'used', tokens: 46_689 }, { name: 'Free space', kind: 'free', tokens: 304_000 }],
+      },
+    },
+    rateLimits: [],
+  }))
+  await s.begin()
+  await s.pane('the context', 'hdr')
+  await s.pane('the context, opened', 'hdr', 'x-context')
+  await s.spawn('build the form')
+  tokens = 350_000
+  await s.clock.advance(5 * SEC)
+  await s.band('the context near its end: band')
   await s.close()
 })
 

@@ -17,7 +17,7 @@ import { faceOf, MAIN_TINT, robotSvg, tintOf } from './desktop-robot'
 import { cellsOf } from './fit'
 import { fmtEta } from './forecast'
 import { fmtTime } from './format'
-import { lateText, mainStateOf, needText, shownNow, stateOf } from './selectors'
+import { lateText, mainStateOf, nearText, needText, shownNow, stateOf } from './selectors'
 import type { BandView } from './selectors'
 
 export type BandIn = {
@@ -80,11 +80,14 @@ export function desktopBand(els: ElementTable<'desktop'>, s: BandIn, acts: BandA
   add('others', need && band.others)
   add('late', lateText(band.late), 'warning')
   add('failed', crew.failed > 0 && `${crew.failed} failed`, 'error')
+  const { percent } = band.context
+  const near = nearText(band.context)
+  add('near', capital(near), 'error')
   add('done', crew.done > 0 && (band.status === 'all done' ? `${crew.done} helper${crew.done === 1 ? '' : 's'}` : `${crew.done} done`))
   add('five', crew.isOn && fiveHour?.outMs !== undefined && `5h limit ${Math.round(fiveHour.percent)}%, out in ${fmtEta(fiveHour.outMs)}`, 'warning')
   add('batch', last && `last batch ${fmtTime(last.wallMs)}`)
   add('cost', u.cost && fmtCost(u.cost))
-  add('ctx', u.ctxPercent !== undefined && `Context ${u.ctxPercent}%`)
+  add('ctx', !near && percent !== undefined && `Context ${percent}%`)
   let room = s.bodyColumns - FIXED - said
   const cut = figures.findIndex(f => (room -= GAP + Math.ceil(cellsOf(f.text) * SMALL)) < 0)
   const kept = cut < 0 ? figures : figures.slice(0, cut)
