@@ -88,7 +88,7 @@ waits() {
   printf '{"runner":"tap","batchSeconds":20}\n' > "$RD/fault-setup.json"
   one="$(only A0 "$(L11)" low wait.sh)"
   list "$one,$(for i in 1 2 3 4 5 6 7 8; do printf '%s\n' "$one" | jq -c --arg i "A$i" '.id = $i'; echo ,; done)$(printf '%s\n' "$one" | jq -c '.id = "A9"')"
-  fr
+  frs
   ends 0
   printf '3\n' > "$BATS_TEST_TMPDIR/s"
   s="$(date +%s)"
@@ -105,7 +105,7 @@ waits() {
   waits
   printf '{"runner":"tap","batchSeconds":12}\n' > "$RD/fault-setup.json"
   list "$(only A "$(L11)" low wait.sh)"
-  fr
+  frs
   ends 0
   jq '.results[0] += {disagree: true, verdict: "INCONCLUSIVE"}' "$RES" > "$RES.x" && mv "$RES.x" "$RES"
   printf '5\n' > "$BATS_TEST_TMPDIR/s"
