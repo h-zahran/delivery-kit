@@ -1,10 +1,14 @@
-// What moves by itself: each robot and the band's spinner (robot-clip.ts). And
-// what a person who asked for less motion sees: each of them standing still.
+// What moves by itself: in the terminal each robot and the band's spinner
+// (robot-clip.ts), and the dot that blinks with the pane's clock; in the desktop
+// app one picture. And what a person who asked for less motion sees: all of it
+// standing still.
 
 import { expect, mock, test } from 'claude-code/testing'
-import type { Args } from 'claude-code'
+import type { TestBody } from 'claude-code/testing'
+import type { Args, On } from 'claude-code'
 import { clipOf, frameAt, spinClip } from './anim'
 import type { Clip } from './anim'
+import { mayMove, mustRest, toldOf } from './motion'
 import { ROBOTS } from './robots'
 import type { State } from './robots'
 
@@ -12,6 +16,8 @@ import type { State } from './robots'
 declare const console: { log: (line: string) => void }
 
 const ENGINE = { timeoutMs: 15_000 }
+
+type Engine = Parameters<TestBody>[0]
 
 const PANE = {
   plugin: 'mission-control',
@@ -59,6 +65,9 @@ type Moving = {
   unmount: () => Promise<void>
   // Claude Code 2.1.311 has no such call, and tells a Client nothing about motion.
   setMotionReduced?: (isReduced: boolean) => Promise<void>
+  setWindowFocused?: (isFocused: boolean) => Promise<void>
+  post: (data: unknown, scope?: { in: string }) => Promise<void>
+  redraw: (props?: unknown) => Promise<void>
 }
 const shown = async (ui: Moving, key: string) => rowsOf((await ui.drawn({ in: key })) as Node).join('\n')
 const clipFor = async (ui: Moving, key: string): Promise<Clip> => {
@@ -75,8 +84,8 @@ const play = async (ui: Moving, key: string, ms: number, ticks: number) => {
   return seen
 }
 
-// Each moving part, on each surface that draws one. The desktop's robots, in the
-// pane and on the band, are pictures that stand still (desktop-robot.test.ts).
+// Each part that a Client moves, on each surface that draws one. The desktop's
+// one moving robot is a picture (desktop-robot.test.ts); its tests are below.
 const PARTS = [
   { what: 'a robot in the pane', site: PANE, key: 'r-ag-1-c', surfaces: ['terminal'] },
   { what: "the band's spinner", site: BAND, key: 'mc-spin', surfaces: ['terminal'] },
@@ -129,17 +138,253 @@ for (const { what, site, key, surfaces } of PARTS) {
   })
 }
 
-// A part that moves there again belongs in PARTS, and in CI's count of them.
-test('motion: nothing on the desktop moves by itself', ENGINE, async ($, on) => {
-  mock.clock(on)
-  on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'ag-1' }))
-  await $.agent.spawn(spawnArgs('scan docs'))
-  const clients = (n: Node | string): number => (typeof n === 'string' ? 0 : (n.type === 'Client' ? 1 : 0) + (n.children ?? []).reduce((sum, c) => sum + clients(c), 0))
-  for (const site of [PANE, BAND]) {
-    const ui = (await $.ui.mount({ ...site, surface: 'desktop' } as never)) as unknown as Moving
-    expect(clients((await ui.drawn()) as Node)).toBe(0)
-    await ui.unmount()
+// --- the desktop: one picture, and only where it is clear that nobody asked for less
+
+const SENSE = 'mc-motion'
+const nodesOf = (n: Node | string): Node[] => (typeof n === 'string' ? [] : [n, ...(n.children ?? []).flatMap(nodesOf)])
+const mount = async ($: Engine, site: object, surface: string) => (await $.ui.mount({ ...site, surface } as never)) as unknown as Moving
+/** Whose picture moves, and how many Clients the drawing holds. */
+const look = async (ui: Moving) => {
+  const nodes = nodesOf((await ui.drawn()) as Node)
+  return {
+    moves: nodes.filter(n => n.type === 'Svg' && String(n.props?.source).includes('<set ')).map(n => String(n.props?.alt)),
+    clients: nodes.filter(n => n.type === 'Client').map(n => String(n.props?.key)),
   }
+}
+const turnIn = (n: Node | string): string => String((nodesOf(n).find(x => x.type === 'Client' && x.props?.key === SENSE)?.props?.props as { turn?: string } | undefined)?.turn)
+
+const start = ($: Engine) => $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true } as unknown as Args<'session.start'>)
+/** One helper at work, and main at rest. */
+async function helperAtWork($: Engine, on: On) {
+  const clock = mock.clock(on)
+  on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'ag-1' }))
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
+  on('session.start', () => ({ cwd: '/w' }))
+  return { clock, begin: () => $.agent.spawn(spawnArgs('scan docs')) }
+}
+
+test('motion: on the desktop one robot moves, and stands still once less motion is asked for or the window is left', ENGINE, async ($, on) => {
+  const { begin } = await helperAtWork($, on)
+  await begin()
+  const ui = await mount($, PANE, 'desktop')
+  if (!ui.setMotionReduced || !ui.setWindowFocused) {
+    // An engine that does not say what the person asked for: nothing moves there.
+    expect((await look(ui)).moves).toEqual([])
+    await ui.unmount()
+    return
+  }
+  const alone = (await look(ui)).moves
+  expect(alone.length).toBe(1)
+  expect(alone[0]).toContain('scan docs')
+  await ui.setMotionReduced(true)
+  expect((await look(ui)).moves).toEqual([])
+  await ui.setMotionReduced(false)
+  expect((await look(ui)).moves).toEqual(alone)
+  await ui.setWindowFocused(false)
+  expect((await look(ui)).moves).toEqual([])
+  await ui.setWindowFocused(true)
+  expect((await look(ui)).moves).toEqual(alone)
+  // Main at work: it moves, and the helper rests.
+  await $.turn.start({ text: 'go', turnId: 't-main' })
+  expect((await look(ui)).moves).toEqual(['Main: Thinking'])
+  await ui.unmount()
+  console.log('motion: less motion tested, one robot on desktop')
+})
+
+test('motion: on the desktop the pane asks through one Client, and the band and the small form hold nothing that moves', ENGINE, async ($, on) => {
+  const { begin } = await helperAtWork($, on)
+  await begin()
+  const pane = await mount($, PANE, 'desktop')
+  expect((await look(pane)).clients).toEqual([SENSE])
+  await pane.redraw({ ...PANE.props, placement: 'widget' })
+  expect(await look(pane)).toEqual({ moves: [], clients: [] })
+  await pane.unmount()
+  const band = await mount($, BAND, 'desktop')
+  expect(await look(band)).toEqual({ moves: [], clients: [] })
+  await band.unmount()
+})
+
+const YES = { isReduced: false, isFocused: true }
+test('motion: a yes from an earlier life of the pane, or one that is no answer, moves nothing', ENGINE, async ($, on) => {
+  const { begin } = await helperAtWork($, on)
+  await begin()
+  const ui = await mount($, PANE, 'desktop')
+  const turn = turnIn((await ui.drawn()) as Node)
+  await ui.post({ turn, isReduced: true, isFocused: true }, { in: SENSE })
+  expect((await look(ui)).moves).toEqual([])
+  for (const data of [{ turn: 'another', ...YES }, YES, 'yes', null, [], { turn, isReduced: 'false', isFocused: 1 }, { turn, isReduced: null, isFocused: null }]) {
+    await ui.post(data, { in: SENSE })
+    expect((await look(ui)).moves).toEqual([])
+  }
+  // The clear yes, for this life: now it moves, on every version.
+  await ui.post({ turn, ...YES }, { in: SENSE })
+  expect((await look(ui)).moves.length).toBe(1)
+  // Then an answer that is none: what it said before counts no more.
+  await ui.post({ turn, isReduced: null, isFocused: null }, { in: SENSE })
+  expect((await look(ui)).moves).toEqual([])
+  await ui.post({ turn, ...YES }, { in: SENSE })
+  // Minimized and back: it asks anew.
+  await ui.redraw({ ...PANE.props, placement: 'widget' })
+  await ui.redraw({ ...PANE.props })
+  const next = turnIn((await ui.drawn()) as Node)
+  expect(next).not.toBe(turn)
+  if (!ui.setMotionReduced) expect((await look(ui)).moves).toEqual([])
+  await ui.unmount()
+})
+
+test('motion: closed and opened again, the pane asks anew', ENGINE, async ($, on) => {
+  let panes: object[] = []
+  on('ui.panes', () => ({ value: panes as never }))
+  on('ui.open', () => {
+    panes = [{ id: 'mission-control', isShown: true, isPlaced: true }]
+    return { value: { isPlaced: true } as never }
+  })
+  on('ui.close', () => {
+    panes = []
+    return { value: undefined as never }
+  })
+  const { begin } = await helperAtWork($, on)
+  await begin()
+  const turns: string[] = []
+  for (let i = 0; i < 2; i++) {
+    await $.command.run({ command: 'mission', args: '' } as never)
+    const ui = await mount($, PANE, 'desktop')
+    turns.push(turnIn((await ui.drawn()) as Node))
+    await ui.post({ turn: turns[i], ...YES }, { in: SENSE })
+    await ui.unmount()
+    await $.command.run({ command: 'mission', args: '' } as never)
+  }
+  expect(new Set(turns).size).toBe(2)
+})
+
+// --- all of it off: by the mod's own option, or by Claude Code's "Reduce motion", which 2.1.311 tells too
+
+const DOT = /[●○](?= +\d+:\d\d)/
+/** The dots beside the running times, over a few beats of the pane's clock. */
+async function dotsOver($: Engine, clock: { advance: (ms: number) => Promise<void> }, surface: string): Promise<Set<string>> {
+  const seen = new Set<string>()
+  for (let i = 0; i < 4; i++) {
+    const ui = await mount($, PANE, surface)
+    const dot = DOT.exec(rowsOf((await ui.drawn()) as Node).join('\n'))?.[0]
+    if (!dot) throw new Error('no dot beside a running time')
+    seen.add(dot)
+    await ui.unmount()
+    await clock.advance(1000)
+  }
+  return seen
+}
+
+/** The helper's robot as a surface without a Client draws it, over a few beats. */
+async function facesOver($: Engine, clock: { advance: (ms: number) => Promise<void> }, surface: string): Promise<Set<string>> {
+  const seen = new Set<string>()
+  for (let i = 0; i < 6; i++) {
+    const ui = await mount($, PANE, surface)
+    seen.add(rowsOf(nodesOf((await ui.drawn()) as Node).find(n => n.props?.key === 'r-ag-1') as Node).join('\n'))
+    await ui.unmount()
+    await clock.advance(1000)
+  }
+  return seen
+}
+
+const OFF = {
+  'the Motion option off': { options: { motion: false }, setting: undefined },
+  'Reduce motion on in Claude Code': { options: undefined, setting: true },
+} as const
+for (const [name, { options, setting }] of Object.entries(OFF)) {
+  test(`motion: with ${name}, nothing moves on any surface`, { ...ENGINE, ...(options ? { options } : {}) }, async ($, on) => {
+    on('ui.panes', () => ({ value: [{ id: 'mission-control', isShown: true, isPlaced: true }] as never }))
+    if (setting !== undefined) on('settings.read', () => ({ value: { prefersReducedMotion: setting } }) as never)
+    const { clock, begin } = await helperAtWork($, on)
+    await start($)
+    await begin()
+    await $.turn.start({ text: 'go', turnId: 't-main' })
+    const pane = await mount($, PANE, 'desktop')
+    // Not even the Client that asks.
+    expect(await look(pane)).toEqual({ moves: [], clients: [] })
+    await pane.unmount()
+    let clear: string | undefined
+    for (const { site, key } of PARTS) {
+      const ui = await mount($, site, 'terminal')
+      const clip = await clipFor(ui, key)
+      clear ??= clip.frames[clip.still]?.join('\n')
+      const still = await play(ui, key, clip.ms, Math.floor(clip.seq.length * 1.5))
+      expect(new Set(still).size).toBe(1)
+      expect(still[0]).toBe(clip.frames[clip.still]?.join('\n'))
+      await ui.unmount()
+    }
+    expect([...(await dotsOver($, clock, 'terminal'))]).toEqual(['●'])
+    // A surface without a Client: the frame that goes with the clock holds the clear pose.
+    for (const surface of ['vscode', 'mobile']) expect([...(await facesOver($, clock, surface))]).toEqual([clear])
+  })
+}
+
+// The engine hands every surface a Client, and draws an empty box for it where there is none.
+test('motion: where the engine draws no Client, the robot is there all the same and goes with the clock', ENGINE, async ($, on) => {
+  on('ui.panes', () => ({ value: [{ id: 'mission-control', isShown: true, isPlaced: true }] as never }))
+  const { clock, begin } = await helperAtWork($, on)
+  await start($)
+  await begin()
+  for (const surface of ['vscode', 'mobile']) {
+    const faces = [...(await facesOver($, clock, surface))]
+    expect(faces.length).toBeGreaterThan(1)
+    for (const face of faces) expect(face).toContain('╰┬─┬╯')
+    const band = await mount($, BAND, surface)
+    expect(rowsOf((await band.drawn()) as Node)[0]).toContain('◆')
+    await band.unmount()
+  }
+})
+
+test('motion: with nothing asked, or the wish for less motion said to be off, the terminal moves as it did', ENGINE, async ($, on) => {
+  on('ui.panes', () => ({ value: [{ id: 'mission-control', isShown: true, isPlaced: true }] as never }))
+  on('settings.read', () => ({ value: { prefersReducedMotion: false } }) as never)
+  const { clock, begin } = await helperAtWork($, on)
+  await start($)
+  await begin()
+  expect((await dotsOver($, clock, 'terminal')).size).toBe(2)
+})
+
+test('motion: the dot stands too once the terminal says that less motion is asked for', ENGINE, async ($, on) => {
+  on('ui.panes', () => ({ value: [{ id: 'mission-control', isShown: true, isPlaced: true }] as never }))
+  const { clock, begin } = await helperAtWork($, on)
+  await start($)
+  await begin()
+  const ui = await mount($, PANE, 'terminal')
+  const dot = async () => DOT.exec(rowsOf((await ui.drawn()) as Node).join('\n'))?.[0]
+  if (ui.setMotionReduced) {
+    await ui.setMotionReduced(true)
+    const seen = new Set<unknown>()
+    for (let i = 0; i < 4; i++) {
+      seen.add(await dot())
+      await clock.advance(1000)
+    }
+    expect([...seen]).toEqual(['●'])
+    await ui.setMotionReduced(false)
+  }
+  const seen = new Set<unknown>()
+  for (let i = 0; i < 4; i++) {
+    seen.add(await dot())
+    await clock.advance(1000)
+  }
+  expect(seen.size).toBe(2)
+  await ui.unmount()
+})
+
+test('motion: only a clear yes moves a picture, and only a clear no stops the terminal', async () => {
+  const told = (isReduced?: boolean, isFocused?: boolean) => ({ turn: 't', isReduced, isFocused })
+  expect(mayMove(false, told(false, true), 't')).toBe(true)
+  for (const x of [undefined, told(), told(false), told(undefined, true), told(true, true), told(false, false)]) expect(mayMove(false, x, 't')).toBe(false)
+  expect(mayMove(false, told(false, true), 'u')).toBe(false)
+  expect(mayMove(true, told(false, true), 't')).toBe(false)
+  expect(mustRest(false, told(true), 't')).toBe(true)
+  expect(mustRest(true, undefined, 't')).toBe(true)
+  for (const x of [undefined, told(), told(false, false)]) expect(mustRest(false, x, 't')).toBe(false)
+  expect(mustRest(false, told(true), 'u')).toBe(false)
+})
+
+test('motion: what a Client posts is read with care', async () => {
+  expect(toldOf({ turn: 't', isReduced: false, isFocused: true, more: 1 })).toEqual({ turn: 't', isReduced: false, isFocused: true })
+  expect(toldOf({ turn: 't', isReduced: null, isFocused: 'yes' })).toEqual({ turn: 't' })
+  for (const bad of [undefined, null, 'x', 3, [], {}, { turn: 7 }, { turn: '' }]) expect(toldOf(bad)).toBeUndefined()
 })
 
 test('motion: a robot that stands still changes its pose when its state changes', ENGINE, async ($, on) => {

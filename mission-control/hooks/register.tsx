@@ -7,7 +7,7 @@ import { costFrom, fmtCost, sameCost } from './cost'
 import type { Cost } from './cost'
 import { costSpark, dropCosts, fmtEta, pushSample } from './forecast'
 import { desktopBand } from './desktop-band'
-import { desktopPane } from './desktop-pane'
+import { desktopPane, SENSE } from './desktop-pane'
 import { applyStep, parseStep, stepToolArgs, stepToolFullName, withHint } from './progress'
 import { batchesOf, receipt, timeline } from './summary'
 import { addAsk, applyAskCall, ASK_TOOL_FULL, askToolArgs, composeContext, composePlanLine, composePlanRule, composeSection, fromPerson, markAnswered, parseAskCall, shownAsk, takeBack } from './asks'
@@ -30,6 +30,7 @@ import type { Limit, PipeTone } from './selectors'
 import { activityRows, kindCounts, squares } from './timeline'
 
 import { clipOf, frameAt, spinClip } from './anim'
+import { mayMove, mustRest, toldOf } from './motion'
 import { tintHex } from './robots'
 import type { State, Tint } from './robots'
 
@@ -63,6 +64,7 @@ const msgs = atom({ plugin: 'mission-control', key: 'msgs' } as const, [])
 const milestone = atom({ plugin: 'mission-control', key: 'milestone' } as const, 0)
 const doneOwed = atom({ plugin: 'mission-control', key: 'doneOwed' } as const, false)
 const pipe = atom({ plugin: 'mission-control', key: 'pipe' } as const, null)
+const motion = atom({ plugin: 'mission-control', key: 'motion' } as const, { isLess: false, told: {} })
 
 const PLUGIN = 'mission-control'
 const PANE = 'mission-control'
@@ -239,7 +241,10 @@ async function refreshUsage($: EngineInterface): Promise<void> {
 
 const isPaneShown = async ($: EngineInterface): Promise<boolean> => {
   const own = (await $.ui.panes()).find(p => p.id === PANE)
-  if (!own) isPaneDrawn = false
+  if (!own) {
+    isPaneDrawn = false
+    turns.clear()
+  }
   return own !== undefined && own.isShown && own.isPlaced
 }
 
@@ -478,7 +483,9 @@ const mapStatus = (s: string): RunStatus =>
   s === 'completed' ? 'done' : s === 'failed' || s === 'killed' ? 'failed' : s === 'idle' ? 'idle' : 'running'
 
 async function openPane($: EngineInterface, focus: boolean): Promise<boolean> {
+  turns.clear()
   await refreshUsage($)
+  await refreshMotion($)
   await safe(() => refreshPipe($))
   const opened = await $.ui.open({
     id: PANE,
@@ -544,6 +551,28 @@ let chimePlatform: Platform | undefined
 let chimePlayer = 0
 // The `sounds` option (/config): off, no clip plays. Set at each load; a change reloads the module.
 let soundsOn = true
+// The `motion` option (/config): off, nothing moves. Set at each load, as the one above.
+let motionOn = true
+// The pane's present life on each surface. What its Client said in an earlier one
+// is no answer to whether anything may move now, so each drawing asks under a new
+// name once the pane was closed, minimized or loaded again.
+const turns = new Map<string, string>()
+let turnN = 0
+const turnOf = (surface: string, now: number): string => {
+  const turn = turns.get(surface) ?? `${now}-${++turnN}`
+  turns.set(surface, turn)
+  return turn
+}
+// The Clients that say it: the desktop's own, and main's robot in the terminal.
+const TELLERS = [SENSE, 'r-main-c']
+
+// Claude Code's own "Reduce motion": 2.1.311 tells it here and nowhere else.
+async function refreshMotion($: EngineInterface): Promise<void> {
+  await safe(async () => {
+    const isLess = (await $.settings.read({ key: 'prefersReducedMotion' })) === true
+    if ((await read($, motion)).isLess !== isLess) await update($, motion, m => ({ ...m, isLess }))
+  })
+}
 // One of the mod's own clips, each at most once per 10 s; never throws, never waits.
 // A system with no way to play it ('none', or no Linux player) stays quiet.
 function playChime($: EngineInterface, at: number, kind: SoundKind = 'done'): void {
@@ -613,6 +642,8 @@ async function migrate($: EngineInterface): Promise<void> {
 export const register: Register = (on, options) => {
   // On unless the person turned it off: an engine that passes no value keeps the sounds.
   soundsOn = options?.sounds !== false
+  motionOn = options?.motion !== false
+  turns.clear()
   // Claude Code needs the person (a permission, a question): the "ding-dong".
   on('classic.Notification', async ($, e, next) => {
     if (isNeedsYou(e.notification_type)) playChime($, await $.clock.now(), 'needsYou')
@@ -648,6 +679,7 @@ export const register: Register = (on, options) => {
       homeDir = (isWindows ? await $.env.get('USERPROFILE') : undefined) || (await $.env.get('HOME')) || undefined
     })
     await refreshUsage($)
+    await refreshMotion($)
 
     // Animation ticks only while something works; usage and the agent list every 5 s.
     let beat = 0
@@ -700,7 +732,10 @@ export const register: Register = (on, options) => {
         // and usage now and then, so the limit meters and /clear (usageStartedAt) stay current.
         if (!isWorking && lastWaitN === 0) {
           if (beat % 5 === 0) await safe(() => reconcile($))
-          if (beat % IDLE_USAGE_BEATS === 0) await refreshUsage($)
+          if (beat % IDLE_USAGE_BEATS === 0) {
+            await refreshUsage($)
+            await refreshMotion($)
+          }
           return
         }
         const now = await $.clock.now()
@@ -715,6 +750,7 @@ export const register: Register = (on, options) => {
         })
         if (beat % 5 === 0) {
           await refreshUsage($)
+          await refreshMotion($)
           await safe(() => reconcile($))
         }
       })().catch(() => undefined)
@@ -1286,11 +1322,19 @@ export const register: Register = (on, options) => {
     return message ? next({ ...e, props: { ...e.props, message, suffix: '' } }) : next(e)
   }).catch(($, e, next) => next(e))
 
+  // A Client's word is code's, not the person's: read with care, and only from the pane as it is now.
+  on('ui.message', async ($, e, next) => {
+    const isOurs = e.component === 'Pane' && e.requestId === PANE && TELLERS.includes(e.element)
+    const told = isOurs ? toldOf(e.data) : undefined
+    if (told && told.turn === turns.get(e.surface)) await safe(() => update($, motion, m => ({ ...m, told: { ...m.told, [e.surface]: told } })))
+    return next(e)
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     isPaneDrawn = true
     const els = $.ui.resolve(e)
     const { Box, Text, Button } = els
-    const Client = 'Client' in els ? els.Client : undefined
+    const Client = e.surface === 'terminal' && 'Client' in els ? els.Client : undefined
     const t = await read($, tick)
     const now = await $.clock.now()
     const m: MainLoop = await read($, main)
@@ -1311,8 +1355,15 @@ export const register: Register = (on, options) => {
     // Inside a card: the frame and one space each side.
     const inner = cols - 4
     const BAR = Math.max(6, inner - 19)
+    // What stops all motion here, whatever this surface's own Client says.
+    const { isLess, told } = await read($, motion)
+    const isOff = !motionOn || isLess
+    const isWidget = e.props.placement === 'widget'
+    if (isWidget) turns.delete(e.surface)
+    const turn = isOff || isWidget ? undefined : turnOf(e.surface, now)
+    const isStill = mustRest(isOff, told[e.surface], turn ?? '')
     // The pane redraws once a second: a pulse reads better than a slow spinner.
-    const spin = t % 2 ? '●' : '○'
+    const spin = isStill || t % 2 ? '●' : '○'
 
     const facts = paneOf({ main: m, agents: list, files: touched, usage: u, samples, asks: askList, tracks: tr, pipe: pipeRun }, now)
     // HELPERS draws the held and the resting ones too (their robots sit), each with its own word.
@@ -1349,6 +1400,8 @@ export const register: Register = (on, options) => {
           view: v,
           bodyColumns: e.props.bodyColumns || WIDTH,
           placement: e.props.placement,
+          mayMove: turn !== undefined && mayMove(isOff, told[e.surface], turn),
+          turn,
           now,
         },
         {
@@ -1454,11 +1507,11 @@ export const register: Register = (on, options) => {
       if (Client)
         return (
           <Box key={key} width={ROBOT_W} height={3} flexShrink={0}>
-            <Client key={`${key}-c`} module="./robot-clip.ts" props={clip} width={ROBOT_W - 1} height={3} />
+            <Client key={`${key}-c`} module="./robot-clip.ts" props={{ ...clip, isStill: isOff, ...(isMain && turn ? { turn } : {}) }} width={ROBOT_W - 1} height={3} />
           </Box>
         )
       // A surface without Client draws a still frame that moves with the pane's clock.
-      const f = frameAt(clip, t)
+      const f = isStill ? { lines: clip.frames[clip.still] ?? [], colors: clip.colors[clip.still] ?? [] } : frameAt(clip, t)
       return (
         <Box key={key} width={ROBOT_W} height={3} flexShrink={0} flexDirection="column">
           {f.lines.map((l, i) => (
@@ -2529,7 +2582,7 @@ export const register: Register = (on, options) => {
 
     const els = $.ui.resolve(e)
     const { Box, Text, Button } = els
-    const Client = 'Client' in els ? els.Client : undefined
+    const Client = e.surface === 'terminal' && 'Client' in els ? els.Client : undefined
     const { crew, needs, last } = band
     const { states, done, failed, lead } = crew
     const { burn, isSpending, fiveHour } = band.limits
@@ -2611,7 +2664,7 @@ export const register: Register = (on, options) => {
       <Box flexDirection="row">
         {lead && Client && (
           <Box flexShrink={0} width={2}>
-            <Client key="mc-spin" module="./robot-clip.ts" props={spinClip(SPIN, C.run)} width={1} height={1} />
+            <Client key="mc-spin" module="./robot-clip.ts" props={{ ...spinClip(SPIN, C.run), isStill: !motionOn || (await read($, motion)).isLess }} width={1} height={1} />
           </Box>
         )}
         <Box flexGrow={1} flexShrink={1}>

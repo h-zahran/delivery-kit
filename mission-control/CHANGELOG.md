@@ -22,14 +22,26 @@ All notable changes to the `mission-control` plugin.
   `OK for Bash`. It keeps one height in every state. **Open** only opens the pane
   there; in the terminal `o` still closes it too. Its robot stands still, and
   the small spinner is gone from there.
+- **One robot moves in the desktop app's pane.** Who has waited for you longest
+  waves; else the main loop taps or thinks while it works, else the first helper at
+  work. It stands still as soon as you leave the window. It moves only where Claude
+  Code says that nobody asked for less motion, so not on 2.1.311.
+- **A Motion option.** In `/config`, beside Sounds: off, no robot, spinner or
+  blinking dot of the mod moves, in the terminal and in the desktop app. On by
+  default.
 
 ### Changed
 
 - **The band says `all done` only when nothing is left.** While the main loop still
   works, or a helper failed, or a request is still open, it says `helpers ended`.
+- **Less motion stops the blinking dot too.** The dot beside a running time stood
+  apart until now. And on Claude Code 2.1.311 its own **Reduce motion** setting now
+  stops the robots, which it did not before.
 
 ### Fixed
 
+- **The robots are back in VS Code and on mobile.** Their place in the pane was
+  empty there. They change with the pane's clock, once a second.
 - **The band no longer says `needs you` after you answered.** In the terminal a
   question takes the band's place, so its `needs you` was seen only after the
   answer, for as long as the approved command ran. The terminal's band now tells of

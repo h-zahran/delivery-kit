@@ -186,17 +186,26 @@ are on by default.
 
 ## Motion
 
-In the terminal the robots and the band's small spinner move. In the desktop app
-both the pane and the band stand still. If you asked for less motion, all of it
-stands still: each robot holds one clear pose, and still changes it when
-its helper waits, finishes or fails. The mod follows the **Reduce motion**
-setting in Claude Code's `/config` or, where that is unset, your computer's.
+In the terminal every robot moves, and so do the band's small spinner and the
+dot beside a running time. In the desktop app one robot of the pane moves: who
+has waited for you longest, else the main loop while it works, else the first
+helper at work. The others, the band and a minimized pane stand still.
 
-- Claude Code 2.1.311 does not tell the mod about this choice, so there the
-  robots keep moving. 2.1.358 does.
-- The small dot beside a running timer still blinks once a second.
-- In the desktop app the robots of the pane stand still for everyone. They
-  change with the state, not by themselves.
+There is one switch of the mod's own, and it follows yours:
+
+- **Motion**, beside **Sounds** in `/config`: off, nothing of the mod moves
+  anywhere. It is on by default.
+- If you asked for less motion, all of it stands still, whatever that switch
+  says: each robot holds one clear pose, and still changes it when its helper
+  waits, finishes or fails. The mod follows the **Reduce motion** setting in
+  Claude Code's `/config` or, where that is unset, your computer's. In the
+  desktop app it follows the app's own setting too. A change of the one in
+  `/config` can take half a minute to show.
+- In the desktop app the robot also rests while the window is not the one you use.
+
+Claude Code 2.1.311 tells the mod of its own **Reduce motion** setting and of no
+other. So there the desktop's robots always stand still, and the terminal's move
+unless that setting or **Motion** says otherwise.
 
 ## Changes
 

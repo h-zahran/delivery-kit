@@ -63,6 +63,8 @@ type Session = {
   talk?: TalkLine[]
   messages?: Msg[]
   isTalkOn?: boolean
+  /** The person may see motion. */
+  mayMove?: boolean
   view?: Partial<View>
   bodyColumns?: number
   placement?: string
@@ -90,6 +92,7 @@ const inputOf = (s: Session): DesktopIn => {
     view: { expanded: '', isBandHidden: false, ...s.view },
     bodyColumns: s.bodyColumns ?? 56,
     placement: s.placement ?? 'dock',
+    mayMove: s.mayMove ?? false,
     now: NOW,
   }
 }
@@ -127,7 +130,7 @@ const walk = (n: Node | string, see: (n: Node) => void): void => {
   see(n)
   for (const c of n.children ?? []) walk(c, see)
 }
-type Seen = { root: Node; at: (key: string) => string; keys: string[]; pictures: string[]; all: string }
+type Seen = { root: Node; at: (key: string) => string; keys: string[]; pictures: string[]; moving: string[]; all: string }
 function seen(root: Node): Seen {
   const nodes: Node[] = []
   walk(root, n => nodes.push(n))
@@ -139,6 +142,7 @@ function seen(root: Node): Seen {
     },
     keys: nodes.map(n => n.props?.key).filter((k): k is string => typeof k === 'string'),
     pictures: nodes.filter(n => n.type === 'Svg').map(n => String(n.props?.alt)),
+    moving: nodes.filter(n => n.type === 'Svg' && String(n.props?.source).includes('<set ')).map(n => String(n.props?.alt)),
     all: textOf(root).replace(/\s+/g, ' ').trim(),
   }
 }
@@ -191,15 +195,18 @@ const ALL_OPEN = ['asks', 'finished', 'activity', 'files', 'messages', 'talk']
 // `Progress` and a Button that holds a Box, and the pane is then blank.
 // (The engine itself writes `bold` beside a semibold weight.)
 const TAKES: Record<string, readonly string[]> = {
-  Box: ['key', 'flexDirection', 'flexGrow', 'flexShrink', 'gap', 'padding', 'paddingX', 'paddingY', 'width', 'height', 'minWidth', 'alignItems', 'justifyContent', 'borderStyle', 'borderColor', 'backgroundColor'],
+  Box: ['key', 'flexDirection', 'flexGrow', 'flexShrink', 'gap', 'padding', 'paddingX', 'paddingY', 'width', 'height', 'minWidth', 'alignItems', 'justifyContent', 'borderStyle', 'borderColor', 'backgroundColor', 'position', 'top', 'left'],
   Text: ['key', 'color', 'size', 'weight', 'bold', 'tabular', 'italic', 'wrap', 'dir'],
   Svg: ['key', 'source', 'alt', 'width', 'height'],
+  // The one that asks whether the picture may move: a cell of its own, over nothing.
+  Client: ['key', 'module', 'props', 'width', 'height'],
   Button: ['key', 'label', 'plain', 'dimColor'],
 }
 const COLORS = ['text', 'inactive', 'success', 'warning', 'error', 'claude', 'promptBorder']
 
 const SHAPES: Record<string, Session> = {
   'nothing yet': {},
+  'one that moves': { main: loop({ tools: [going('x')] }), mayMove: true },
   'main alone': { main: loop({ tools: [going('x')] }) },
   'main waits': { main: loop({ waitSince: NOW - 9 * SEC, waitTool: 'Bash' }) },
   'everything, folded': FULL,
@@ -230,27 +237,51 @@ const SHAPES: Record<string, Session> = {
   'a seat of a later version': { ...FULL, placement: 'somewhere-new' },
 }
 
+/** No element, prop or color that Claude Code 2.1.311 would refuse, and nothing two Buttons share. */
+function holdsOnlyWhatIsTaken(root: Node): void {
+  const keys = new Set<string>()
+  walk(root, n => {
+    const takes = TAKES[n.type]
+    expect(takes ? n.type : `an element with no list: ${n.type}`).toBe(n.type)
+    const { key, ...props } = n.props ?? {}
+    expect(Object.keys(props).filter(p => !takes?.includes(p))).toEqual([])
+    for (const p of ['color', 'borderColor', 'backgroundColor']) if (props[p] !== undefined) expect(COLORS).toContain(props[p])
+    // A press and a focus find their Button again by its key.
+    if (n.type === 'Button') {
+      expect(typeof key).toBe('string')
+      expect(keys.has(String(key))).toBe(false)
+      keys.add(String(key))
+      expect((n.children ?? []).filter(c => typeof c !== 'string' && c.type !== 'Text')).toEqual([])
+    }
+    if (n.type === 'Svg') expect(String(props.alt)).not.toBe('')
+  })
+}
+
 for (const [name, s] of Object.entries(SHAPES)) {
   test(`desktop: ${name}: the engine takes the drawing, and it holds only what an older engine takes`, ENGINE, async ($, on) => {
     const { root } = await studio($, on)(s)
-    const keys = new Set<string>()
-    walk(root, n => {
-      const takes = TAKES[n.type]
-      expect(takes ? n.type : `an element with no list: ${n.type}`).toBe(n.type)
-      const { key, ...props } = n.props ?? {}
-      expect(Object.keys(props).filter(p => !takes?.includes(p))).toEqual([])
-      for (const p of ['color', 'borderColor', 'backgroundColor']) if (props[p] !== undefined) expect(COLORS).toContain(props[p])
-      // A press and a focus find their Button again by its key.
-      if (n.type === 'Button') {
-        expect(typeof key).toBe('string')
-        expect(keys.has(String(key))).toBe(false)
-        keys.add(String(key))
-        expect((n.children ?? []).filter(c => typeof c !== 'string' && c.type !== 'Text')).toEqual([])
-      }
-      if (n.type === 'Svg') expect(String(props.alt)).not.toBe('')
-    })
+    holdsOnlyWhatIsTaken(root)
   })
 }
+
+// --- what moves
+
+test('desktop: of all the robots one moves, who has waited for you longest, and none unless it may', ENGINE, async ($, on) => {
+  const draw = studio($, on)
+  const crew = crowd(20)
+  expect((await draw({ main: loop(), agents: crew, mayMove: true })).moving).toEqual(['task h16: Needs you'])
+  expect((await draw({ main: loop(), agents: crew })).moving).toEqual([])
+  expect((await draw({ main: loop({ waitSince: NOW - HOUR, waitTool: 'Bash' }), agents: crew, mayMove: true })).moving).toEqual(['Main: Needs you'])
+  expect((await draw({ main: loop(), agents: [run('a', { tools: [going('x')] })], mayMove: true })).moving).toEqual(['Main: Thinking'])
+  expect((await draw({ agents: [run('a', { tools: [going('x')] }), run('b')], mayMove: true })).moving.length).toBe(1)
+  expect((await draw({ agents: [ended('a')], mayMove: true })).moving).toEqual([])
+  // Seven wait and six are in sight: the one that moves is among them.
+  const seven = await draw({ agents: Array.from({ length: 7 }, (_, i) => run(`w${i}`, { waitSince: NOW - (70 - i) * SEC, waitTool: 'Bash' })), mayMove: true })
+  expect(seven.moving.length).toBe(1)
+  expect(seven.keys).not.toContain('helper-w0')
+  // The small form stands still.
+  expect((await draw({ main: loop(), agents: crew, placement: 'widget', bodyColumns: 24, mayMove: true })).moving).toEqual([])
+})
 
 // --- who waits for you
 
@@ -749,6 +780,9 @@ test('desktop: the mod draws it on the desktop alone, and a press opens and clos
   const ui = await $.ui.mount(PANE as never)
   const now = async () => seen((await ui.drawn()) as Node)
   expect((await now()).keys).toContain('helper-ag-2')
+  // As the mod draws it, with the Client that a drawing made here cannot have.
+  holdsOnlyWhatIsTaken((await now()).root)
+  expect((await now()).keys).toContain('mc-motion')
   await ui.press({ key: 'x-ag-2' })
   expect((await now()).keys).toContain('details-ag-2')
   // One at a time, as in the terminal.
