@@ -1008,10 +1008,18 @@ fake_uname() {
 # TAP lets a directive stand with no space after its `#`, in any letter case.
 @test "a TODO directive and a SKIP with no space are red, whatever their spacing and case" {
   repo
-  local d
+  local d n=0
+  # Recorded once in each spelling. tap-check judges the rest by the same rules,
+  # and starts a tenth of the programs.
+  verdict_is red 0 '1..2' 'ok 1 one' 'ok 2 two # TODO later'
+  verdict_is red 0 '1..2' 'ok 1 one' 'ok 2 two #skip'
   for d in '# TODO later' '# todo' '#TODO later' '#  Todo: later' '#SKIP later' '#skip' '#TODO(later)' '#SKIP!' '#	Skip' '# Skipped: no tool'; do
-    verdict_is red 0 '1..2' 'ok 1 one' "ok 2 two $d"
+    tap '1..2' 'ok 1 one' "ok 2 two $d"
+    run bash "$PROG" tap-check "$TAP"
+    { [ "$status" -eq 1 ] && [[ "$output" == *TODO* || "$output" == *skipped* ]]; } || { echo "judged green, or red for another reason: $d: $output"; false; }
+    n=$((n + 1))
   done
+  [ "$n" -eq 10 ]
   # A comment line of its own, and a number after a hash, are no directive.
   verdict_is green 0 '1..2' 'ok 1 one' '# TODO: tidy this up' 'ok 2 closes issue #12'
   # A test's own name can hold the letters.

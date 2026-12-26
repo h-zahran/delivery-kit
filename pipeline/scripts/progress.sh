@@ -67,7 +67,10 @@ SK_SCRATCH='' TEXT_COPY='' TR_MSG='' TR_ERR='' SHOW_MSG='' STATE_VAL='' STATE_LO
 CARD_TMP='' CARD_DUE='' CARD_SESSION=''
 on_exit() {
   local rc=$?
-  rm -f "${SK_SCRATCH:-}" "${TEXT_COPY:-}" "${TR_MSG:-}" "${TR_ERR:-}" "${SHOW_MSG:-}" "${STATE_VAL:-}" "${CARD_TMP:-}"
+  # Most commands made none of these, and a program started for nothing is
+  # what a run pays most for on Windows.
+  [ -z "${SK_SCRATCH:-}${TEXT_COPY:-}${TR_MSG:-}${TR_ERR:-}${SHOW_MSG:-}${STATE_VAL:-}${CARD_TMP:-}" ] \
+    || rm -f "${SK_SCRATCH:-}" "${TEXT_COPY:-}" "${TR_MSG:-}" "${TR_ERR:-}" "${SHOW_MSG:-}" "${STATE_VAL:-}" "${CARD_TMP:-}"
   if [ -n "${STATE_LOCK:-}" ]; then lock_remove "$STATE_LOCK" || true; fi
   # A clock stops no run: what refused `question` is said, and it exits 0.
   if [ "$SOFT_EXIT" = 1 ] && [ "$rc" -ne 0 ]; then warn "no question time is recorded, and the run goes on"; exit 0; fi
@@ -913,7 +916,7 @@ last_word() {
 lock_ours() {
   local me="${CLAUDE_CODE_SESSION_ID:-}" lf f whose holder holder_s sess_s taken_s way
   ! word_in "$2" "$LOCK_FREE" || return 0
-  lf="$(lock_file)"
+  lf="$STATE_ROOT/lock"
   if [ ! -e "$lf" ]; then
     { [ -n "$me" ] && ! word_in "$2" "$LOCK_OTHERS"; } || return 0
     ! last_word "$@" || return 0
@@ -924,6 +927,11 @@ lock_ours() {
     [ -n "$me" ] || return 0
     die "$lf is not a file, so it holds no lock, and $2 is refused: look at it, and remove it yourself"
   fi
+  # Nearly every call: this run's lock, and this session's where it has an id.
+  # One program answers that. What follows is for a refusal and the odd shapes.
+  # shellcheck disable=SC2016 # a jq program: its $ names are jq's
+  if jq -e -s --arg f "$1" --arg me "$me" 'length == 1 and (.[0] | type == "object" and .feature == $f
+      and ($me == "" or .session == $me))' "$lf" > /dev/null 2>&1; then return 0; fi
   holder="$(lock_holder "$lf")"; shown holder_s "$holder"
   # Two spellings can name one state file, as where letter case is ignored.
   f="$1"

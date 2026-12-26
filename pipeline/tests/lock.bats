@@ -121,6 +121,25 @@ listed() { sed -n "s/^$1=\" \\(.*\\) \"\$/\\1/p" "$PROG"; }
   passes one board "$F"
 }
 
+# Every writing command asks for the lock, and on Windows starting a program
+# costs more than what it does. Asked with two, and seven more forks, the guard
+# helped push two eval fixtures past the 60 s limit there.
+@test "the lock is asked for with one program, whichever session holds it" {
+  local real who
+  real="$(command -v jq)"
+  mkdir bin
+  printf '%s\n' '#!/usr/bin/env bash' 'case "$*" in *.delivery-kit/lock) echo x >> "$COUNT" ;; esac' "exec \"$real\" \"\$@\"" > bin/jq
+  chmod +x bin/jq
+  passes one lock-take "$F" one
+  # The card reads the lock too, and there is none where git shows its folder.
+  : > .gitignore
+  for who in one -; do
+    : > count
+    COUNT="$PWD/count" PATH="$PWD/bin:$PATH" passes "$who" phase-start "$F" C
+    [ "$(grep -c x count)" -eq 1 ] || { echo "session $who: the lock was read $(grep -c x count) times"; false; }
+  done
+}
+
 @test "phase-done DONE closes a finished run while another run holds the lock" {
   passes one lock-take "$F" one
   passes one phase-start "$F" DONE
@@ -165,6 +184,9 @@ listed() { sed -n "s/^$1=\" \\(.*\\) \"\$/\\1/p" "$PROG"; }
     mkdir -p ".delivery-kit/runs/$h" 2> /dev/null || continue
     cp "$SF" ".delivery-kit/runs/$h/progress.json"
     jq -n --arg h "$h" --arg s "s${esc}[31m" '{feature: $h, session: $s, taken_at: ("t" + $s)}' > "$LOCK"
+    # Git Bash makes a folder with a line feed in its name, and jq there prints
+    # a carriage return before it: no such run is found, so nothing is refused.
+    [ "$(jq -r .feature "$LOCK")" = "$h" ] || continue
     cp "$LOCK" lock.before
     as one lock-take "$F" one
     [ "$status" -eq 1 ] || { echo "a live run's lock was taken over: $h"; false; }
