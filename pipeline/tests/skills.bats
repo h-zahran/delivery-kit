@@ -351,8 +351,9 @@ PINS
 }
 
 
-# One harness per run, feature 057. The span is whole: a sentence that adds a cap
-# ("at most ten faults"), or lets a reviewer read the harness first, would pass a
+# One harness per run, feature 057; one script for it, feature 062. The span is
+# whole: a sentence that adds a cap ("at most ten faults"), or lets a reviewer read
+# another list first, or lets the focus alone say a fault survived, would pass a
 # phrase pin beside it. The owner's rule is that no check is dropped or capped.
 @test "the fault harness section of spec-review is exactly its rules" {
   local s
@@ -360,48 +361,74 @@ PINS
   exactly "$s" 'the fault harness section' <<'TEXT'
 ## The fault harness
 
-A fault script breaks the code on purpose and checks that a test goes red.
-Its mechanics are the harness: the throwaway copy, the test runner's path,
-and the facts that make it run. The faults are what it tries. In a pipeline
-run there is one harness, at `.delivery-kit/runs/<feature>/fault-harness.sh`,
-and each brief names `<feature>`. With no run directory, this section does
-not apply.
+A fault breaks the code on purpose, to check that a test goes red. In a
+pipeline run one script plants them:
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/faults.sh" <feature> <list>`, from the
+repository's top. Each brief names `<feature>`. The comment at the script's
+top gives the form of the list and of the setup file, and what each exit
+means. With no run directory, this section does not apply.
 
-- The first actor that needs to plant a fault saves the harness there, with
-  the facts it needed at the top, by writing a temporary file and renaming it.
-  A later actor reuses and extends it, and never builds another. This binds
-  phases H and J, and I's reviewers and fix step. Among agents running at
-  once, the brief names the one that owns the file, and only it writes or
-  repairs it. In phase I that is the tests reviewer.
-- In phase I only the tests reviewer may create the harness. Another reviewer
-  uses it if it exists, or else names the fault in its finding. I's fix step
-  runs a fault named that way through the harness before it accepts or
-  declines the finding.
+- `.delivery-kit/runs/<feature>/fault-setup.json` holds what every list
+  shares: the runner, the setup, and `facts` for the next reader. The first
+  actor that needs to plant a fault writes it, by writing a temporary file and
+  renaming it. A later actor reuses and extends it. This binds phases H and J,
+  and I's reviewers and fix step. Among agents running at once, the brief
+  names the one that owns the file, and only it writes it. In phase I that is
+  the tests reviewer.
+- While phase I's reviewers work, only the tests reviewer plants faults.
+  Another reviewer names the fault in its finding, and I's fix step plants it
+  before it accepts or declines the finding.
 - The tests reviewer writes its own faults to
-  `.delivery-kit/runs/<feature>/faults-tests.txt` BEFORE it reads the harness.
-  The harness shares mechanics, never a fault list, so judgement stays
-  independent.
+  `.delivery-kit/runs/<feature>/faults-tests.json` BEFORE it reads
+  `fault-setup.json` or another list. The mechanics are shared, never a fault
+  list, so judgement stays independent.
 - Run every fault the work needs. Nothing caps the number of faults, and no
-  lens is dropped because a harness exists.
-- A harness works only on a throwaway copy, and runs from inside it. It never
-  edits the working tree and never writes to git in the repository. A reviewer
-  writes only in the run directory and in a temporary folder of its own.
-- Each actor runs the harness once with no fault, and again after the harness
-  or the tree changes. That run must stay green: a copy that cannot start its
-  tests makes every fault read as caught.
-- A harness reports a fault that changed no byte as a fault that did not land,
-  never as a test that stayed green. A fault counts as caught only when the
-  output names the failing test as failed: its own `not ok` line in TAP, or
-  the line the project's test runner prints for one failed test.
-- Before writing anything under the run directory for this, or running a
-  harness or a faults file, read what is there, and from the repository's top
-  run `git ls-files -- ':(literal,icase).delivery-kit'`. Only exit 0 with empty
-  output lets it go on: a tracked file, link or submodule can bring a file to
-  that path that git calls untracked. On any other answer, do not use that
-  path, and say so. The first actor then keeps the harness in a temporary
-  folder of its own, its report names the folder, and the rules above hold.
-- A harness that breaks is repaired in place, and the fact that broke it is
-  added at its top.
+  lens is dropped to save time.
+- Give each fault its `test`, the test meant to catch it, and its `focus`, the
+  command that runs that test alone. The focus runs first and saves most of
+  the time. It never decides that a fault survived: only the whole file does.
+  Leave the focus out when the runner cannot run one test alone.
+- Give the runner a time limit for each test: about five times the slowest one,
+  and 5 s or more. A fault that hangs is then named soon. In Node, where it is
+  supported, give the `focus` `--test-force-exit` too, and never the whole
+  command: without it a timer that the fault leaves running can hold the focus
+  until its limit, and again when it is tried alone.
+- Give each call the 600 s a foreground command may take. It ends in time by
+  itself: put no `timeout` before it, or what it did is lost. `batchSeconds` in
+  the setup file makes a call shorter. On exit 3, run the command it prints last, and go on so until the exit is not 3. Between those
+  calls, and before `--again`, change nothing that `setup` brings in: the
+  script cannot see it. A result that it says "so far" is not one yet, and
+  supports no finding.
+- A fault that reads CAUGHT is a candidate. Read the lines shown under it: it
+  is proven only when they show the break that was planted. A broken fixture,
+  a syntax error or a failed import proves nothing. Before you conclude
+  anything from one you reject, run it with `--again <id>`: the whole file,
+  alone.
+- A fault that reads SURVIVED broke the code, and no test that ran saw it.
+  Judge whether the break matters. It is a finding, unless it changes nothing
+  that the specification or a user can see: then say so in the report, with
+  its id. When the script names a file in which no fault was caught, first make
+  sure that the tests load it from the copy: an installed package, or a path
+  that leads to the project, hides every fault.
+- NOT-LANDED, INCONCLUSIVE and TOO-LONG are not proven, and none is left so.
+  Repair the fault's text or its command and run it, under the same id, from a
+  new list such as `faults-tests-2.json`; or report a finding that says what is
+  not proven, and why.
+- Before writing anything under the run directory for this, or running a list
+  or a harness that is there, read what is there, and from the repository's
+  top run `git ls-files -- ':(literal,icase).delivery-kit'`. Only exit 0 with
+  empty output lets it go on: a tracked file, link or submodule can bring a
+  file to that path that git calls untracked. On any other answer, do not use
+  that path, and say so: the faults then need a harness of the actor's own.
+- A harness of the actor's own is also for a fault the script cannot plant,
+  such as a deleted file, and for a project it cannot serve. It stays in a
+  temporary folder of the actor's own, and the report names the folder and
+  says why. It works only on a throwaway copy, never edits the working tree
+  and never writes to git in the repository. It runs with no fault first and
+  last, and both must stay green. A fault that changed no byte did not land.
+  A fault counts as caught only when the command does not end with 0 and the
+  output names a failed test that passed with no fault. Its lines are read as
+  for the script.
 TEXT
 }
 
@@ -483,15 +510,56 @@ PINS
   pins_in "$s" 'the ground rules' <<'PINS'
 - **A fault to plant** uses "The fault harness" in `pipeline:spec-review`; each brief names it. - **Test runs:**
 PINS
-  s="$(span "$ROOT/pipeline/docs/phases.md" '^## One fault harness per run$' '^## Questions that wait$')" || return 1
+  s="$(span "$ROOT/pipeline/docs/phases.md" '^## Planting faults$' '^## Questions that wait$')" || return 1
   exactly "$s" 'the phases.md section' <<'TEXT'
-## One fault harness per run
+## Planting faults
 
 To check that a test can go red, a run breaks the code on purpose in a
-throwaway copy. Several actors do this in one run. They share one harness,
-saved in the run directory, so none of them rebuilds the mechanics or
-rediscovers the same facts. They share nothing else, so their judgement stays
-independent. `pipeline:spec-review` holds the rules.
+throwaway copy. `scripts/faults.sh` does this for every actor of a run.
+`pipeline:spec-review` holds the rules, and the comment at the script's top
+gives the form of its two files. The actors share the setup file, so none of
+them rediscovers the same facts. They share no list of faults, so their
+judgement stays independent.
+
+It is fast in three ways, and none of them drops a check:
+
+- **The matching test first.** Only a failed test that is named, and that
+  passes the same way with no fault, ends a fault there. When that test stays
+  green, or the result is not clear, the whole file runs.
+- **Up to four at once**, each in a copy of its own. `maxParallelFaults` lowers
+  it.
+- **One ready copy.** Your files and `setup` are prepared once, and each run
+  starts from a clean copy of that.
+
+Each whole file also runs with no fault, before the faults and after them.
+When either is not green, the faults that used it are not proven. A failure
+that a neighbour could have caused, such as a port in use, runs again alone.
+
+Results stay valid while your files, the list and the setup file stay the
+same. The script cannot see a change in what `setup` brings in, so a finished
+list with a `setup` runs again from the start.
+
+The script reads the output of `node --test --test-reporter=spec`,
+`pytest -v`, `go test -v`, and anything that prints TAP with numbered tests.
+For another runner, give it two patterns, one for a passed test and one for a
+failed one, with a real line of each to check them on. Many runners print a
+passed test's name only with an option such as `--verbose`.
+A script that runs the whole command again after a failure needs the two
+patterns too.
+
+A test that hangs is named only when the runner has a time limit of its own:
+give `node --test` one with `--test-timeout`. Give the `focus` the option
+`--test-force-exit` too, where your Node has it, or a timer that a fault leaves
+running keeps the command alive. Leave it out of the whole command: that it no
+longer ends is a sign too. The script waits 30 s or more for such a command, and often tries it
+again alone.
+
+What the copies leave out: files git ignores, and the files of a submodule.
+Bring those in with `setup`. Put a large folder that tests only read, such as
+`node_modules`, in the folder `FAULT_SHARED` names, and link to it. A tool that
+writes a cache inside that folder needs a copy instead. The folder that `setup`
+ran in moves after it. So what holds its full path, such as an editable
+install, does not work in the copies, and the run with no fault says so.
 TEXT
 }
 
