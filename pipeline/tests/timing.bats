@@ -10,7 +10,7 @@ bats_require_minimum_version 1.5.0
 load ../../tests/helper
 
 setup() {
-  PROG="$ROOT/pipeline/scripts/progress.sh"
+  PROG="${PROGRESS_SH_UNDER_TEST:-$ROOT/pipeline/scripts/progress.sh}"
   WORK="$BATS_TEST_TMPDIR/work"
   mkdir -p "$WORK"
   cd "$WORK" || return 1
@@ -324,6 +324,43 @@ metrics() { p metrics "$F"; }
   gate quiet K '{"answer":"yes"}' asked
   # A later attempt whose answer stands from the first asks nothing.
   gate quiet K '{"answer":"yes"}'
+}
+
+@test "G's questions asked at F.5 are waits of F.5, and G is not called unasked" {
+  begun --started 2026-12-25T10:00:00Z
+  p phase-start "$F" F.5
+  at 10:01:00; p question "$F" shown implementer
+  at 10:04:00; p question "$F" answered
+  p state-set "$F" gates G '{"answer":"claude"}'
+  # Between the two questions the run is parked at F.5, and names no gate of G.
+  run bash "$PROG" board "$F"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$(jq -c '[.current_phase, .gate]' <<<"$output" | tr -d '\r')" = '["F.5",null]' ] || { echo "$output"; false; }
+  p question "$F" shown review
+  at 10:05:00; p question "$F" answered
+  p state-set "$F" gates G '{"answer":"claude","reviewMode":"commits"}'
+  at 10:09:00; p phase-done "$F" F.5
+  p phase-start "$F" G
+  run --separate-stderr bash "$PROG" phase-done "$F" G
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ] || { echo "phase-done G said: $stderr"; false; }
+  p phase-start "$F" DONE
+  is "$MF" '.timing | [.phases["F.5"].ownerWaitSeconds, .phases["F.5"].workSeconds, .phases.G.ownerWaitSeconds, .ownerWaitSeconds]' '[240,300,0,240]'
+  is "$MF" '[.timing.gaps[] | select(test("no question was recorded"))]' '[]'
+  # Another question of F.5 is none of G's.
+  p phase-start "$F" F.5
+  jq '.timing.waits |= map(.kind = "review-later")' "$SF" > "$BATS_TEST_TMPDIR/t.json"
+  cp "$BATS_TEST_TMPDIR/t.json" "$SF"
+  p phase-start "$F" G
+  run --separate-stderr bash "$PROG" phase-done "$F" G
+  [[ "$stderr" == *"no question was recorded"* ]] || { echo "phase-done G said: $stderr"; false; }
+  # What was asked at F.5 answers for no other gate.
+  jq '.timing.waits |= map(.kind = "implementer")' "$SF" > "$BATS_TEST_TMPDIR/t.json"
+  cp "$BATS_TEST_TMPDIR/t.json" "$SF"
+  p phase-start "$F" K
+  p state-set "$F" gates K '{"answer":"yes"}'
+  run --separate-stderr bash "$PROG" phase-done "$F" K
+  [[ "$stderr" == *"no question was recorded"* ]] || { echo "phase-done K said: $stderr"; false; }
 }
 
 # --- what metrics derives -----------------------------------------------------

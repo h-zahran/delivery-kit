@@ -56,12 +56,12 @@ die()  { printf 'progress.sh: %s\n' "$*" >&2; exit 1; }
 . "$SCRIPT_DIR/names.sh"
 
 # Every invocation removes what it made, on any exit: suite-key's scratch
-# file, a text file's checked copy, with_trailers' message copy and its
+# file, the mark of a start it is writing or has taken, a text file's checked copy, with_trailers' message copy and its
 # check's error file, show-message's record message, and the state lock
 # this process holds. Each name starts empty: one inherited from the
 # caller's environment names a file this process did not make, and an
 # inherited STATE_LOCK would also read as a lock already held.
-SK_SCRATCH='' TEXT_COPY='' TR_MSG='' TR_ERR='' SHOW_MSG='' STATE_VAL='' STATE_LOCK='' SOFT_EXIT=''
+SK_SCRATCH='' SK_START='' TEXT_COPY='' TR_MSG='' TR_ERR='' SHOW_MSG='' STATE_VAL='' STATE_LOCK='' SOFT_EXIT=''
 # The card's (see card_write): its temporary file, whether this command
 # changed something the card reports, and the session a removed lock named.
 CARD_TMP='' CARD_DUE='' CARD_SESSION=''
@@ -69,20 +69,22 @@ on_exit() {
   local rc=$?
   # Most commands made none of these, and a program started for nothing is
   # what a run pays most for on Windows.
-  [ -z "${SK_SCRATCH:-}${TEXT_COPY:-}${TR_MSG:-}${TR_ERR:-}${SHOW_MSG:-}${STATE_VAL:-}${CARD_TMP:-}" ] \
-    || rm -f "${SK_SCRATCH:-}" "${TEXT_COPY:-}" "${TR_MSG:-}" "${TR_ERR:-}" "${SHOW_MSG:-}" "${STATE_VAL:-}" "${CARD_TMP:-}"
+  [ -z "${SK_SCRATCH:-}${SK_START:-}${TEXT_COPY:-}${TR_MSG:-}${TR_ERR:-}${SHOW_MSG:-}${STATE_VAL:-}${CARD_TMP:-}" ] \
+    || rm -f "${SK_SCRATCH:-}" "${SK_START:-}" "${TEXT_COPY:-}" "${TR_MSG:-}" "${TR_ERR:-}" "${SHOW_MSG:-}" "${STATE_VAL:-}" "${CARD_TMP:-}"
   if [ -n "${STATE_LOCK:-}" ]; then lock_remove "$STATE_LOCK" || true; fi
   # A clock stops no run: what refused `question` is said, and it exits 0.
   if [ "$SOFT_EXIT" = 1 ] && [ "$rc" -ne 0 ]; then warn "no question time is recorded, and the run goes on"; exit 0; fi
 }
 trap on_exit EXIT
-usage() { die "usage: progress.sh <init|branch-cut|read|validate|phase-start|phase-done|question|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|ask-later|pending|answer|pending-check|abandon|get|board> <feature> [args]"; }
+usage() { die "usage: progress.sh <init|branch-cut|read|validate|phase-start|phase-done|question|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|report-check|ask-later|pending|answer|pending-check|abandon|get|board> <feature> [args]"; }
 
-# tap-check alone needs no jq: it reads a TAP file with awk, and the
-# repository's scripts/check-suite.sh calls it, which needs only bash and awk.
-if [ "${1:-}" != tap-check ]; then
-  command -v jq >/dev/null 2>&1 || die "jq is required and was not found on PATH"
-fi
+# tap-check and report-check need no jq: they read with awk, and the
+# repository's scripts/check-suite.sh calls the first, which needs only bash and
+# awk.
+case "${1:-}" in
+  tap-check|report-check) ;;
+  *) command -v jq >/dev/null 2>&1 || die "jq is required and was not found on PATH" ;;
+esac
 
 # JQB is -b when this jq takes it, and empty when it does not. -b (binary
 # output) keeps a native Windows jq from ending every line with CR, and
@@ -283,6 +285,9 @@ state_root_untracked() {
 # an attempt, and one still running by then is marked interrupted: its end was
 # never recorded, and none is made up. phase-done ends the attempt it matches,
 # once. question records a wait. Every stamp is UTC, in whole seconds.
+# unasked($p) is true for a gate that holds the owner's answer with no wait:
+# G's questions, implementer and review, are waits of F.5 when they are put
+# while the base suite runs.
 # A measure stops nothing: a `timing` that does not read is replaced by one
 # that says its start is unknown, as is one a release before this never made.
 # shellcheck disable=SC2016 # a jq program: its $ names are jq's
@@ -299,7 +304,7 @@ TIMING_DEFS='
            elif $p == "K" or $p == "L" then ($g.answer | type == "string" and (test("^auto") | not))
              and ($p == "K" or $g.joint != true)
            else false end)
-      and ([clocks | .waits[] | select(.phase == $p)] | length == 0);'
+      and ([clocks | .waits[] | select(.phase == $p or ($p == "G" and .phase == "F.5" and (.kind | test("^(implementer|review)$"))?))] | length == 0);'
 
 # question <feature> shown <kind> | answered — the owner's side of the clock:
 # run just before a question is put to the owner, and as soon as the reply is
@@ -904,7 +909,7 @@ lock_holder_run() {
 # abandon and lock-release end that session's work. Those two take
 # --other-session, for when it is gone. A command on neither list is guarded,
 # so one added later is too.
-LOCK_FREE=" init lock-take read validate get board from-validate piece-next pending pending-check suite-key suite-record suite-lookup suite-base-run tap-check metrics show-message "
+LOCK_FREE=" init lock-take read validate get board from-validate piece-next pending pending-check suite-key suite-record suite-lookup suite-base-run tap-check report-check metrics show-message "
 LOCK_OTHERS=" lock-release abandon guide commit-list suite-base "
 # last_word <feature> <command> [<phase>] — is this phase-done DONE on a
 # finished run? That run has let go of the lock, so the lock may be free, or
@@ -3445,8 +3450,9 @@ cmd_pending_check() {
 # them, and suite-lookup compares them too, never the file name alone, so a
 # record made under one mode is never reused under another. Records live
 # repository-wide, in .delivery-kit/suite-results/, so a later run finds
-# them. The verdict comes from the TAP, never from the exit code alone; see
-# TAP_AWK. What the key cannot see, a reuse assumes unchanged: git's refs
+# them. The verdict comes from the result, never from the exit code alone: the
+# TAP the command printed, see TAP_AWK, or the report config.testReport names,
+# which is part of the key too, see JUNIT_AWK. What the key cannot see, a reuse assumes unchanged: git's refs
 # other than HEAD's commit — the branch's name, tags, and other branches,
 # the base among them, so a range check against a base that moved can be
 # reused — files git ignores, an empty directory, the environment and the tools' versions, an
@@ -3462,8 +3468,15 @@ SUITE_DIR="$STATE_ROOT/suite-results"
 # never cited, in either direction, whichever version of the plugin wrote it.
 # Raise it whenever TAP_AWK or the lookup calls a run green that the rules
 # before did not, or red that they called green. 2: an ok line marked TODO,
-# or SKIP with no space after the #, is red. Records with no number are 1.
-SUITE_POLICY=2
+# or SKIP with no space after the #, is red. 3: the TAP of other tools and a
+# JUnit report are read, and a name with `\#` in it holds no directive.
+# Records with no number are 1.
+SUITE_POLICY=3
+
+# suite_mark <feature> — the file suite-key leaves when a report is named: the
+# key, written before the command runs, so a report older than it is not this
+# run's. suite-record takes it away, so one start serves one record.
+suite_mark() { printf '%s/suite-start' "$(run_dir "$1")"; }
 
 # suite_key <feature> [base] — sets SK_MODE, SK_TREE, SK_HEAD, SK_BYTES,
 # SK_CMD, SK_PLAT and SK_KEY; returns 1 with the reason in SK_WHY when there
@@ -3481,18 +3494,43 @@ suite_key() {
 }
 
 # suite_config <feature> [base] — the half of the key the state file gives:
-# validates it and sets SK_CMD, SK_MODE and, with base, SK_LEAVE; returns 1
-# with the reason in SK_WHY. Run from the repository's top level. Split from
+# validates it and sets SK_CMD, SK_MODE, SK_REPORT (the reports, one a line,
+# each in one form and once), SK_PHASE, SK_SKIPS, SK_RUN (when the run began,
+# which tells it from an older run of the same name) and, with base, SK_LEAVE;
+# returns 1 with the reason in SK_WHY. Run from the repository's top level. Split from
 # the git half because the base suite runner reads its configuration here,
 # in the main tree, and takes the key inside a checkout of the base commit,
 # which has no state file: one key, two places.
 suite_config() {
-  local sf spec d top here
-  SK_WHY='' SK_FAULT='' SK_KEY='' SK_LEAVE='' SK_HEAD=''
+  local sf spec d top here got line
+  SK_WHY='' SK_FAULT='' SK_KEY='' SK_LEAVE='' SK_HEAD='' SK_REPORT='' SK_RUN=''
   sf="$(cmd_validate "$1")" || exit 1
   SK_CMD="$(jqs '.config.testCommand? | strings' "$sf")" || SK_CMD=''
   if [ -z "$SK_CMD" ]; then SK_FAULT=1; SK_WHY="config.testCommand is not recorded as a string in $sf"; return 1; fi
-  SK_MODE="$(jqs '.config.suiteReuse? | if . == null then "commit" elif type == "string" then . else "?" end' "$sf")" || SK_MODE='?'
+  # One jq for all of them, one value a line; a tab stands for a value that is
+  # none of what its key takes.
+  got="$(jqs 'def line: if type == "string" and . != "" and (test("[\u0000-\u001f\u007f]") | not) then . else "\t" end;
+    (.config.suiteReuse? | if . == null then "commit" else line end), (.current_phase? | line),
+    (if .config.suiteReuseSkips? == true then "yes" else "no" end), (.timing.started? | line),
+    (.config.testReport? | if . == null then empty elif type == "array" and . != [] then .[] | line else line end)' "$sf")" || got='?'
+  { IFS= read -r SK_MODE; IFS= read -r SK_PHASE; IFS= read -r SK_SKIPS; IFS= read -r SK_RUN
+    while IFS= read -r line; do SK_REPORT="$SK_REPORT$line"$'\n'; done; } <<EOF
+$got
+EOF
+  # The reports first: a run whose result is not kept still names its failed
+  # tests from them.
+  if [ -n "$SK_REPORT" ]; then
+    got="$SK_REPORT" SK_REPORT=''
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      if [ "$line" = $'\t' ]; then SK_WHY="config.testReport in $sf is neither a path nor a list of paths"; return 1; fi
+      if ! report_path "$line"; then SK_WHY="$RP_WHY"; return 1; fi
+      case $'\n'"$SK_REPORT" in *$'\n'"$RP_PATH"$'\n'*) ;; *) SK_REPORT="$SK_REPORT$RP_PATH"$'\n' ;; esac
+    done <<EOF
+$got
+EOF
+    SK_REPORT="${SK_REPORT%$'\n'}"
+  fi
   case "$SK_MODE" in
     commit|files) ;;
     off) SK_WHY="config.suiteReuse is off: no suite result is kept or reused"; return 1 ;;
@@ -3524,10 +3562,103 @@ suite_config() {
 # with the reason in SK_WHY. The scratch file is the caller's, by any path.
 suite_key_here() {
   suite_key_check "$1" || return 1
+  if [ -n "$SK_REPORT" ]; then report_ignored || return 1; fi
   SK_PLAT="$(uname -s) $(uname -m)"
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
   SK_KEY="$(jqs -n -c --arg m "$SK_MODE" --arg h "$SK_HEAD" --arg b "$SK_BYTES" --arg c "$SK_CMD" --arg p "$SK_PLAT" \
-    --argjson pol "$SUITE_POLICY" '{mode: $m, head: $h, files: $b, command: $c, platform: $p, policy: $pol}' | git hash-object --stdin)" || die "could not hash the suite key"
+    --argjson pol "$SUITE_POLICY" --arg r "$SK_REPORT" '{mode: $m, head: $h, files: $b, command: $c, platform: $p, policy: $pol, report: ($r | split("\n"))}' | git hash-object --stdin)" || die "could not hash the suite key"
+}
+
+# report_ignored — returns 1, with the reason in SK_WHY, when a report the
+# command will write is one of the files the key covers: its result could never
+# be kept. The state directory is outside them. A tracked report is one of them,
+# and in a checkout of the base commit it would be there before the command ran.
+# Of a folder only the reports in it are asked, as git may ignore them by a
+# pattern of their names, beside a file it tracks. While there is none, nothing
+# is refused: a report git does not ignore gives no key once it is written.
+report_ignored() {
+  local p path_s specs=() held new
+  while IFS= read -r p; do specs+=(":(top,literal)$p"); done <<EOF
+$SK_REPORT
+EOF
+  held="$(git -c core.quotePath=false ls-files -- "${specs[@]}")" || die "could not list the report files"
+  new="$(git -c core.quotePath=false ls-files --others --exclude-standard -- "${specs[@]}")" || die "could not list the report files"
+  while IFS= read -r p; do
+    shown path_s "$p"
+    if report_among "$p" "$held"; then
+      SK_WHY="git tracks a file of the report '$path_s', so the run would change the files its result is kept for"; return 1
+    fi
+    if ! report_inside "$p/x"; then SK_WHY="the report '$path_s' leads out of the repository"; return 1; fi
+    case "$p" in "$STATE_ROOT"/*) continue ;; esac
+    if ! report_among "$p" "$new"; then
+      case "$p" in *.xml) git check-ignore -q -- "./$p" 2>/dev/null && continue ;; *) continue ;; esac
+    fi
+    SK_WHY="git does not ignore the report '$path_s', so the run would change the files its result is kept for: add it to .gitignore"; return 1
+  done <<EOF
+$SK_REPORT
+EOF
+}
+
+# report_among <path> <files git listed> — one of them is the report, or a
+# report right inside the folder. git puts a name with a quote in it in quotes.
+report_among() {
+  local l
+  while IFS= read -r l; do
+    l="${l#\"}"
+    case "$l" in
+      "$1"/*) case "$1" in *.xml) return 0 ;; esac
+        l="${l#"$1"/}"
+        case "$l" in */*) ;; *.xml|*.xml\") return 0 ;; esac ;;
+      "$1"|"$1\"") return 0 ;;
+    esac
+  done <<EOF
+$2
+EOF
+  return 1
+}
+
+# report_files <report> — sets RP_IN: the file a path names, there or not, or
+# the .xml files right inside a folder, a hidden one too, whatever each one is.
+report_files() {
+  local f
+  RP_IN=()
+  case "$1" in *.xml) RP_IN=("$1"); return 0 ;; esac
+  for f in "$1"/*.xml "$1"/.xml "$1"/.*.xml; do
+    if [ -e "$f" ] || [ -L "$f" ]; then RP_IN+=("$f"); fi
+  done
+}
+
+# report_there <paths, one a line> [<mark>] — sets RP_FOUND to the reports that
+# are there now, one a line, and with a mark to those newer than it; returns 1
+# when there is none. A path with no report hides none that comes after it.
+report_there() {
+  local p f list="$1" since="${2:-}"
+  RP_FOUND=''
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    report_files "$p"
+    for f in ${RP_IN[@]+"${RP_IN[@]}"}; do
+      if [ -e "$f" ] && { [ -z "$since" ] || [ "$f" -nt "$since" ]; }; then RP_FOUND="$RP_FOUND$f"$'\n'; fi
+    done
+  done <<EOF
+$list
+EOF
+  [ -n "$RP_FOUND" ]
+}
+
+# report_inside <file> — the folder of the file, or the nearest one above it
+# that exists, is inside the current directory, through every link.
+report_inside() {
+  local d="$1" real top
+  while case "$d" in */*) true ;; *) false ;; esac; do
+    d="${d%/*}"
+    [ -d "$d" ] || continue
+    real="$(CDPATH='' cd -P -- "./$d" 2>/dev/null && pwd -P)" || return 1
+    # The root is the one folder whose name ends in a slash.
+    top="$(pwd -P)"; top="${top%/}"
+    case "$real/" in "$top"/*) return 0 ;; esac
+    return 1
+  done
 }
 
 # SUITE_KEY_AWK reads five lists, each but the last ended by a line holding
@@ -3633,6 +3764,17 @@ suite_key_check() {
   SK_BYTES="$(printf '%s\n' "$entries" | git hash-object --stdin)" || die "could not hash the files' bytes"
 }
 
+# REASON_AWK tells a reason that names a TODO or an expected failure from that
+# of a plain skip, for both readers below. A reason is free text, so no list of
+# good ones can be made; a word taken wrongly only makes the suite run again.
+# One of more than 10,000 bytes is not read, and is no plain one.
+REASON_AWK='
+  function hopeful(s) {
+    if (length(s) > 10000) return 1
+    s = tolower(s); gsub(/[ \t\r\n_-]+/, " ", s)
+    return s ~ /todo|xfail|xpass|expected ?(to ?)?fail|known ?(fail|bug|issue)|not ?(yet ?)?implemented/
+  }'
+
 # TAP_AWK judges a TAP file, one copy of these rules for this plugin and the
 # delivery-kit repository's quickstarts (scripts/run-suite.sh there copies its
 # number and plan-first rules, per file, for what its renumbering hides):
@@ -3640,9 +3782,10 @@ suite_key_check() {
 # suite-record keeps it, and the repository's scripts/check-suite.sh, which
 # does not ship with this plugin, calls tap-check. (The repository's CI reads
 # its own shards' TAP with checks of its own.) It prints one line: eight counts — non-blank lines, plan
-# lines, the plan's count when the FIRST non-blank line is a plan (else 0),
-# ok lines, skips among them, TODOs among them, not ok lines, and non-TAP
-# lines — then OK, or the first rule the file breaks. A directive is read as
+# lines, the tests planned, ok lines, skips among them, TODOs among them, not
+# ok lines, and lines or numbers it cannot explain — then 1 when skips are the
+# only thing wrong, else 0, then OK, or the first rule the file breaks. A
+# directive is read as
 # TAP writes one: a `#`, spaces or none, then skip or todo in any letter
 # case. An ok whose NAME holds one reads the same, since bats escapes no `#`
 # in a name: that is red, which only means the suite runs again. A non-TAP line is one that is neither TAP
@@ -3653,60 +3796,196 @@ suite_key_check() {
 # before the ok count it also shortens. A run's stdout and stderr belong in
 # the one file: anything that is not TAP makes the result red, which only
 # means it is run again. The K tags are the rows of
-# specs/023-gate-reads-whole-changelog/contracts/check-suite.md. BINMODE=3
+# specs/023-gate-reads-whole-changelog/contracts/check-suite.md.
+#
+# With e the shape is the one bats prints: the plan first, and nothing
+# indented. Without it (specs/063-any-test-result) the TAP of other tools
+# reads too: a first line `TAP version 13` or `14`; a plan after the tests; a
+# block of details, `---` to `...`, right under a test line and two spaces
+# further in; `\#` and `\\` in a name; and groups of tests, four spaces further in
+# for each level, before the line of the group (Node, Deno, Perl) or after it
+# between `{` and `}` (Vitest). Each group has one plan, first or last in it,
+# and as many numbered tests as that plan names. A not ok, a skip or a TODO
+# counts at any level, and what is both, or a skip whose reason names a TODO, is
+# a TODO; the tests counted are the
+# innermost ones, so a group is not one more test, and a skipped group with
+# skipped tests in it is no skip more. A line that ends in `{` opens a group when
+# the next line is one level further in: a name may end so too. Where the TAP has
+# a header, as that of Vitest has, it opens one at once after a time or a
+# directive, and as the last line it is a group that was cut.
+#
+# BINMODE=3
 # keeps GNU Awk on Windows from stripping the CR itself, so the strip below
 # is this script's own rule everywhere; the file reaches awk on stdin, never
 # as an argument awk could read as an assignment.
 # shellcheck disable=SC2016 # an awk program: its $ names are awk's
 TAP_AWK='
+  function group(m) { if (gmsg == "") gmsg = m; stray++ }
+  function open_to(d) { while (deep < d) { deep++; id[deep] = ++ids; plans_in[deep] = 0; planned[deep] = 0; cnt[deep] = 0; after[deep] = 0; top[deep] = 0; twice[deep] = 0; low[deep] = 0; brace[deep] = 0; owed[deep] = 0; before[deep] = skips } }
+  # The line at d opens a group: with leaf, it was counted as a test, and with
+  # out as a skip, which the skips in the group stand for when it has any.
+  function opens(d, leaf, fine, out) {
+    brace[d] = 1; owed[d] = 0
+    if (leaf) { leaves--; if (fine) oks--; if (out) { skips--; owed[d] = 1 } }
+  }
+  function still(d) { if (d <= deep && brace[d]) { group("a group of tests is not closed"); brace[d] = 0 } }
+  # The level closes: its plan must be there, and name what it holds.
+  function shut(d) {
+    still(d)
+    if (d > 0) {
+      if (plans_in[d] == 0) group("a group of tests has no plan line")
+      else if (cnt[d] != planned[d]) group("a group of tests holds " cnt[d] " of the " planned[d] " its plan names")
+    }
+    if (plans_in[d] > 0 && cnt[d] == planned[d] && top[d] > planned[d]) low[d]++
+    badnum += twice[d] + low[d]
+    deep = d - 1
+  }
+  # What is open further in than level d, when a line of level d comes: one
+  # level belongs to a test line, as its group; anything else has no owner.
+  function settle(d, is_test) {
+    kids = 0; inside = 0
+    while (deep > d) {
+      if (deep == d + 1 && is_test) { kids = 1; inside = skips - before[deep] }
+      else group("a group of tests has no line of its own")
+      shut(deep)
+    }
+  }
+  function wide_line(   ind, t, d, was, v, w, l) {
+    if (block != "") {
+      if ($0 == block "...") { block = ""; return }
+      if ($0 ~ /^[ \t]*$/ || substr($0, 1, length(block)) == block) return
+      group("a block of details that is not closed"); block = ""
+    }
+    if ($0 ~ /^[ \t]*$/) return
+    n++
+    if (n == 1 && /^TAP version 1[34]$/) { header = 1; return }
+    was = under; under = -1
+    match($0, /^ */); ind = RLENGTH; t = substr($0, ind + 1)
+    if (t == "---" && was >= 0 && ind == was + 2) { block = substr($0, 1, ind); return }
+    if (t ~ /^#/) { under = -1; return }
+    if (ind % 4 != 0) { stray++; return }
+    d = ind / 4
+    if (maybe >= 0) { if (d == maybe + 1) opens(maybe, maybe_leaf, maybe_ok, maybe_out); maybe = -1 }
+    if (t == "}") {
+      if (d < deep && brace[d]) { brace[d] = 0; settle(d, 1); if (owed[d] && inside == 0) skips++ } else stray++
+      return
+    }
+    if (t ~ /^1[.][.][0-9]+$/) {
+      still(d); settle(d, 0); open_to(d)
+      if (d == 0) plans++
+      if (plans_in[d]++ > 0) { if (d > 0) plans++; twop = 1; return }
+      planned[d] = substr(t, 4) + 0; after[d] = (cnt[d] > 0)
+      if (planned[d] < 1 || t ~ /^1[.][.]0/) nil = 1
+      return
+    }
+    if (t !~ /^(not )?ok /) { stray++; return }
+    still(d); settle(d, 1); open_to(d)
+    if (after[d]) late++
+    split(t, w, /[ \t]+/); v = (w[1] == "not") ? w[3] : w[2]
+    cnt[d]++
+    if (v !~ /^[0-9]+$/ || v + 0 < 1 || ((id[d], v + 0) in seen)) twice[d]++
+    else { seen[id[d], v + 0] = 1; if (v + 0 > top[d]) top[d] = v + 0 }
+    if (!kids) leaves++
+    l = tolower(t); gsub(/\\\\/, "", l); gsub(/\\#/, "", l)
+    was = skips
+    if (w[1] == "not") nots++
+    else { if (!kids) oks++; directive(l) }
+    was = skips - was
+    if (was && inside > 0) { skips--; was = 0 }
+    under = ind
+    # Under a header, what Vitest writes before the brace is no name.
+    if (header && l ~ /# (time=[0-9.]+ms|skip|todo) \{$/) opens(d, !kids, w[1] != "not", was)
+    else if (t ~ / \{$/) { maybe = d; maybe_leaf = !kids; maybe_ok = (w[1] != "not"); maybe_out = was }
+  }
+  function directive(d,   td) {
+    td = (d ~ /#[ \t]*todo([^a-z0-9_-]|$)/)
+    if (!match(d, /#[ \t]+skip|#skip(ped)?([^a-z0-9_-]|$)/)) { if (td) todos++ }
+    else if (e == "" && td) todos++
+    else if (e == "" && hopeful(substr(d, RSTART))) { todos++; vague = 1 }
+    else skips++
+  }
+  function num(v) { if (v !~ /^[0-9]+$/ || (v + 0) in seen) badnum++; else seen[v + 0] = 1 }
+  BEGIN { deep = -1; maybe = -1; under = -1; block = "" }
   { sub(/\r$/, "") }  # K11
+  e == "" { wide_line(); next }
   /^[[:space:]]*$/ { next }
   { n++ }
   n == 1 { first = $0 }
   /^1[.][.][0-9]+$/ { plans++; if (n == 1) plan = substr($0, 4) + 0; next }
-  function num(v) { if (v !~ /^[0-9]+$/ || (v + 0) in seen) badnum++; else seen[v + 0] = 1 }
-  /^ok / { oks++; num($2); d = tolower($0)
-    if (d ~ /#[ \t]+skip|#skip(ped)?([^a-z0-9_-]|$)/) skips++
-    else if (d ~ /#[ \t]*todo([^a-z0-9_-]|$)/) todos++; next }
+  /^ok / { oks++; num($2); directive(tolower($0)); next }
   /^not ok / { nots++; num($3); next }
   /^#/ { next }
   { stray++ }
   END {
-    for (v in seen) if (v + 0 < 1 || v + 0 > plan) badnum++
-    if (msg == "" && n == 0) msg = "the TAP file is empty"  # K4
-    if (msg == "" && e != "" && first != "1.." e) msg = "the first non-blank line is not the plan line 1.." e  # K5
-    if (msg == "" && e == "" && first !~ /^1[.][.][1-9][0-9]*$/) msg = "the first non-blank line is not a plan line 1..N with N at least 1"  # K5
-    if (msg == "" && plans > 1) msg = "a second plan line: the run crashed or was concatenated"  # K6
+    if (n == 0) msg = "the TAP file is empty"  # K4
+    if (e != "") {
+      for (v in seen) if (v + 0 < 1 || v + 0 > plan) badnum++
+      if (msg == "" && first != "1.." e) msg = "the first non-blank line is not the plan line 1.." e  # K5
+      if (msg == "" && plans > 1) msg = "a second plan line: the run crashed or was concatenated"  # K6
+    } else {
+      open_to(0)
+      if (maybe >= 0 && header) group("a group of tests is not closed")
+      for (k = 0; k < deep; k++) still(k)
+      settle(0, 0)
+      has = plans_in[0]; plan = has ? planned[0] - cnt[0] + leaves : 0
+      full = (cnt[0] == planned[0]); shut(0)
+      if (msg == "" && !has && !plans) msg = "there is no plan line, 1..N, so nothing shows that the run came to its end"  # K5
+      if (msg == "" && twop) msg = "a second plan line: the run crashed or was concatenated"  # K6
+      if (msg == "" && nil) msg = "a plan that names no test: a plan line is 1..N with N at least 1"  # K5
+    }
     if (msg == "" && nots > 0) msg = nots " not ok"  # K9
-    if (msg == "" && skips > 0) msg = skips " skipped, and a skip is not a pass"  # K8
-    if (msg == "" && todos > 0) msg = todos " marked TODO, and a TODO is not a pass"
-    if (msg == "" && stray > 0) msg = stray " non-TAP line(s)"  # K10
-    if (msg == "" && oks + 0 != plan + 0) msg = "ok count " (oks + 0) ", expected " plan  # K7
-    if (msg == "" && badnum > 0) msg = badnum " test number(s) missing, repeated or outside the plan"
-    printf "%d %d %d %d %d %d %d %d %s\n", n, plans, plan, oks, skips, todos, nots, stray + badnum, (msg == "" ? "OK" : msg)
+    if (msg == "" && skips > 0) smsg = skips " skipped, and a skip is not a pass"  # K8
+    if (msg == "" && todos > 0) tmsg = todos (vague ? " marked TODO, or no plain skip, and neither is a pass" : " marked TODO, and a TODO is not a pass")
+    if (msg == "" && block != "") rest = "a block of details that never ends: the run stopped there"
+    if (msg == "" && rest == "" && gmsg != "") rest = gmsg
+    if (msg == "" && rest == "" && late > 0) rest = "a test after the plan that ends the tests"
+    if (msg == "" && rest == "" && stray > 0) rest = stray " non-TAP line(s)"  # K10
+    if (msg == "" && rest == "" && (e != "" ? oks + 0 != plan + 0 : !full)) rest = "ok count " (oks + 0) ", expected " plan  # K7
+    if (msg == "" && rest == "" && badnum > 0) rest = badnum " test number(s) missing, repeated or outside the plan"
+    only = (msg == "" && smsg != "" && tmsg == "" && rest == "" && oks > skips)
+    if (msg == "") msg = (smsg != "") ? smsg : (tmsg != "") ? tmsg : rest
+    printf "%d %d %d %d %d %d %d %d %d %s\n", n, plans, plan, oks, skips, todos, nots, stray + badnum + late, only, (msg == "" ? "OK" : msg)
   }'
 
 # tap_judge <tap file> [<expected count>] — sets TJ_PLAN, TJ_OK, TJ_SKIP,
-# TJ_TODO, TJ_NOT and TJ_STRAY, and TJ_MSG: empty when the run passes, else the first
-# rule it breaks. Only an explicit OK passes: awk failing to start or to
-# read, and printing nothing, dies, never a silent pass. stderr is discarded
-# BEFORE the file is opened, so the shell's own error for a file it cannot
-# open, which names the file as given, never prints.
+# TJ_TODO, TJ_NOT and TJ_STRAY, TJ_ONLY, 1 when skips are all that is wrong,
+# TJ_FAILED, always empty here, and TJ_MSG: empty when the run passes, else the
+# first rule it breaks. Without a count, a file whose last line has no end is
+# red: it was cut there, and what is lost may be a skip or the start of a group.
+# Only an explicit OK passes: awk failing to start or to read, and printing
+# nothing, dies, never a silent pass. stderr is discarded BEFORE the file is
+# opened, so the shell's own error for a file it cannot open, which names the
+# file as given, never prints.
 tap_judge() {
-  local counts n plans v
-  counts="$(awk -v BINMODE=3 -v e="${2:-}" "$TAP_AWK" 2>/dev/null < "$1")" || counts=''
-  read -r n plans TJ_PLAN TJ_OK TJ_SKIP TJ_TODO TJ_NOT TJ_STRAY TJ_MSG <<EOF
-$counts
+  local counts
+  counts="$(LC_ALL=C awk -v BINMODE=3 -v e="${2:-}" "$REASON_AWK$TAP_AWK" 2>/dev/null < "$1")" || counts=''
+  judged "$counts" || die "the TAP file cannot be read"
+  if [ -z "${2:-}" ] && { [ -z "$TJ_MSG" ] || [ "$TJ_ONLY" = 1 ]; } \
+     && ! LC_ALL=C awk -v BINMODE=3 'BEGIN { RS = "\001" } { s = $0 } END { exit substr(s, length(s)) != "\n" }' 2>/dev/null < "$1"; then
+    TJ_MSG='it ends in the middle of a line: the output was cut' TJ_ONLY=0 TJ_STRAY=$((TJ_STRAY + 1))
+  fi
+}
+
+# judged <lines> — reads the line both readers print first into the TJ_ names,
+# and what follows it, the names of failed tests, into TJ_FAILED; returns 1 when
+# the first is not such a line.
+judged() {
+  local n plans v
+  TJ_FAILED=''
+  case "$1" in *$'\n'*) TJ_FAILED="${1#*$'\n'}" ;; esac
+  read -r n plans TJ_PLAN TJ_OK TJ_SKIP TJ_TODO TJ_NOT TJ_STRAY TJ_ONLY TJ_MSG <<EOF
+$1
 EOF
-  for v in "$n" "$plans" "$TJ_PLAN" "$TJ_OK" "$TJ_SKIP" "$TJ_TODO" "$TJ_NOT" "$TJ_STRAY"; do
-    case "$v" in ''|*[!0-9]*) die "the TAP file cannot be read" ;; esac
+  for v in "$n" "$plans" "$TJ_PLAN" "$TJ_OK" "$TJ_SKIP" "$TJ_TODO" "$TJ_NOT" "$TJ_STRAY" "$TJ_ONLY"; do
+    case "$v" in ''|*[!0-9]*) return 1 ;; esac
   done
-  [ -n "$TJ_MSG" ] || die "the TAP file cannot be read"
+  [ -n "$TJ_MSG" ] || return 1
   if [ "$TJ_MSG" = OK ]; then TJ_MSG=''; fi
 }
 
 # tap-check <tap file> [<expected count>] — judges any TAP file, keyed or
-# not: the plan line first (1..<expected> when a count is given), one plan
+# not. Without a count, by the rules suite-record uses. With one, as strictly
+# as bats prints: the plan line first, 1..<expected>, one plan
 # line, as many ok lines as the plan names, numbered 1 to N in any order,
 # no skip, no TODO, no not ok, and no line that is neither TAP nor a `#`
 # comment.
@@ -3725,12 +4004,460 @@ cmd_tap_check() {
   printf 'suite ok: 1..%s, %s ok, 0 skipped, 0 not ok, 0 non-TAP\n' "$TJ_PLAN" "$TJ_OK"
 }
 
+# --- report files -------------------------------------------------------------
+# config.testReport names the JUnit XML the test command writes: one path or a
+# list, each a file (it ends in .xml) or a folder, whose report is every .xml
+# file right inside it. specs/063-any-test-result says what is read and why.
+
+# JUNIT_AWK judges the reports whose names come on stdin, one a line, as one
+# result, and prints the line TAP_AWK prints. All files go through one awk: a
+# program start for each would cost a Windows run minutes. The name of a
+# report never prints: a message starts with its place in the list and a tab.
+#
+# It is no full XML reader. `<` is the record separator, as no attribute and no
+# text may hold a raw one; only a comment, a CDATA part and a processing
+# instruction can, and each is passed over up to its own end. A `>` may stand
+# in an attribute, so a tag ends at the first one outside quotes. What it does
+# not know is an error and never a pass: a DOCTYPE, an element inside a test or
+# a suite that is not in the lists below, a status that is not, also one that is empty.
+#
+# Counts: a test is one testcase. failure, error and the flaky and rerun names
+# of Maven fail it; so does a status that says so, and one failure or error a
+# suite declares and lists nowhere. skipped, or a status or an attribute that
+# says it did not run, skips it. A skip is plain when its type is one of the
+# list below and its reason names no TODO; every other one counts as the TODO of
+# TAP, which no phase cites. What a test is is said once it is closed: a failure
+# before a TODO, a TODO before a skip, a skip before a pass. A
+# suite that declares tests must list as many, at every level or right inside
+# it: Node counts an inner group as one. An inner suite with no test in it is
+# never counted, so it cannot stand for a test that is missing. A count that is
+# no plain number is an error. After its line it prints the name of each failed
+# test, 200 at most: the report is the one place a quiet tool writes them, and
+# the next run writes over it.
+# shellcheck disable=SC2016 # an awk program: its $ names are awk's
+JUNIT_AWK='
+  function flaw(m) { stray++; if (rest == "") rest = at "\t" m; }
+  function safe(s) { gsub(/[^A-Za-z0-9_.:-]/, "?", s); return substr(s, 1, 40) }
+  function whole(v) { return v ~ /^[0-9]+$/ }
+  # A count a suite declares: 0 when it is not there, a fault when it is no number.
+  function count_of(a, what) {
+    if (!(a in A)) return 0
+    if (whole(A[a])) return A[a] + 0
+    flaw("a suite declares \047" safe(A[a]) "\047 " what); return 0
+  }
+  # A letter by its number, as the bytes of UTF-8: some tools write each letter
+  # that is not English so, those of a folder too. What is no letter is a
+  # question mark.
+  function letter(v) {
+    if (v < 1 || (v >= 55296 && v <= 57343) || v > 1114111) return "?"
+    if (v < 128) return sprintf("%c", v)
+    if (v < 2048) return sprintf("%c%c", 192 + int(v / 64), 128 + v % 64)
+    if (v < 65536) return sprintf("%c%c%c", 224 + int(v / 4096), 128 + int(v / 64) % 64, 128 + v % 64)
+    return sprintf("%c%c%c%c", 240 + int(v / 262144), 128 + int(v / 4096) % 64, 128 + int(v / 64) % 64, 128 + v % 64)
+  }
+  # An attribute or a text as it reads, decoded once.
+  function plain(s,   out, m, v, i) {
+    out = ""
+    while (match(s, /&#(x[0-9A-Fa-f]+|[0-9]+);/)) {
+      m = tolower(substr(s, RSTART + 2, RLENGTH - 3)); v = m + 0
+      if (substr(m, 1, 1) == "x") { v = 0; for (i = 2; i <= length(m); i++) v = v * 16 + index("0123456789abcdef", substr(m, i, 1)) - 1 }
+      out = out substr(s, 1, RSTART - 1) (v == 38 ? "&amp;" : letter(v)); s = substr(s, RSTART + RLENGTH)
+    }
+    s = out s
+    gsub(/&lt;/, "<", s); gsub(/&gt;/, ">", s); gsub(/&quot;/, "\"", s); gsub(/&apos;/, "\047", s); gsub(/&amp;/, "\\&", s)
+    return s
+  }
+  # s with one folder of this machine cut out of it, or named by a sign. The
+  # folder is found letter by letter and only whole: /work/app is not the start
+  # of /work/application or the end of src/work/app, but it is what follows -I.
+  # Only an ASCII letter tells that: Arabic has a comma of its own, and Chinese
+  # puts no space around a path.
+  # Windows asks no letter case, and writes both slashes. Of a letter that is not
+  # English awk knows no case, so there each byte of one stands for any other.
+  function alike(s) { s = tolower(s); gsub(/\\/, "/", s); gsub(/[\200-\377]/, "\001", s); return s }
+  function without(s, folder, sign,   low, out, i, before, next_, dos) {
+    dos = folder ~ /^[A-Za-z]:/; out = ""
+    if (dos) folder = alike(folder)
+    while (1) {
+      low = dos ? alike(s) : s
+      if (!(i = index(low, folder))) return out s
+      before = out substr(s, 1, i - 1); next_ = substr(s, i + length(folder))
+      if ((before ~ /[A-Za-z0-9_.~]$/ && before !~ /(^|[^A-Za-z0-9_.~\/\\-])-[A-Za-z]+$/) || next_ ~ /^[.-]*[A-Za-z0-9_]/) {
+        out = out substr(s, 1, i); s = substr(s, i + 1); continue
+      }
+      out = before sign; s = next_
+      if (sign == "") { if (s ~ /^[\/\\]/) s = substr(s, 2); else out = out "." }
+    }
+  }
+  function cut_tops(s,   i) { for (i = 1; i <= tops; i++) if (length(TOP[i]) > 1 && TOP[i] !~ /^[A-Za-z]:$/) s = without(s, TOP[i], ""); return s }
+  function last_part(s) { sub(/^.*[\/\\]/, "", s); return s }
+  # The file of a test, from the top level: many tools write its full path, and
+  # a full path can carry a user name into a public log. Of a file that is not
+  # below the top level only the last part is kept.
+  function place(s) {
+    sub(/^file:\/\//, "", s); if (s ~ /^\/[A-Za-z]:/) s = substr(s, 2)
+    s = cut_tops(s)
+    if (s ~ /^[\/\\]|^[A-Za-z]:|:\/\/|(^|[\/\\])[.][.][\/\\]/) s = last_part(s)
+    gsub(/\\/, "/", s)
+    return s
+  }
+  # A class or a name is a path only when all of it is one: `/api/users` is what
+  # many a test is called.
+  function maybe_place(s) {
+    s = cut_tops(s)
+    if (s ~ /^file:\/\/|^[A-Za-z]:[\/\\]|^\\\\/ || s ~ /^\/[^ ]*[.][A-Za-z0-9]+$/) return place(s)
+    return s
+  }
+  # The name of a test, fit to print, after its file and its class: Node calls
+  # each test at the top of a file by one class. It is put together and then
+  # cleaned as one text. What can disguise text, in hidden-chars.sh, is written
+  # here as bytes, as awk reads them, and becomes a question mark.
+  function named(file, class, name,   s, t, i) {
+    file = place(file); class = maybe_place(class)
+    s = cut_tops((file != "" && file != class ? file " > " : "") (class != "" ? class " > " : "") maybe_place(name))
+    for (i = 1; i <= homes; i++) if (length(HOME[i]) > 1) s = without(s, HOME[i], "~")
+    gsub(/[\001-\037\177]/, " ", s)
+    if (s ~ /[\200-\377]/) {
+      gsub(/\302[\200-\237\255]|\315\217|\330\234/, "?", s)
+      gsub(/\341\205[\237\240]|\341\236[\264\265]|\341\240[\213-\217]|\342\200[\213-\217\250-\256]|\342\201[\240-\257]/, "?", s)
+      gsub(/\343\205\244|\357\270[\200-\217]|\357\273\277|\357\276\240|\357\277[\260-\273]/, "?", s)
+      gsub(/\360\233\262[\240-\243]|\360\235\205[\263-\272]|\363\240[\200-\277][\200-\277]/, "?", s)
+      # What is left without each letter of UTF-8 is no letter.
+      t = s; gsub(/[\302-\337][\200-\277]|\340[\240-\277][\200-\277]|[\341-\354\356\357][\200-\277][\200-\277]|\355[\200-\237][\200-\277]/, "", t)
+      gsub(/\360[\220-\277][\200-\277][\200-\277]|[\361-\363][\200-\277][\200-\277][\200-\277]|\364[\200-\217][\200-\277][\200-\277]/, "", t)
+      if (t ~ /[\200-\377]/) gsub(/[\200-\377]/, "?", s)
+    }
+    if (length(s) > 300) { t = length(s); s = substr(s, 1, 300); sub(/[\300-\377][\200-\277]*$/, "", s); s = s " [cut, " t " bytes]" }
+    return s
+  }
+  # An attribute that says yes: some tools name a failure in one, and write no
+  # element for it.
+  function says(a) { return (a in A) && tolower(A[a]) !~ /^(|0|no|none|false)$/ }
+  # The reason of a skipped test in all its parts, of which the test itself may
+  # hold one: they are judged as one text when the test is closed.
+  function take(t) { if (length(note) <= 10000) note = note t }
+  function text(t) { if (taking) take(plain(t)); if (depth == 0 && t !~ /^[ \t\r\n]*$/) { flaw(roots ? "it goes on after its end" : "it is no XML"); return 0 } return 1 }
+  function state_of(v) {
+    v = tolower(v)
+    if (v ~ /^(run|completed|passed|pass|ok|success|successful)$/) return 0
+    if (v ~ /^(failed|failure|fail|error|errored)$/) { bad = 1; return 0 }
+    if (v ~ /^(skipped|skip|notrun|disabled|ignored|suppressed|pending)$/) { gone = 1; return 0 }
+    return 1
+  }
+  function enter(name,   up, k) {
+    up = depth ? kind[depth] : "none"
+    if (up == "none") {
+      if (roots++) { flaw("it goes on after its end"); return 0 }
+      if (name != "testsuites" && name != "testsuite") { flaw("its root is <" safe(name) ">, and a JUnit report starts with <testsuites> or <testsuite>"); return 0 }
+      k = "suite"
+    } else if (up == "suite") {
+      k = "in"
+      if (name == "testsuite" || name == "testsuites") k = "suite"
+      else if (name == "testcase") k = "case"
+      else if (name == "failure" || name == "error") { nots++; listed[depth]++ }
+      else if (name != "properties" && name != "system-out" && name != "system-err") flaw("a suite holds <" safe(name) ">, which this reader does not know")
+    } else if (up == "case") {
+      k = "in"
+      if (name ~ /^(failure|error|flakyFailure|flakyError|rerunFailure|rerunError)$/) bad = 1
+      else if (name == "skipped") {
+        gone = 1; taking = depth + 1; take(" " A["message"] " ")
+        if (tolower(A["type"]) !~ /^(|skip|skipped|ignored|disabled|notrun|pending|pytest[.]skip)$/) hope = 1
+      }
+      else if (name != "properties" && name != "system-out" && name != "system-err") flaw("a test holds <" safe(name) ">, which this reader does not know")
+    } else {
+      k = "in"
+      if (taking) flaw("a skip holds <" safe(name) ">, which this reader does not know")
+    }
+    el[++depth] = name; kind[depth] = k
+    if (k == "case") {
+      hope = 0; gone = says("disabled") || says("ignored") || says("notrun"); note = A["message"]
+      bad = says("failure") || says("error") || says("flakyFailure") || says("flakyError") || says("rerunFailure") || says("rerunError")
+      if (says("skipped")) { gone = 1; if (tolower(A["skipped"]) !~ /^(true|yes|1|skip|skipped)$/) hope = 1 }
+      its_file = (A["file"] != "") ? A["file"] : file_of[depth - 1]; its_class = A["classname"]; its_name = A["name"]
+      if (("status" in A) && state_of(A["status"])) flaw("a test has the status \047" safe(A["status"]) "\047, which this reader does not know")
+      if (("result" in A) && state_of(A["result"])) flaw("a test has the result \047" safe(A["result"]) "\047, which this reader does not know")
+    }
+    if (k == "suite") {
+      all[depth] = 0; own[depth] = 0; left_out[depth] = 0; listed[depth] = 0
+      file_of[depth] = (A["file"] != "") ? A["file"] : (depth > 1 ? file_of[depth - 1] : "")
+      told[depth] = ("tests" in A) && whole(A["tests"])
+      said[depth] = count_of("tests", "tests")
+      saidbad[depth] = count_of("failures", "failures") + count_of("errors", "errors")
+      saidout[depth] = count_of("skipped", "skipped")
+      if (count_of("disabled", "disabled") > saidout[depth]) saidout[depth] = A["disabled"] + 0
+      bad = 0; gone = 0
+      if (("status" in A) && state_of(A["status"])) flaw("a suite has the status \047" safe(A["status"]) "\047, which this reader does not know")
+      if (("result" in A) && state_of(A["result"])) flaw("a suite has the result \047" safe(A["result"]) "\047, which this reader does not know")
+      if (bad && saidbad[depth] == 0) saidbad[depth] = 1
+      if (gone && saidout[depth] == 0) saidout[depth] = 1
+    }
+    return 1
+  }
+  function leave(   k, d, v) {
+    d = depth; k = kind[d]; depth--
+    taking = 0
+    if (k == "case") {
+      if (gone && !hope && hopeful(note)) hope = 1
+      cases++; all[d - 1]++; own[d - 1]++; if (!bad) good++
+      if (bad) { nots++; listed[d - 1]++; if (++fails <= 200) failed = failed "\n" named(its_file, its_class, its_name) }
+      else if (hope) { todos++; left_out[d - 1]++ }
+      else if (gone) { skips++; left_out[d - 1]++ }
+    }
+    if (k != "suite") return
+    v = said[d]
+    if (told[d] && v != all[d] && v != own[d]) flaw("a suite declares " v " tests, and " all[d] (all[d] == 1 ? " is" : " are") " listed")
+    if (saidbad[d] > listed[d]) { nots += saidbad[d] - listed[d]; listed[d] = saidbad[d] }
+    if (saidout[d] > left_out[d]) flaw("a suite declares " saidout[d] " skipped, and " left_out[d] (left_out[d] == 1 ? " is" : " are") " listed")
+    if (d > 1) { all[d - 1] += all[d]; if (all[d] > 0) own[d - 1]++; left_out[d - 1] += left_out[d]; listed[d - 1] += listed[d] }
+  }
+  # A start tag, without its `<`: its name, then name="value" pairs.
+  # Those of a suite, a test and a skip are read, so they are decoded here, once.
+  function tag(r,   name, a, q, p, v) {
+    if (!match(r, /^[A-Za-z_][^ \t\r\n\/>]*/)) { flaw("it holds a tag that cannot be read"); return 0 }
+    name = substr(r, 1, RLENGTH); r = substr(r, RLENGTH + 1)
+    split("", A)
+    while (1) {
+      sub(/^[ \t\r\n]+/, "", r)
+      if (substr(r, 1, 1) == ">") { if (!enter(name)) return 0; return text(substr(r, 2)) }
+      if (substr(r, 1, 2) == "/>") { if (!enter(name)) return 0; leave(); return text(substr(r, 3)) }
+      if (!match(r, /^[^ \t\r\n=\/>"\047]+[ \t\r\n]*=[ \t\r\n]*["\047]/)) { flaw("it holds a tag that cannot be read"); return 0 }
+      a = substr(r, 1, RLENGTH - 1); q = substr(r, RLENGTH, 1); r = substr(r, RLENGTH + 1)
+      sub(/[ \t\r\n]*=[ \t\r\n]*$/, "", a)
+      p = index(r, q)
+      if (!p || a in A) { flaw("it holds a tag that cannot be read"); return 0 }
+      v = substr(r, 1, p - 1); r = substr(r, p + 1)
+      A[a] = (index(v, "&") && name ~ /^(testsuites?|testcase|skipped)$/) ? plain(v) : v
+    }
+  }
+  # read_one <file> — by the `<` each tag starts with. awk drops such a sign at
+  # the very end, so a file that read well is asked for its last line.
+  function read_one(file,   r, got, rest0) {
+    rest0 = rest; read_tags(file); close(file)
+    if (rest != rest0) return
+    RS = "\n"; r = ""
+    while ((getline got < file) > 0) r = got
+    RS = "<"; close(file)
+    if (r ~ /<$/) flaw("it ends before it is closed: the run stopped while it was written")
+  }
+  function read_tags(file,   r, got, first, over, p, name, before, again) {
+    depth = 0; taking = 0; roots = 0; first = 1; over = ""; before = cases
+    while ((got = (getline r < file)) > 0) {
+      n++
+      if (first) { first = 0; sub(/^\357\273\277/, "", r); if (!text(r)) return; continue }
+      again = (over == "]]>")
+      if (over == "" && substr(r, 1, 3) == "!--") { over = "-->"; r = substr(r, 4) }
+      else if (over == "" && substr(r, 1, 8) == "![CDATA[" && depth > 0) { over = "]]>"; r = substr(r, 9) }
+      else if (over == "" && substr(r, 1, 1) == "?") { over = "?>"; r = substr(r, 2) }
+      if (over != "") {
+        p = index(r, over)
+        # A comment holds no `--`: a file cut and written on again may.
+        if (over == "-->" && index(r, "--") && index(r, "--") != p) { flaw("it holds a comment that cannot be read"); return }
+        # A CDATA part is text as it stands; a `<` in it ended the record before.
+        if (taking && over == "]]>") take((again ? "<" : "") (p ? substr(r, 1, p - 1) : r))
+        if (p) { r = substr(r, p + length(over)); over = ""; if (!text(r)) return }
+        continue
+      }
+      if (substr(r, 1, 1) == "!") { flaw("it holds a DOCTYPE or another declaration, and none is followed"); return }
+      if (substr(r, 1, 1) == "/") {
+        if (!match(r, /^\/[^ \t\r\n>]+[ \t\r\n]*>/)) { flaw("it holds a tag that cannot be read"); return }
+        name = substr(r, 2, RLENGTH - 2); r = substr(r, RLENGTH + 1); sub(/[ \t\r\n]+$/, "", name)
+        if (depth == 0 || el[depth] != name) { flaw("</" safe(name) "> closes nothing that is open"); return }
+        leave()
+        if (!text(r)) return
+        continue
+      }
+      if (!tag(r)) return
+    }
+    if (got < 0) flaw("it cannot be read")
+    else if (first) flaw("it is empty")
+    else if (depth > 0 || over != "") flaw("it ends before it is closed: the run stopped while it was written")
+    else if (roots == 0) flaw("it is no XML")
+    else if (cases == before) flaw("it holds no test")
+  }
+  BEGIN {
+    while ((getline name) > 0) { sub(/\r$/, "", name); if (name != "") F[++files] = name }
+    tops = split(ENVIRON["REPORT_TOPS"], TOP, "\n"); homes = split(ENVIRON["REPORT_HOMES"], HOME, "\n")
+    RS = "<"
+    for (at = 1; at <= files; at++) { read_one(F[at]) }
+    # Both are said: the caller puts the number that failed before a fault.
+    if (rest != "") msg = rest
+    else if (nots > 0) msg = "0\t" nots " failed"
+    else if (todos > 0) msg = "0\t" todos " marked TODO, or no plain skip, and neither is a pass"
+    else if (skips > 0) { msg = "0\t" skips " skipped, and a skip is not a pass"; only = (cases > skips) }
+    printf "%d %d %d %d %d %d %d %d %d %s%s\n", n, files, cases, good, skips, todos, nots, stray, only, (msg == "" ? "OK" : msg), failed
+    if (fails > 200) printf "and %d more\n", fails - 200
+    exit
+  }'
+
+# report_list <paths, one a line> — sets RP_FILES, the report files under the
+# current directory in the order given, each once, and TJ_MSG to the first thing
+# wrong with the list. With RP_MARK set, each must be newer than it, and none of those
+# in RP_FUTURE, which were newer before the run began. A path or a
+# file at fault is left out, and the rest are still listed: they may name failed
+# tests. The caller says the paths are safe to open: report_path did.
+report_list() {
+  local p f path_s seen=''
+  RP_FILES=()
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    shown path_s "$p"
+    if ! report_inside "$p/x"; then list_fault "the report '$path_s' leads out of the repository"; continue; fi
+    report_files "$p"
+    if [ "${#RP_IN[@]}" -eq 0 ]; then list_fault "the folder '$path_s' holds no .xml file: the command wrote none there"; continue; fi
+    for f in "${RP_IN[@]}"; do
+      shown path_s "$f"
+      if [ ! -e "$f" ] && [ ! -L "$f" ]; then list_fault "the report '$path_s' is not there: the command did not write it"; continue; fi
+      case "$f" in *$'\n'*) list_fault "the name of a report holds a line break: '$path_s'"; continue ;; esac
+      if [ -L "$f" ] || [ ! -f "$f" ]; then list_fault "the report '$path_s' is no plain file"; continue; fi
+      case $'\n'"${RP_FUTURE:-}" in *$'\n'"$f"$'\n'*)
+        list_fault "the report '$path_s' had a date in the future when the run began, so it may be an older one: delete it"; continue ;;
+      esac
+      # bash 3.2 compares whole seconds, so a report of the same second reads
+      # as old there: the suite runs again, and no old one ever reads as new.
+      if [ -n "${RP_MARK:-}" ] && [ ! "$f" -nt "$RP_MARK" ]; then
+        list_fault "the report '$path_s' is not newer than the start of this run, so it may be an older one"; continue
+      fi
+      case "$seen" in *$'\n'"$f"$'\n'*) continue ;; esac
+      RP_FILES+=("$f"); seen="$seen"$'\n'"$f"$'\n'
+    done
+  done <<EOF
+$1
+EOF
+  if [ "${#RP_FILES[@]}" -eq 0 ]; then list_fault "no report is named"; fi
+}
+list_fault() { TJ_MSG="${TJ_MSG:-$1}"; }
+
+# report_judge <paths, one a line> [<mark>] — judges the reports under the
+# current directory as one result, into the TJ_ names tap_judge sets. Dies only
+# where no answer can be made.
+report_judge() {
+  local counts i path_s fault tops homes
+  TJ_PLAN=0 TJ_OK=0 TJ_SKIP=0 TJ_TODO=0 TJ_NOT=0 TJ_STRAY=1 TJ_ONLY=0 TJ_MSG='' TJ_FAILED=''
+  RP_MARK="${2:-}"
+  report_list "$1"
+  fault="$TJ_MSG"
+  [ "${#RP_FILES[@]}" -gt 0 ] || return 0
+  # The top level and the home folder in each form a tool may write them in: as
+  # they are, with no link in them, and as Windows names them.
+  tops="$PWD"$'\n'"$(pwd -P; pwd -W 2>/dev/null || true)"
+  homes="${HOME:-}"$'\n'"$(cd -- "${HOME:-/}" 2>/dev/null && { pwd -P; pwd -W 2>/dev/null; } || true)"
+  counts="$(printf './%s\n' "${RP_FILES[@]}" | REPORT_TOPS="$tops" REPORT_HOMES="$homes" LC_ALL=C awk -v BINMODE=3 "$REASON_AWK$JUNIT_AWK" 2>/dev/null)" || counts=''
+  judged "$counts" || die "the reports cannot be read"
+  if [ -n "$fault" ]; then
+    TJ_ONLY=0 TJ_STRAY=$((TJ_STRAY + 1)) TJ_MSG="$fault"
+    if [ "$TJ_NOT" -gt 0 ]; then TJ_MSG="$TJ_NOT failed, and $fault"; fi
+    return 0
+  fi
+  [ -n "$TJ_MSG" ] || return 0
+  # The message starts with the place of its report in the list, or 0.
+  i="${TJ_MSG%%$'\t'*}"; TJ_MSG="${TJ_MSG#*$'\t'}"
+  if [ "$i" -gt 0 ]; then
+    shown path_s "${RP_FILES[$((i - 1))]}"; TJ_MSG="the report '$path_s': $TJ_MSG"
+    if [ "$TJ_NOT" -gt 0 ]; then TJ_MSG="$TJ_NOT failed, and $TJ_MSG"; fi
+  fi
+}
+
+# say_failed — the names of the failed tests a report gave, on stderr.
+TJ_FAILED='' RP_FUTURE=''
+say_failed() { if [ -n "$TJ_FAILED" ]; then printf 'failed tests:\n%s\n' "$TJ_FAILED" >&2; fi; }
+
+# keep_reports <feature> <rc> — at F.5, copies the reports of a run that is not
+# green into one new file in the run's folder, and says its name on stderr. A
+# name alone does not show that a failure of J is the one the baseline has: J
+# compares what the reports say, and by then the command has written over them.
+# A new file each time: an older baseline may still name an older one. A line of
+# a report starts with `| `, so none reads as the line that names the next.
+keep_reports() {
+  local out
+  if [ "$SK_PHASE" != F.5 ] || [ "${#RP_FILES[@]}" -eq 0 ]; then return 0; fi
+  if [ -z "$TJ_MSG" ] && [ "$((10#$2))" -eq 0 ]; then return 0; fi
+  if out="$(mktemp "$(run_dir "$1")/baseline-report.XXXXXX")"; then
+    # shellcheck disable=SC2016 # an awk program: its $ names are awk's
+    if printf '%s\n' "${RP_FILES[@]}" | LC_ALL=C awk -v BINMODE=3 '{
+           sub(/\r$/, ""); f = $0; print "== " f
+           while ((got = (getline line < ("./" f))) > 0) print "| " line
+           if (got < 0) bad = 1
+           close("./" f)
+         }
+         END { exit bad }' > "$out" && printf '== end\n' >> "$out"; then
+      printf 'reports kept: %s\n' "$out" >&2
+      return 0
+    fi
+    rm -f "$out"
+  fi
+  warn "the reports of this run could not be kept: J has the names alone to compare"
+}
+
+# report-check <file or folder>... — judges reports as suite-record does, but
+# for their age, so a person can try a testReport before a run needs it: what it
+# names may have failed in an older run, and is no baseline. Exit 0
+# prints one summary line; anything else exits 1 with the reason, and the names
+# of the failed tests.
+cmd_report_check() {
+  local paths='' p
+  [ $# -ge 1 ] || die "usage: progress.sh report-check <report file or folder>..."
+  for p in "$@"; do
+    report_path "$p" || die "$RP_WHY"
+    paths="$paths$RP_PATH"$'\n'
+  done
+  report_judge "$paths"
+  if [ -n "$TJ_MSG" ]; then warn "$TJ_MSG"; say_failed; exit 1; fi
+  printf 'report ok: %s tests, 0 skipped, 0 failed\n' "$TJ_PLAN"
+}
+
+# report_path <path> — sets RP_PATH to the path in its one form, with no `./`,
+# no double slash and no slash at the end; returns 1 with the reason in RP_WHY
+# for a path that is not one below the current directory.
+report_path() {
+  local p="$1" path_s
+  shown path_s "$1"
+  RP_WHY="a report path is relative to the repository's top level and stays inside it, and '$path_s' is not"
+  case "$p" in ''|/*|*[[:cntrl:]]*|[A-Za-z]:*|*\\*) return 1 ;; esac
+  while case "$p" in *//*) true ;; *) false ;; esac; do p="${p%%//*}/${p#*//}"; done
+  while case "$p" in ./*) true ;; *) false ;; esac; do p="${p#./}"; done
+  while case "$p" in */./*) true ;; *) false ;; esac; do p="${p%%/./*}/${p#*/./}"; done
+  p="${p%/.}"; p="${p%/}"
+  case "/$p/" in //|/./|*/../*) return 1 ;; esac
+  RP_PATH="$p"
+}
+
 cmd_suite_key() {
+  local why=''
   [ $# -eq 1 ] || die "usage: suite-key <feature>"
   need_git_top
-  if ! suite_key "$1"; then die "no suite key: $SK_WHY"; fi
+  rm -f "$(suite_mark "$1")"
+  if ! suite_key "$1"; then SK_KEY=- why="$SK_WHY"; fi
+  # The start is marked with no key too: suite-record, given `-` for the key,
+  # keeps nothing and still names the failed tests of this run's report.
+  if [ -n "$SK_REPORT" ]; then suite_begin "$1"; fi
+  [ "$SK_KEY" != - ] || die "no suite key: $why"
   printf '%s\n' "$SK_KEY"
 }
+
+# suite_begin <feature> — marks the start of a run whose report is a file: the
+# key, or `-`, then what report_setup prints, then the reports that are newer
+# than the mark already, then `end`: a mark without it is not whole, and is none.
+# Such a one has a date in the future: were it left
+# behind by a command that writes nothing, it would read as this run's. So there
+# is no key then, which goes into SK_KEY and the caller's why.
+suite_begin() {
+  local mark setup f
+  mark="$(suite_mark "$1")"; SK_START="$mark.$$"
+  : > "$SK_START" || die "no suite key: the start of the run could not be marked"
+  if report_there "$SK_REPORT" "$SK_START"; then
+    shown f "${RP_FOUND%%$'\n'*}"
+    SK_KEY=- why="${why:+$why; and }the report '$f' has a date in the future, so an old report could read as a new one: delete it"
+  fi
+  setup="$(report_setup)"
+  if ! printf '%s\n%s\n%send\n' "$SK_KEY" "$setup" "$RP_FOUND" > "$SK_START" || ! mv -f "$SK_START" "$mark"; then
+    die "no suite key: the start of the run could not be marked"
+  fi
+  SK_START=''
+}
+
+# report_setup — the command and the reports the state file names, as one id: a
+# start belongs to them, so a report named later is not read as that run's.
+report_setup() { printf '%s\0%s' "$SK_CMD" "$SK_REPORT" | git hash-object --stdin || die "could not hash the test setup"; }
 
 # suite-record <feature> <key> <tap file> <rc> — the key is suite-key's,
 # taken BEFORE the command ran. Files that no longer have that key when the
@@ -3738,30 +4465,87 @@ cmd_suite_key() {
 # — record nothing: a result is kept only for the files it ran on. A change
 # the key cannot see is not refused: a file a test changed and restored, or
 # wrote where git ignores it. The verdict is green only for exit code 0 and
-# a TAP file tap-check passes. A red result is recorded too, so the latest
+# a TAP file tap-check passes, or, where config.testReport is set, reports
+# that are whole, green and of this run; the TAP file is then kept to be read
+# and not judged. A red result is recorded too, with its reason, so the latest
 # result on a set of files is the one that stands, and lookup never reuses
-# a red one.
+# a red one. The reason goes to stderr: a suite that failed, and one that
+# passed with a result that cannot be read, call for different things. Under it
+# comes the name of each test a report calls failed: F.5 and J need the names, and
+# the command may have printed none. A run that had no key is recorded with `-`:
+# nothing is kept, and the names are said where the report is of that run.
 cmd_suite_record() {
-  local key="${2:-}" tap="${3:-}" rc="${4:-}"
+  local key="${2:-}" tap="${3:-}" rc="${4:-}" mark began='' setup='' line why=''
   [ $# -eq 4 ] || die "usage: suite-record <feature> <key> <tap-file> <rc>"
+  need_git_top
+  # One start serves one call, whatever comes of it, so it is taken before
+  # anything can refuse: the files may be put back as they were, and the report
+  # would then be of others. The trap removes it.
+  mark="$(suite_mark "$1")" RP_FUTURE=''
+  if [ -f "$mark" ]; then
+    { IFS= read -r began || true; IFS= read -r setup || true
+      while IFS= read -r line; do RP_FUTURE="$RP_FUTURE$line"$'\n'; done; } < "$mark"
+    # No report has the name of its last line, which so may stay in the list.
+    case $'\n'"$RP_FUTURE" in *$'\nend\n') ;; *) began='' ;; esac
+    if [ "$began" = "$key" ]; then
+      SK_START="$mark.$$"
+      mv -f "$mark" "$SK_START" || die "nothing recorded — the mark of the run's start could not be taken away"
+    else began=''; fi
+  fi
   case "$rc" in [0-9]|[0-9][0-9]|[0-9][0-9][0-9]) ;; *) die "the exit code '$rc' is not a number from 0 to 999" ;; esac
   if [ ! -f "$tap" ] || [ ! -r "$tap" ]; then die "the TAP file does not exist or cannot be read"; fi
-  need_git_top
-  if ! suite_key "$1"; then die "nothing recorded — no suite key now: $SK_WHY"; fi
-  [ "$key" = "$SK_KEY" ] || die "nothing recorded — what the key covers (the files, the git state its mode reads, the command, the platform) is not what it was when the key was taken"
-  tap_judge "$tap"
-  suite_write_record "$1" "$tap" "$rc"
+  if ! suite_key "$1"; then why="no suite key now: $SK_WHY"
+  elif [ "$key" = - ]; then why="there was no suite key when the run began"
+  elif [ "$key" != "$SK_KEY" ]; then why="what the key covers (the files, the git state its mode reads, the command, the platform) is not what it was when the key was taken"; fi
+  if [ -n "$SK_REPORT" ]; then
+    [ -n "$began" ] || die "nothing recorded — ${why:-no start is marked for this key: run suite-key right before the command, once for each run}"
+    [ "$setup" = "$(report_setup)" ] || die "nothing recorded — config.testCommand or config.testReport is not what it was when the run began, so no report is read"
+    report_judge "$SK_REPORT" "$SK_START"
+  fi
+  # The next run writes over the report, so what it says is said here too.
+  if [ -n "$why" ]; then
+    warn "nothing recorded — $why"
+    if [ -n "$SK_REPORT" ]; then
+      warn "the command exited $((10#$rc)), and its report ${TJ_MSG:+says: }${TJ_MSG:-names no failed test}"
+      say_failed; keep_reports "$1" "$rc"
+    fi
+    exit 1
+  fi
+  [ -n "$SK_REPORT" ] || tap_judge "$tap"
+  suite_write_record "$1" "$tap" "$rc" "$SK_PHASE"
+  if [ -n "$SW_WHY" ]; then
+    warn "this result is red: $SW_WHY$(skips_hint "$rc")"
+    say_failed
+    if [ -n "$SK_REPORT" ]; then keep_reports "$1" "$rc"; fi
+  fi
+  base_weigh "$1" "$rc"
 }
 
-# suite_write_record <feature> <tap path> <rc> — writes the record for
-# SK_KEY from the SK_* values the key set and the TJ_* counts tap_judge set,
-# into SUITE_DIR, and prints its verdict. The one writer of a record, for
+# skips_hint — the setting that would let N cite the result just judged, named
+# only where skips are all that is wrong with it and the setting is off.
+skips_hint() {
+  if [ "$TJ_ONLY" = 1 ] && [ "$SK_SKIPS" != yes ] && [ "$((10#$1))" -eq 0 ]; then
+    printf ' — with config.suiteReuseSkips true, N may cite such a result of J'
+  fi
+}
+
+# suite_write_record <feature> <tap path> <rc> <phase> — writes the record for
+# SK_KEY from the SK_* values the key set and the TJ_* counts tap_judge or
+# report_judge set, into SUITE_DIR, and prints its verdict. SW_WHY is why it is
+# red, or empty. onlySkips says that skips are all that is wrong with it. The one writer of a record, for
 # suite-record and for the base suite runner, which calls it from the main
 # tree's top level once its checkout's key is taken.
 suite_write_record() {
-  local tap="$2" rc="$3" dir="$SUITE_DIR" verdict out tmp
-  verdict=red
-  if [ "$rc" -eq 0 ] && [ -z "$TJ_MSG" ]; then verdict=green; fi
+  local tap="$2" rc="$3" dir="$SUITE_DIR" verdict out tmp only=false
+  verdict=red SW_WHY=''
+  if [ "$((10#$rc))" -ne 0 ]; then
+    SW_WHY="the command exited $((10#$rc)), and its result ${TJ_MSG:+says: }${TJ_MSG:-names no failed test}"
+  elif [ -n "$TJ_MSG" ]; then
+    SW_WHY="the command exited 0, and its result cannot be cited: $TJ_MSG"
+    if [ "$TJ_ONLY" = 1 ]; then only=true; fi
+  else
+    verdict=green
+  fi
   mkdir -p "$dir"
   out="$dir/$SK_KEY.json"
   # A temporary name of this call's own: two records on one key never write
@@ -3776,9 +4560,11 @@ suite_write_record() {
        --arg verdict "$verdict" --arg feature "$1" --arg tap "$tap" --arg at "$(now)" \
        --argjson plan "$TJ_PLAN" --argjson ok "$TJ_OK" --argjson skipped "$TJ_SKIP" --argjson todo "$TJ_TODO" --argjson notOk "$TJ_NOT" \
        --argjson nonTap "$TJ_STRAY" --argjson rc "$((10#$rc))" --argjson pol "$SUITE_POLICY" \
-       '{key: $key, policy: $pol, mode: $mode, head: $head, tree: $tree, bytes: $bytes, command: $command, platform: $platform, verdict: $verdict,
+       --arg report "$SK_REPORT" --arg why "$SW_WHY" --arg phase "$4" --argjson only "$only" --arg run "${SK_RUN#$'\t'}" \
+       '{key: $key, policy: $pol, mode: $mode, head: $head, tree: $tree, bytes: $bytes, command: $command, platform: $platform,
+         report: ($report | split("\n")), verdict: $verdict, why: $why, onlySkips: $only, phase: $phase,
          plan: $plan, ok: $ok, skipped: $skipped, todo: $todo, notOk: $notOk, nonTap: $nonTap, rc: $rc,
-         recordedAt: $at, feature: $feature, tap: $tap}' > "$tmp"; then
+         recordedAt: $at, feature: $feature, run: $run, tap: $tap}' > "$tmp"; then
     rm -f "$tmp"; die "the suite record could not be written"
   fi
   mv "$tmp" "$out"
@@ -3789,12 +4575,15 @@ suite_write_record() {
 # files, command and platform are these, printing the record's path and a
 # summary line; exit 1, the reason on stderr, for anything else. The record
 # may come from any run: a later run's F.5 reuses an earlier run's result on
-# the same files. Its counts are judged again here — whole numbers, none
+# the same files. With config.suiteReuseSkips true, and only while the run is in
+# N and without --base, a result of this run's J is cited too when skips are
+# all that is wrong with it: the line says how many. Its counts are judged again here — whole numbers, none
 # below zero, no skip, no TODO — so a record edited by hand to read green without the
 # counts of one is not reused. With --base, for F.5 alone: when these files
-# have no green record, the files without the run's untracked spec directory
+# have no record that can be read, the files without the run's untracked spec directory
 # are looked up too — the baseline is the tree before this feature, and the
-# spec directory is the feature's own. The summary names what the record
+# spec directory is the feature's own. A red record of these exact files is
+# news of them, and no green one of the narrower set is cited over it. The summary names what the record
 # stands for, so a cited baseline can be checked by whoever reads it: the
 # counts, when and by which run it was recorded, the commit it ran on (the
 # tree under files, which keys no commit), and the command as a JSON
@@ -3803,33 +4592,46 @@ suite_write_record() {
 # hand-edited one could otherwise print any text into the cited line.
 # shellcheck disable=SC2016 # a jq program: its $ names are jq's
 SUITE_LOOKUP_JQ='
-  if length != 1 or (.[0] | type) != "object" then "unreadable"
-  else .[0]
-  | if .policy != $pol then "policy"
-    elif .key != $k or .mode != $mo or .head != $h or .bytes != $b or .command != $c or .platform != $p then "another"
-    elif .verdict == "green"
-         and ([.plan, .ok, .skipped, .todo, .notOk, .nonTap, .rc] | all(type == "number" and . == floor and . >= 0))
-         and .rc == 0 and .notOk == 0 and .nonTap == 0 and .skipped == 0 and .todo == 0 and .plan >= 1 and .ok == .plan
-      then "green\u001f1..\(.plan), \(.ok) ok (\(.skipped) skipped), 0 not ok, exit 0 — recorded \(.recordedAt | tostring | gsub("[\u0000-\u001f\u007f]"; "?")) by run \(.feature | tostring | gsub("[\u0000-\u001f\u007f]"; "?"))"
+  def clean: tostring | gsub("[\u0000-\u001f\u007f]"; "?");
+  def judged: [.plan, .ok, .skipped, .todo, .notOk, .nonTap, .rc] | all(type == "number" and . == floor and . >= 0);
+  def cited: "1..\(.plan), \(.ok) ok (\(.skipped) skipped), 0 not ok, exit 0 — recorded \(.recordedAt | clean) by run \(.feature | clean)"
         + (if (.head | type) == "string" and .head != "" then " on commit \(.head)"
            elif (.tree | type) == "string" and (.tree | test("^[0-9a-f]{40}([0-9a-f]{24})?$")) then " on tree \(.tree)"
            else " on a tree it does not name" end)
-        + ", command \(.command | @json)"
-    else "red" end
+        + ", command \(.command | @json)";
+  if length != 1 or (.[0] | type) != "object" then "unreadable"
+  else .[0]
+  | if .policy != $pol then "policy"
+    elif .key != $k or .mode != $mo or .head != $h or .bytes != $b or .command != $c or .platform != $p or .report != ($r | split("\n")) then "another"
+    elif .verdict == "green" and judged
+         and .rc == 0 and .notOk == 0 and .nonTap == 0 and .skipped == 0 and .todo == 0 and .plan >= 1 and .ok == .plan and .onlySkips == false and .why == ""
+      then "green\u001f" + cited
+    elif $skips != "" and $skips == .feature and $run != "" and $run == .run and .verdict == "red" and .onlySkips == true and .phase == "J" and judged
+         and .why == "the command exited 0, and its result cannot be cited: \(.skipped) skipped, and a skip is not a pass"
+         and .rc == 0 and .notOk == 0 and .nonTap == 0 and .todo == 0 and .skipped >= 1 and .ok > .skipped and .ok == .plan
+      then "green\u001f" + cited + " — \(.skipped) skipped, and cited by config.suiteReuseSkips"
+    else "red\u001f" + (.why // "" | clean | .[:400]) + (if .onlySkips == true and $skips == "" then "\u001fskips" else "" end) end
   end'
 
-# suite_lookup_one — prints and returns 0 for a green record on SK_KEY;
-# returns 1 with the reason in LK_WHY for anything else.
+# suite_lookup_one [<feature>] — prints and returns 0 for a green record on
+# SK_KEY; returns 1 with the reason in LK_WHY for anything else, LK_RED being 1
+# when the record is one of these files and is red. With the feature, a record
+# of that run's J with skips alone is cited as well.
 suite_lookup_one() {
   local rec v
+  LK_RED=''
   rec="$SUITE_DIR/$SK_KEY.json"
   if [ ! -f "$rec" ]; then LK_WHY="none is recorded for these files, command and platform under suiteReuse $SK_MODE"; return 1; fi
-  v="$(jqs -s --arg k "$SK_KEY" --arg mo "$SK_MODE" --arg h "$SK_HEAD" --arg b "$SK_BYTES" --arg c "$SK_CMD" --arg p "$SK_PLAT" --argjson pol "$SUITE_POLICY" "$SUITE_LOOKUP_JQ" "$rec" 2>/dev/null)" || v=unreadable
+  v="$(jqs -s --arg k "$SK_KEY" --arg mo "$SK_MODE" --arg h "$SK_HEAD" --arg b "$SK_BYTES" --arg c "$SK_CMD" --arg p "$SK_PLAT" --argjson pol "$SUITE_POLICY" --arg r "$SK_REPORT" --arg skips "${1:-}" --arg run "${SK_RUN#$'\t'}" "$SUITE_LOOKUP_JQ" "$rec" 2>/dev/null)" || v=unreadable
   case "${v%%$'\x1f'*}" in
     green)   printf '%s\n%s' "$rec" "${v#*$'\x1f'}"
              if [ -n "$SK_LEAVE" ]; then printf ' — for these files without the untracked %s' "$SK_LEAVE"; fi
              printf '\n'; return 0 ;;
-    red)     LK_WHY="the result recorded for these files is red, and a red result is never reused: run the suite" ;;
+    red)     LK_RED=1
+             LK_WHY="the result recorded for these files is red, and a red result is never reused: run the suite"
+             v="${v#*$'\x1f'}"
+             if [ -n "${v%%$'\x1f'*}" ]; then LK_WHY="$LK_WHY — ${v%%$'\x1f'*}"; fi
+             case "$v" in *$'\x1f'skips) if [ "$SK_SKIPS" != yes ]; then LK_WHY="$LK_WHY — with config.suiteReuseSkips true, N may cite such a result of J"; fi ;; esac ;;
     policy)  LK_WHY="$rec was judged by other counting rules: run the suite" ;;
     another) LK_WHY="$rec records other files, another command, platform or mode" ;;
     *)       LK_WHY="$rec is not one readable record" ;;
@@ -3838,12 +4640,13 @@ suite_lookup_one() {
 }
 
 cmd_suite_lookup() {
-  local first
+  local first skips=''
   case "$#:${2:-}" in 1:|2:--base) ;; *) die "usage: suite-lookup <feature> [--base]" ;; esac
   need_git_top
   if ! suite_key "$1"; then die "no reusable result — no suite key: $SK_WHY"; fi
-  if suite_lookup_one; then return 0; fi
-  [ $# -eq 2 ] || die "no reusable result — $LK_WHY"
+  if [ $# -eq 1 ] && [ "$SK_SKIPS" = yes ] && [ "$SK_PHASE" = N ]; then skips="$1"; fi
+  if suite_lookup_one "$skips"; then return 0; fi
+  if [ $# -eq 1 ] || [ -n "$LK_RED" ]; then die "no reusable result — $LK_WHY"; fi
   first="$LK_WHY"
   if ! suite_key "$1" base; then die "no reusable result — $first; and none without the spec directory: $SK_WHY"; fi
   if suite_lookup_one; then return 0; fi
@@ -3880,10 +4683,94 @@ cmd_suite_lookup() {
 # the runner's only while its heartbeat is fresh: on a resume a recorded id
 # may belong to another program by now. It removes only the checkout it
 # made, through git, and that checkout's own record in git.
-BASE_USAGE="usage: suite-base <feature> start | wait [--slice <seconds>] [--limit <seconds>]"
-# The runner stops itself after this many seconds, so a suite that hangs on
-# a run that never reaches F.5's wait still ends.
+BASE_USAGE="usage: suite-base <feature> start | peek | wait [--slice <seconds>] [--limit <seconds>]"
+# The runner stops itself after this many seconds, or after the wait's limit
+# where that is longer, so a suite that hangs on a run that never reaches
+# F.5's wait still ends. It never does so inside a wait for it.
 BASE_MAX=3600
+
+# base_limit <feature> — prints config.baseWaitSeconds, the seconds F.5 waits:
+# 900 when unset, and with a warning when it is no whole number from 1 to 86400.
+base_limit() {
+  local v
+  v="$(jqs '.config.baseWaitSeconds? | if . == null then 900 elif type == "number" and . == floor and . >= 1 and . <= 86400 then floor else "?" end' "$(state_file "$1")" 2>/dev/null)" || v='?'
+  case "$v" in ''|*[!0-9]*) warn "config.baseWaitSeconds is not a whole number from 1 to 86400: 900 is used"; v=900 ;; esac
+  printf '%s' "$v"
+}
+
+# --- what the last base runs were worth ---------------------------------------
+# A base suite whose result F.5 can never cite costs a full run each time, for
+# nothing. So one small text file for each command, report, system and set of
+# rules holds what the last ones came to: a count, the time, the reason. At 2
+# and more nothing starts. A command that exited 0 with a result that cannot be
+# cited is 3 at once: the next one is most likely the same. One that failed in
+# the checkout and passed in the work tree at F.5 of the same run is 1, and 2
+# when the next run says so again: a test that fails now and then must not stop
+# it. One that failed at F.5 too begins the count again. A green base run removes the file, and at 3 any green result of the
+# command does: a skip is gone, say. After 14 days it is not read. A stop and files that
+# changed are never counted. It is no .json, so no reader of
+# records meets it.
+base_note() {
+  local h
+  # shellcheck disable=SC2016 # a jq program: its $ names are jq's
+  h="$(jqs -n -c --arg c "$SK_CMD" --arg r "$SK_REPORT" --arg p "$(uname -s) $(uname -m)" --argjson pol "$SUITE_POLICY" \
+    '{command: $c, report: $r, platform: $p, policy: $pol}' | git hash-object --stdin)" || return 1
+  printf '%s/%s.base' "$SUITE_DIR" "$h"
+}
+
+# base_note_read <file> — sets BN_COUNT and BN_WHY; 0 for no file, one that is
+# not one of these, and one older than 14 days.
+base_note_read() {
+  local at='' now
+  BN_COUNT=0 BN_WHY=''
+  [ -f "$1" ] || return 0
+  { IFS= read -r BN_COUNT; IFS= read -r at; IFS= read -r BN_WHY; } < "$1" 2>/dev/null || true
+  now="$(date +%s)"
+  case "$BN_COUNT:$at" in [123]:[1-9]*) ;; *) BN_COUNT=0; return 0 ;; esac
+  case "$at" in *[!0-9]*|????????????*) BN_COUNT=0; return 0 ;; esac
+  if [ $((now - at)) -ge 1209600 ]; then BN_COUNT=0; fi
+}
+
+# base_note_write <file> <count> <reason>
+base_note_write() {
+  printf '%s\n%s\n%s\n' "$2" "$(date +%s)" "$3" > "$1.tmp.$$" && mv -f "$1.tmp.$$" "$1"
+}
+
+# base_learn <rc> <dir> — after the runner wrote its record: what it was worth.
+# The exit code stays beside the outcome for F.5 to set its own against.
+base_learn() {
+  local note
+  note="$(base_note)" || return 0
+  if [ -z "$SW_WHY" ]; then rm -f "$note"
+  elif [ "$1" -ne 0 ]; then base_put "$2/failed" "$1"
+  else base_note_write "$note" 3 "$SW_WHY"
+  fi
+}
+
+# base_weigh <feature> <rc> — a suite was run in the work tree and recorded:
+# what that says of the base runs. At F.5, a command that exited 0 where this
+# run's base suite had failed: the checkout lacks something.
+base_weigh() {
+  local failed note n=1
+  if [ -z "$SW_WHY" ]; then
+    for note in "$SUITE_DIR"/*.base; do
+      [ -f "$note" ] || break
+      note="$(base_note)" || break
+      base_note_read "$note"
+      if [ "$BN_COUNT" -eq 3 ]; then rm -f "$note"; fi
+      break
+    done
+  fi
+  failed="$(base_dir "$1")/failed"
+  if [ "$SK_PHASE" != F.5 ] || [ ! -f "$failed" ]; then return 0; fi
+  rm -f "$failed"
+  note="$(base_note)" || return 0
+  # It failed here too: the files are at fault and not the checkout.
+  if [ "$((10#$2))" -ne 0 ]; then rm -f "$note"; return 0; fi
+  base_note_read "$note"
+  if [ "$BN_COUNT" -ge 1 ]; then n=2; fi
+  base_note_write "$note" "$n" "the command failed in a checkout of the base commit and passed in the work tree, twice in a row" || true
+}
 
 base_dir() { printf '%s/base-suite' "$(run_dir "$1")"; }
 
@@ -3958,6 +4845,7 @@ cmd_suite_base() {
   local f="$1" sub="${2:-}"
   case "$sub" in
     start) [ $# -eq 2 ] || die "$BASE_USAGE"; base_start "$f" ;;
+    peek)  [ $# -eq 2 ] || die "$BASE_USAGE"; base_peek "$f" ;;
     wait)  shift 2; base_wait "$f" "$@" ;;
     *) die "$BASE_USAGE" ;;
   esac
@@ -3971,7 +4859,7 @@ cmd_suite_base() {
 # must not read as a legal "not started", and B stops on it. SK_FAULT marks
 # those two.
 base_start() {
-  local f="$1" bd sf commit base_key tmp tree admin top pid from
+  local f="$1" bd sf commit base_key tmp tree admin top pid from note
   need_git_top
   bd="$(base_dir "$f")"
   if [ -f "$bd/pid" ]; then
@@ -3991,6 +4879,18 @@ base_start() {
   if suite_lookup_one > /dev/null; then
     printf 'base suite not started: a green result is already recorded for commit %s\n' "$commit"; return 0
   fi
+  # Most repositories hold no such file, and then nothing is hashed.
+  for note in "$SUITE_DIR"/*.base; do
+    [ -f "$note" ] || break
+    note="$(base_note)" || break
+    base_note_read "$note"
+    if [ "$BN_COUNT" -ge 2 ]; then
+      shown BN_WHY "$BN_WHY"
+      printf 'base suite not started: its result would be of no use again: %s. To try again, change the command or config.testReport, wait 14 days, or delete %s\n' "$BN_WHY" "$note"
+      return 0
+    fi
+    break
+  done
   top="$(pwd -P)"
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/dk-base-suite.XXXXXX")" || die "could not make a temporary folder for the base checkout"
   tmp="$(CDPATH='' cd -P -- "$tmp" && pwd -P)" || die "could not read the temporary folder's path"
@@ -4055,7 +4955,7 @@ base_start() {
 # main tree's suite directory with the one writer.
 BR_TOP='' BR_BD='' BR_TREE='' BR_ADMIN='' BR_HB='' BR_CHILD='' BR_PENDING='' BR_DONE=''
 base_run() {
-  local f="$1" rel key0 rc tmpd v
+  local f="$1" rel key0 rc tmpd v max
   need_git_top
   BR_TOP="$(pwd -P)"
   rel="$(base_dir "$f")"
@@ -4070,12 +4970,19 @@ base_run() {
   # runner from a process id some other program now has. The loop ends by
   # itself once the runner is gone ($$ is the runner, in the subshell too):
   # a runner stopped by KILL runs no trap, and a loop that outlived it would
-  # write on for ever. It also stops the runner after BASE_MAX seconds.
-  ( st="$(date +%s)"
+  # write on for ever. It also stops the runner after BASE_MAX seconds, or the
+  # wait's limit where that is more; once F.5 waits, only half a minute after
+  # that wait's own limit, which stops the runner itself and says so.
+  max="$(base_limit "$f" 2>/dev/null)"
+  ( st="$(date +%s)" limit="$max"
+    if [ "$max" -lt "$BASE_MAX" ]; then max="$BASE_MAX"; fi
     while kill -0 "$$" 2>/dev/null; do
       now="$(date +%s)"
       base_put "$BR_BD/heartbeat" "$now" || true
-      if [ $((now - st)) -ge "$BASE_MAX" ]; then kill -TERM "$$" 2>/dev/null || true; fi
+      if [ $((now - st)) -ge "$max" ]; then
+        ws="$(base_num "$BR_BD/wait-started")" || ws=''
+        if [ -z "$ws" ] || [ $((now - ws)) -ge $((limit + 30)) ]; then kill -TERM "$$" 2>/dev/null || true; fi
+      fi
       sleep 5
     done ) &
   BR_HB=$!
@@ -4084,6 +4991,11 @@ base_run() {
   SK_SCRATCH="$BR_BD/scratch.$$"
   if ! suite_key_here "$SK_SCRATCH"; then BR_DONE="nothing recorded — no suite key in the checkout: $SK_WHY"; exit 0; fi
   key0="$SK_KEY"
+  # A hook of git may put files into a new checkout. A report among them could
+  # not be told from one this run writes, so nothing is run.
+  if [ -n "$SK_REPORT" ] && report_there "$SK_REPORT"; then
+    BR_DONE="nothing run — a report was in the checkout before the command ran"; exit 0
+  fi
   # A TMPDIR of its own, beside the checkout: the suite's temporary files
   # never meet the live session's.
   tmpd="$(mktemp -d "${BR_TREE%/tree}/tmp.XXXXXX")" || die "could not make the runner's TMPDIR"
@@ -4107,9 +5019,16 @@ base_run() {
     BR_DONE="nothing recorded — what the key covers (the files, the git state its mode reads, the command, the platform) is not what it was when the key was taken"
     exit 0
   fi
+  # The report is read before the checkout goes. No mark is needed: none was
+  # there before the command.
+  if [ -n "$SK_REPORT" ]; then report_judge "$SK_REPORT"; fi
   cd "$BR_TOP" || die "could not return to the repository's top level"
-  tap_judge "$rel/suite.tap"
-  v="$(suite_write_record "$f" "$rel/suite.tap" "$rc")" || die "the record could not be written"
+  if [ -z "$SK_REPORT" ]; then tap_judge "$rel/suite.tap"; fi
+  # Not in $( ): the reason it sets is read below.
+  suite_write_record "$f" "$rel/suite.tap" "$rc" base > "$rel/verdict.tmp" || die "the record could not be written"
+  v="$(cat "$rel/verdict.tmp")"
+  rm -f "$rel/verdict.tmp"
+  base_learn "$rc" "$rel" || true
   BR_DONE="$v"
 }
 
@@ -4148,16 +5067,31 @@ base_alive() {
   [ $(( $(date +%s) - hb )) -le 60 ]
 }
 
+# base_peek <feature> — exit 2 while the base suite runs and nothing waits for
+# it yet: what G asks may be asked now, and the owner's time costs the suite
+# nothing. Exit 0 for everything else, with one line. It starts no clock,
+# stops nothing and writes nothing.
+base_peek() {
+  local bd
+  need_git_top
+  bd="$(base_dir "$1")"
+  if [ ! -f "$bd/pid" ]; then printf 'no base suite was started for this run\n'; return 0; fi
+  if [ -f "$bd/outcome" ] || ! base_alive "$bd"; then printf 'base suite ended\n'; return 0; fi
+  if [ -f "$bd/wait-started" ]; then printf 'base suite still running, and the wait for it has begun\n'; return 0; fi
+  printf 'base suite still running, and nothing waits for it yet\n'
+  return 2
+}
+
 # base_wait <feature> [--slice <s>] [--limit <s>] — see the contract. Exit 2:
 # still running when this call's slice ended; call again. Exit 0: nothing is
 # running any more, one line saying how it ended. It never says whether a
 # result may be cited: suite-lookup decides that, as before. The slice keeps
 # one call inside a caller's own time limit; the limit counts from the
 # first call, kept in wait-started, so a loop of calls cannot wait longer.
-# F.5 passes neither flag: the defaults are the documented ones, and the
-# flags exist for the tests.
+# F.5 passes neither flag: the slice is the documented one, the limit is
+# config.baseWaitSeconds, and the flags exist for the tests.
 base_wait() {
-  local f="$1" slice=540 limit=900 bd now ws end pid out since
+  local f="$1" slice=540 limit='' of='' bd now ws end pid out since
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -4172,6 +5106,7 @@ base_wait() {
   need_git_top
   bd="$(base_dir "$f")"
   if [ ! -f "$bd/pid" ]; then printf 'no base suite was started for this run\n'; return 0; fi
+  if [ -z "$limit" ]; then limit="$(base_limit "$f")"; of=', which is config.baseWaitSeconds'; fi
   now="$(date +%s)"
   [ -f "$bd/wait-started" ] || base_put "$bd/wait-started" "$now"
   ws="$(base_num "$bd/wait-started")" || die "$bd/wait-started holds no time"
@@ -4188,7 +5123,7 @@ base_wait() {
     now="$(date +%s)"
     if base_alive "$bd"; then
       rm -f "$bd/stale-since"
-      if [ $((now - ws)) -ge "$limit" ]; then base_stop "$bd" "$limit"; return 0; fi
+      if [ $((now - ws)) -ge "$limit" ]; then base_stop "$bd" "$limit" "$of"; return 0; fi
     elif [ -f "$bd/outcome" ]; then
       continue
     else
@@ -4229,7 +5164,7 @@ base_wait() {
 kill_group() { kill "-$1" -- "-$2" 2>/dev/null || kill "-$1" "$2" 2>/dev/null || true; }
 group_alive() { kill -0 -- "-$1" 2>/dev/null || kill -0 "$1" 2>/dev/null; }
 
-# base_stop <dir> <limit> — the limit passed with the runner alive and its
+# base_stop <dir> <limit> [<where the limit comes from>] — the limit passed with the runner alive and its
 # heartbeat fresh: TERM to its process group, or to its own id where the
 # group cannot be signalled; its trap stops the command and cleans up. Only
 # when that has not happened in 10 s: KILL, the command's group by the id the
@@ -4248,8 +5183,8 @@ base_stop() {
   fi
   out="$(cat "$bd/outcome" 2>/dev/null || true)"
   case "$out" in
-    ''|stopped) base_put "$bd/outcome" "stopped at the $limit s limit" || true
-                printf 'base suite stopped at the %s s limit\n' "$limit" ;;
+    ''|stopped) base_put "$bd/outcome" "stopped at the $limit s limit${3:-}" || true
+                printf 'base suite stopped at the %s s limit%s\n' "$limit" "${3:-}" ;;
     *) printf 'base suite ended: %s\n' "$out" ;;
   esac
 }
@@ -4258,6 +5193,7 @@ base_stop() {
 # feature name is checked. It makes no file, so the exit trap, whose rm is
 # one more tool than bash and awk, is dropped first.
 if [ "${1:-}" = tap-check ]; then trap - EXIT; shift; cmd_tap_check "$@"; exit 0; fi
+if [ "${1:-}" = report-check ]; then trap - EXIT; shift; cmd_report_check "$@"; exit 0; fi
 cmd="${1:-}"
 [ "$cmd" != question ] || SOFT_EXIT=1
 [ $# -ge 2 ] || usage
