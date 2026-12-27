@@ -9,8 +9,13 @@ bats_require_minimum_version 1.5.0
 
 load ../../tests/helper
 
+# The skill and the pages of its phases as one document (see skill_whole): made
+# once for the file, and read by every test here as ORCH.
+setup_file() { skill_whole "$BATS_FILE_TMPDIR/skill.md"; }
+
 setup() {
-  ORCH="$ROOT/pipeline/skills/pipeline/SKILL.md"
+  ORCH="$BATS_FILE_TMPDIR/skill.md"
+  SKILL="$ROOT/pipeline/skills/pipeline/SKILL.md"
   CMD="$ROOT/pipeline/commands/pipeline.md"
 }
 
@@ -2668,7 +2673,7 @@ PINS
 # Whole-span pins: an appended sentence that repeals a rule cannot pass
 # beside an intact substring pin.
 @test "the questions paragraph is exactly its sentences: nothing appended or inserted" {
-  local orch="$ROOT/pipeline/skills/pipeline/SKILL.md" got want
+  local orch="$ORCH" got want
   got="$(awk '/^A question may wait only when/ { on = 1 } on && /^\r?$/ { exit } on' "$orch" | prose_flat)"
   got="${got% }"
   want="$(cat <<'PARA'
@@ -2782,7 +2787,7 @@ ROWS
   # Git Bash 5.3.9 hangs a herestring of 65,536 to about 65,700 bytes. The
   # skill is read whole by tools that may use one, so it stays below 65,536.
   local size
-  size="$(wc -c < "$ORCH")"
+  size="$(wc -c < "$SKILL")"
   size="${size//[[:space:]]/}"
   [ "$size" -lt 65536 ] \
     || { echo "SKILL.md is $size bytes; keep it under 65,536 — move rare paths to pipeline/docs/rare-paths.md, long rules to pipeline/docs/configuration.md"; false; }
@@ -2940,7 +2945,7 @@ PINS
   # inverting any one leaves a reader with the old rule and nothing red.
   local docs skill readme preadme s
   docs="$(prose_flat < "$ROOT/pipeline/docs/configuration.md")"
-  skill="$(prose_flat < "$ROOT/pipeline/skills/pipeline/SKILL.md")"
+  skill="$(prose_flat < "$ORCH")"
   readme="$(sed 's/^> //' < "$ROOT/README.md" | prose_flat)"
   preadme="$(sed 's/^> //' < "$ROOT/pipeline/README.md" | prose_flat)"
   while IFS= read -r s; do

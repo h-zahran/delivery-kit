@@ -16,11 +16,15 @@ bats_require_minimum_version 1.5.0
 
 load ../../tests/helper
 
+# The skill and the pages of its phases as one document (see skill_whole): made
+# once for the file, and read by every test here as ORCH.
+setup_file() { skill_whole "$BATS_FILE_TMPDIR/skill.md"; }
+
 setup() {
   STATUS="$ROOT/pipeline/skills/status/SKILL.md"
   REVIEW="$ROOT/pipeline/skills/spec-review/SKILL.md"
   DEVICE="$ROOT/pipeline/skills/device-verify/SKILL.md"
-  ORCH="$ROOT/pipeline/skills/pipeline/SKILL.md"
+  ORCH="$BATS_FILE_TMPDIR/skill.md"
   PROG="$ROOT/pipeline/scripts/progress.sh"
 }
 
@@ -453,7 +457,7 @@ FOREGROUND_RULE='**Test runs:** each agent brief says: foreground only, no backg
 
 @test "foreground: the only background run the briefs' sources name is the base suite" {
   # A sentence that told an agent to run in the background would undo the rule. So
-  # every skill and doc of the plugin is read, each line that says the word is one
+  # every skill, phase page and doc of the plugin is read, each line that says the word is one
   # of these, by the exact words around it, and each stays once.
   local f l seen='' allowed=(
     '**Test runs:** each agent brief says: foreground only, no background run'
@@ -465,7 +469,7 @@ FOREGROUND_RULE='**Test runs:** each agent brief says: foreground only, no backg
     '**Test command:** B starts this command in the background, before the first'
   )
   local a n=0 found
-  for f in "$ROOT"/pipeline/skills/*/SKILL.md "$ROOT"/pipeline/docs/*.md; do
+  for f in "$ROOT"/pipeline/skills/*/SKILL.md "$ROOT"/pipeline/skills/pipeline/phases/*.md "$ROOT"/pipeline/docs/*.md; do
     while IFS= read -r l; do
       found=0
       for a in "${allowed[@]}"; do

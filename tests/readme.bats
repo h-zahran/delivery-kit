@@ -18,6 +18,10 @@ section() {
   tr -d '\r' < "$1" | awk -v h="$2" '$0 == h { f = 1; next } f && /^## / { exit } f'
 }
 
+# The skill and the pages of its phases as one document (see skill_whole): made
+# once for the file, and read by the tests here that ask what the skill says.
+setup_file() { skill_whole "$BATS_FILE_TMPDIR/skill.md"; }
+
 # A file's text with newlines and blockquote markers flattened to single spaces.
 flat() {
   tr -d '\r' < "$1" | sed 's/^> //' | tr '\n' ' ' | tr -s ' '
@@ -38,7 +42,7 @@ flat() {
   # code-review skill runs in phase I and calls only git, so the warning that
   # M calls plain gh must be gone.
   [[ $win == *"the run's own calls use the one it finds"* ]] || { echo "the Windows gh row no longer says the run's own calls use the name found"; false; }
-  [[ $(flat pipeline/skills/pipeline/SKILL.md) == *'Every `gh` call this run makes uses the name `remote.ghCommand` reports'* ]] \
+  [[ $(flat "$BATS_FILE_TMPDIR/skill.md") == *'Every `gh` call this run makes uses the name `remote.ghCommand` reports'* ]] \
     || { echo "the skill no longer says every gh call uses the reported name, which the Windows row relies on"; false; }
   [[ $win != *'calls plain `gh`'* ]] \
     || { echo "the Windows gh row still warns that a phase calls plain gh, which no phase does now"; false; }
@@ -134,7 +138,7 @@ plugin_alt() {
   cd "$ROOT"
   local labels_awk out p ph rs n=0
   labels_awk='/^Project type : / { f = 1 } f { l = $0; sub(/ *:.*$/, "", l); print l } f && /^Will skip / { exit }'
-  tr -d '\r' < pipeline/skills/pipeline/SKILL.md | awk "$labels_awk" > "$BATS_TEST_TMPDIR/skill-labels"
+  tr -d '\r' < "$BATS_FILE_TMPDIR/skill.md" | awk "$labels_awk" > "$BATS_TEST_TMPDIR/skill-labels"
   tr -d '\r' < pipeline/README.md | awk "$labels_awk" > "$BATS_TEST_TMPDIR/readme-labels"
   [ -s "$BATS_TEST_TMPDIR/skill-labels" ] && [ -s "$BATS_TEST_TMPDIR/readme-labels" ] || { echo "no pre-flight block read from the skill or the README"; false; }
   # Every README label in the skill's template, in the template's order.
@@ -205,7 +209,7 @@ plugin_alt() {
 @test "the /pipeline:pipeline description names every seed form the skill reads" {
   cd "$ROOT"
   local forms n line desc form1 form2 form3
-  forms="$(tr -d '\r' < pipeline/skills/pipeline/SKILL.md | awk '/^\*\*Seed forms\.\*\*/ { f = 1; next } f && /^## / { exit } f')"
+  forms="$(tr -d '\r' < "$BATS_FILE_TMPDIR/skill.md" | awk '/^\*\*Seed forms\.\*\*/ { f = 1; next } f && /^## / { exit } f')"
   n="$(printf '%s\n' "$forms" | grep -cE -- '^[0-9]+\. ' || true)"
   [ "$n" = 3 ] || { echo "the skill now lists $n seed forms; the command description names three"; false; }
   # Each form's operative words, read from the skill: form 1's pattern, form
@@ -238,7 +242,7 @@ plugin_alt() {
   if grep -lF -- 'planFile' pipeline/scripts/*.sh > "$BATS_TEST_TMPDIR/readers"; then
     echo "a script now reads planFile, so the README's account of the plan-file seed is stale: $(tr '\n' ' ' < "$BATS_TEST_TMPDIR/readers")"; false
   fi
-  [[ $(flat pipeline/skills/pipeline/SKILL.md) == *'For the plan-file form, quote the section verbatim'* ]] \
+  [[ $(flat "$BATS_FILE_TMPDIR/skill.md") == *'For the plan-file form, quote the section verbatim'* ]] \
     || { echo "the skill no longer quotes the plan-file section verbatim, which the README says"; false; }
   [[ $p == *'each phase is a `## Phase <N>: <title>` heading'* ]] \
     || { echo "pipeline/README.md no longer shows the plan file's heading shape"; false; }
@@ -275,7 +279,7 @@ plugin_alt() {
   done
   row="$(tr -d '\r' < pipeline/README.md | awk '/^\| `--dry-run` \|/ { print; exit }')"
   [[ $row == *'Leaves a branch, a spec folder and a state file behind'* ]] || { echo "the --dry-run flag row lost its warning: $row"; false; }
-  [[ $(flat pipeline/skills/pipeline/SKILL.md) == *'Run A–F.5 normally, then print what G–O would do'* ]] \
+  [[ $(flat "$BATS_FILE_TMPDIR/skill.md") == *'Run A–F.5 normally, then print what G–O would do'* ]] \
     || { echo "the skill's --dry-run no longer runs the spec phases normally, which the warning rests on"; false; }
 }
 
