@@ -72,9 +72,12 @@ holds() {
 }
 
 @test "rules needs no jq, no git, no repository and no state file" {
-  local bin="$BATS_TEST_TMPDIR/bin" t
+  local bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$bin" "$BATS_TEST_TMPDIR/empty"
-  for t in awk; do ln -s "$(command -v "$t")" "$bin/$t"; done
+  # Called where it is, not linked: Git Bash makes a link as a copy, and a copy
+  # has lost the libraries beside the program.
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v awk)" > "$bin/awk"
+  chmod +x "$bin/awk"
   cd "$BATS_TEST_TMPDIR/empty"
   run --separate-stderr env PATH="$bin" "$BASH_ABS" "$PROG" rules A B
   [ "$status" -eq 0 ] || { echo "$stderr"; false; }

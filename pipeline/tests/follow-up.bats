@@ -940,7 +940,7 @@ lost() {
   git commit -q -a -m 'after the push'
   run bash "$PROG" follow-up-start "$F" me
   [ "$status" -eq 0 ] || { echo "$output"; false; }
-  [[ "$output" == *'reached a part of the places'* && "$output" == *"${head:0:12} at $ORIGIN"* ]] || { echo "$output"; false; }
+  [[ "$output" == *'reached a part of the places'* && "$output" == *"${head:0:12} at $(git config remote.origin.url)"* ]] || { echo "$output"; false; }
   is '.followUps[0] | [.step, .approved.head]' "[\"approved\",\"$head\"]"
   no 'has begun' follow-up-approve "$F" "$(git rev-parse HEAD)"
   # A yes for a part of these places is none for another one.
@@ -1304,12 +1304,12 @@ M
   head="$(git rev-parse HEAD)"
   p follow-up-approve "$F" "$head"
   git push -q "$ORIGIN" "$head:refs/heads/$F"
-  no "the push reached a part of the places only, $ORIGIN: " pull-request "$F"
+  no "the push reached a part of the places only, $(git config remote.origin.url): " pull-request "$F"
   # A later commit on top of it there does not hide that.
   git clone -q -b "$F" "$ORIGIN" "$other"
   git -C "$other" commit -q --allow-empty -m theirs
   git -C "$other" push -q origin "$F"
-  no "the push reached a part of the places only, $ORIGIN: " pull-request "$F"
+  no "the push reached a part of the places only, $(git config remote.origin.url): " pull-request "$F"
   [[ "$output" == *'follow-up-push-check'* ]] || { echo "$output"; false; }
 }
 
