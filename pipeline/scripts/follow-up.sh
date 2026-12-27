@@ -92,6 +92,7 @@ fu_plain() {
   was="$(shopt -p nocasematch || true)"
   shopt -s nocasematch
   while IFS= read -r u; do
+    case "$u" in *[?#]*) ok=1 ;; esac
     case "$(address_said "$u")" in "github.com/$1"|"github.com/$1.git"|"github.com:$1"|"github.com:$1.git"|"ssh.github.com:443/$1.git") ;; *) ok=1 ;; esac
   done <<EOF
 $(push_address)
@@ -274,6 +275,30 @@ fu_record() {
       --arg at "$FU_AT" --arg num "$PR_NUMBER" --arg repo "$PR_REPO" --arg home "$PR_HOME" --arg b "$FU_BRANCH" --arg push "$FU_NOW" --arg remote "$FU_REMOTE"
   ) || die "the follow-up could not be written down, so none is open"
 }
+# fu_list <range> <git log's own arguments> — the commits it names, oldest first,
+# each with its files, a merge with all it brings in. Those in FU_SEEN are passed
+# over, and those it prints are added to it.
+fu_list() {
+  local line line_s id over=0 range="$1"
+  shift
+  while IFS= read -r line; do
+    case "$line" in
+      '') continue ;;
+      commit\ *)
+        # The commit, its parents, a |, and its first line.
+        line="${line#commit }"; id="${line%% *}"; over=0
+        case "$FU_SEEN" in *" $id"*) over=1; continue ;; esac
+        FU_SEEN="$FU_SEEN $id"
+        shown line_s "${line#*|}"
+        case "${line%%|*}" in *' '*' '*) line_s="$line_s (a merge)" ;; esac
+        printf '  %s %s\n' "${line:0:12}" "$line_s" ;;
+      *) [ "$over" -eq 1 ] || { shown line_s "${line//$'\t'/ }"; printf '    %s\n' "$line_s"; } ;;
+    esac
+  done <<EOF
+$(git -c core.quotePath=false log --reverse --diff-merges=first-parent --no-renames --name-status --format='commit %H %P|%s' "$range" "$@" --)
+EOF
+}
+
 
 # follow-up-show <feature> [--ci] — what the open follow-up would push and
 # where, and what was made sure of: the text of its question. After the end, the
@@ -288,7 +313,7 @@ FU_SHOW_JQ='
       else "\(.outcome)" + (if .why == null then "." else ": \(.why | clean(200))." end) + of_files end;
   "Full suite: \(suite_says($suite; $files; false).text)", "Analyzer: \(ran("analyzer"))", "Runtime check: \(ran("runtime"))"'
 cmd_follow_up_show() {
-  local suite files range state line line_s n=0 word more=0 where=''
+  local suite files range state line n=0 word more=0 where='' FU_SEEN=''
   feature="$1"
   case "$#:${2:-}" in 1:|2:--ci) ;; *) die "usage: follow-up-show <feature> [--ci]" ;; esac
   need_git_top
@@ -318,20 +343,12 @@ cmd_follow_up_show() {
     0) printf 'Commits: none.\n' ;;
     '?') printf 'Commits: they are not in this checkout any more.\n' ;;
     *) printf 'Commits: %s, %s%s.\n' "$n" "$word" "$([ "$more" -eq 0 ] || printf ', and %s that came in with a merge' "$more")"
-       while IFS= read -r line; do
-         case "$line" in
-           '') continue ;;
-           commit\ *)
-             # The commit, its parents, a |, and its first line.
-             line="${line#commit }"; shown line_s "${line#*|}"; state="${line%%|*}"
-             case "$state" in *' '*' '*) line_s="$line_s (a merge)" ;; esac
-             printf '  %s %s\n' "${line:0:12}" "$line_s" ;;
-           *) shown line_s "${line//$'\t'/ }"; printf '    %s\n' "$line_s" ;;
-         esac
-       done <<EOF
-$(git -c core.quotePath=false log --reverse --first-parent --diff-merges=first-parent --no-renames --name-status --format='commit %H %P|%s' "$range" --)
-EOF
-       ;;
+       fu_list "$range" --first-parent
+       # The push takes these along too, with what they added and took away again.
+       if [ "$more" -gt 0 ]; then
+         line="$(fu_list "$range" --not --remotes=origin)"
+         [ -z "$line" ] || printf 'Came in with a merge, and on no branch that origin is known to have:\n%s\n' "$line"
+       fi ;;
   esac
   if [ "$FU_STEP" != ended ] && fu_dirty; then printf 'Not committed: %s\n' "$FU_FILES"; else FU_FILES=''; fi
   suite="$(jqs -c -s 'if length == 1 then .[0] else null end' "$(run_dir "$feature")/follow-up-$FU_ID-suite.json" 2>/dev/null)" || suite=null

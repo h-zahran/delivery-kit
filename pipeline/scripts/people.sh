@@ -381,12 +381,17 @@ push_address() {
 }
 # address_said <address> — it as words for the person. A name and a password
 # before the host, and what follows a ? or a #, are left out: a token can be in
-# them. An @ that is left can be the end of a password with a / in it.
+# them. The host ends at the first of / ? #, as it does for git, so an @ after
+# that names no host: it can be the end of a password with one of them in it.
+# https and ssh go without saying; another way to get there is said.
 address_said() {
-  local LC_ALL=C u="$1" said_s
+  local LC_ALL=C u="$1" said_s way=''
   case "$u" in
     [A-Za-z]:[/\\]*) ;;
-    *://*) u="${u#*://}"; said_s="${u%%/*}"; u="${said_s##*@}${u#"$said_s"}"; u="${u%%[?#]*}" ;;
+    *://*)
+      way="${u%%://*}://"; u="${u#*://}"; said_s="${u%%[/?#]*}"; u="${u#"$said_s"}"
+      case "$way" in https://|ssh://) way='' ;; esac
+      case "$u" in *@*) ;; *) u="$way${said_s##*@}${u%%[?#]*}" ;; esac ;;
     /*|.*) ;;
     *:*) said_s="${u%%:*}"; u="${said_s##*@}${u#"$said_s"}" ;;
   esac
