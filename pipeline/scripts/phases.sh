@@ -65,20 +65,25 @@ RULES_AWK='
   }
   FNR == 1 {
     if (seen++) { shut(); print "" }
-    cur = page; cw = want; ended = 0; open = ""; found = 0; split("", names)
+    cur = page; cw = want; ended = 0; open = ""; found = 0; said = 0; split("", names)
   }
   { sub(/\r$/, "") }
   ended { bad("goes on after its end mark") }
-  $0 == "<!-- end -->" { ended = 1; next }
-  $0 == "<!-- /share -->" { if (open == "") bad("ends a shared rule it did not open"); open = ""; next }
+  $0 == "<!-- end -->" { if (!said) bad("holds no rule"); ended = 1; next }
+  $0 == "<!-- /share -->" {
+    if (open == "") bad("ends a shared rule it did not open")
+    if (!inside) bad("holds the shared rule " open " with nothing in it")
+    open = ""; next
+  }
   /^<!-- share [a-z]+ -->$/ {
     if (open != "") bad("opens the shared rule " $3 " inside " open)
     if ($3 in names) bad("holds the shared rule " $3 " twice")
-    names[$3] = 1; open = $3
+    names[$3] = 1; open = $3; inside = 0
     if (open == cw) { found = 1; print "From " from ", and it holds here too:"; print "" }
     next
   }
   /^<!--/ { bad("holds a mark that is none of its marks: " $0) }
+  /[^ \t]/ { said = 1; inside = 1 }
   cw == "" || open == cw { put($0) }
   END { if (!fault) shut(); if (fault) exit 3 }'
 
@@ -104,7 +109,7 @@ EOF
   done
   for w in "${args[@]}"; do
     case "$w" in page=*|from=*|want=*) continue ;; esac
-    [ -s "$w" ] || die "the rules of $* cannot be read: ${w##*/} is missing or empty in the plugin's skills/pipeline/phases folder. Nothing is recorded. Install the plugin again, then go on"
+    { [ -f "$w" ] && [ -r "$w" ] && [ -s "$w" ]; } || die "the rules of $* cannot be read: ${w##*/} is missing, empty or not readable in the plugin's skills/pipeline/phases folder. Nothing is recorded. Install the plugin again, then go on"
   done
   RULES_TEXT="$(RULES_ROOT="$PLUGIN_ROOT" awk "$RULES_AWK" "${args[@]}")" \
     || die "the rules of $* cannot be read: ${RULES_TEXT##*$'\n'}. Nothing is recorded. Install the plugin again, then go on"

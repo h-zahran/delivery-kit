@@ -56,8 +56,8 @@ later push `progress.sh pull-request <feature>` does. A refusal is said,
 and stops nothing.
 Whenever M or N pushes to the pull request, the guide table in its body
 is rebuilt as at L and swapped in, the rest of the body kept as it
-stands but for what the owner accepted at N, with `gh pr edit --body-file`, so the body never lists fewer
-commits than the branch holds. When the body would pass GitHub's limit
+stands but for what the owner accepted at N, with `gh pr edit <number>
+--body-file`, so the body never lists fewer commits than the branch holds. When the body would pass GitHub's limit
 of 65,536 characters, read "A body over the GitHub limit" in
 `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`.
 <!-- /share -->

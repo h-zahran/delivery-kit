@@ -32,7 +32,8 @@ What is answered already is not asked, and G asks only what is left:
   takes back a stop a configuration file gave away.
 - `--review-mode`, typed in this run's command: B recorded it in `gates.G`, with
   `reviewModeFrom`. Keep both in the write of the answer. When who builds is
-  still open, ask that alone, and say which review the flag chose. With
+  still open, ask that alone, a wait of the kind `builder`, and say which review
+  the flag chose. With
   a handoff it is not used: say so.
 
 Nothing but that flag answers commits or pauses in advance: it is the consent
