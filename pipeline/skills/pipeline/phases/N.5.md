@@ -11,6 +11,8 @@ resolves for a web project, or no strategy applies, read "No runtime
 strategy" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`.
 Real verification beyond the configured strategy is welcome — report it
 as extra evidence, not the configured check.
-It never reports verification it did not do.
+It never reports verification it did not do. It records what the check
+came to with `progress.sh evidence <feature> runtime
+<passed|failed|skipped> ["<why>"]`: `skipped` where no strategy applied.
 Extra verification never invents a command, on any project type.
 <!-- end -->

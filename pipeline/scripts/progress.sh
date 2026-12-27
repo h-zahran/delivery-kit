@@ -85,7 +85,7 @@ on_exit() {
   if [ "$SOFT_EXIT" = 1 ] && [ "$rc" -ne 0 ]; then warn "no question time is recorded, and the run goes on"; exit 0; fi
 }
 trap on_exit EXIT
-usage() { die "usage: progress.sh <init|branch-cut|read|validate|phase-start|phase-done|rules|where|review-mode|question|notice|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|report-check|ask-later|pending|answer|pending-check|abandon|get|board> <feature> [args]"; }
+usage() { die "usage: progress.sh <init|branch-cut|read|validate|phase-start|phase-done|rules|where|review-mode|question|notice|evidence|pull-request|summary|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|report-check|ask-later|pending|answer|pending-check|abandon|get|board> <feature> [args]"; }
 
 # tap-check, report-check, rules and notice need no jq: they read with awk, and the
 # repository's scripts/check-suite.sh calls the first, which needs only bash and
@@ -911,7 +911,7 @@ RUN_END_JQ='if (.abandoned // false) != false then "abandoned" elif .current_pha
 # command added later is refused on an abandoned run unless it is listed
 # there. A state file it cannot read is left to the command's own validate,
 # which names the fault.
-ABANDONED_OK=" read validate get board where metrics abandon lock-release piece-next show-message guide commit-list pending pending-check suite-key suite-record suite-lookup suite-base suite-base-run "
+ABANDONED_OK=" read validate get board where summary metrics abandon lock-release piece-next show-message guide commit-list pending pending-check suite-key suite-record suite-lookup suite-base suite-base-run "
 not_abandoned() {
   local sf c
   for c in $ABANDONED_OK; do [ "$c" = "$cmd" ] && return 0; done
@@ -975,7 +975,7 @@ lock_holder_run() {
 # abandon and lock-release end that session's work. Those two take
 # --other-session, for when it is gone. A command on neither list is guarded,
 # so one added later is too.
-LOCK_FREE=" init lock-take read validate get board where notice from-validate piece-next pending pending-check suite-key suite-record suite-lookup suite-base-run tap-check report-check rules metrics show-message "
+LOCK_FREE=" init lock-take read validate get board where notice summary from-validate piece-next pending pending-check suite-key suite-record suite-lookup suite-base-run tap-check report-check rules metrics show-message "
 LOCK_OTHERS=" lock-release abandon guide commit-list suite-base "
 # last_word <feature> <command> [<phase>] — is this phase-done DONE on a
 # finished run? That run has let go of the lock, so the lock may be free, or
@@ -2849,7 +2849,7 @@ cmd_show_message() {
 # phase with a stamp missing, or not a string, has no seconds key, even one the
 # state file holds.
 # shellcheck disable=SC2016 # a jq program: $m, $d and $s are jq's
-METRICS_JQ="$TIMING_DEFS"'
+METRICS_DEFS="$TIMING_DEFS"'
   def secs: try fromdateiso8601 catch null;
   def span($a; $b): ($a | secs) as $s | ($b | secs) as $e
     | if $s != null and $e != null and $e >= $s then $e - $s else null end;
@@ -2932,7 +2932,9 @@ METRICS_JQ="$TIMING_DEFS"'
              + ($parts.fixes.seconds // 0) + ($parts.recheck.seconds // 0)
            else null end),
          earlier: ($i.earlier // [])}
-      end;
+      end;'
+# shellcheck disable=SC2016 # a jq program: its $ names are jq's
+METRICS_JQ="$METRICS_DEFS"'
   ($m | if length > 0 then .[0] else {} end) + {
     phaseI: phase_i(($iparts | split(" ")); ($ilenses | split(" "))),
     timing: (try timing_of catch {status: "missing"}),
@@ -3578,14 +3580,15 @@ suite_key() {
 # suite_config <feature> [base] — the half of the key the state file gives:
 # validates it and sets SK_CMD, SK_MODE, SK_REPORT (the reports, one a line,
 # each in one form and once), SK_PHASE, SK_SKIPS, SK_RUN (when the run began,
-# which tells it from an older run of the same name) and, with base, SK_LEAVE;
+# which tells it from an older run of the same name), SK_ATTEMPT, LS_FILE (see
+# last_suite) and, with base, SK_LEAVE;
 # returns 1 with the reason in SK_WHY. Run from the repository's top level. Split from
 # the git half because the base suite runner reads its configuration here,
 # in the main tree, and takes the key inside a checkout of the base commit,
 # which has no state file: one key, two places.
 suite_config() {
   local sf spec d top here got line
-  SK_WHY='' SK_FAULT='' SK_KEY='' SK_LEAVE='' SK_HEAD='' SK_REPORT='' SK_RUN=''
+  SK_WHY='' SK_FAULT='' SK_KEY='' SK_LEAVE='' SK_HEAD='' SK_REPORT='' SK_RUN='' SK_MODE='' SK_PHASE='' SK_ATTEMPT='' SK_FILES='' LS_FILE=''
   sf="$(cmd_validate "$1")" || exit 1
   SK_CMD="$(jqs '.config.testCommand? | strings' "$sf")" || SK_CMD=''
   if [ -z "$SK_CMD" ]; then SK_FAULT=1; SK_WHY="config.testCommand is not recorded as a string in $sf"; return 1; fi
@@ -3594,11 +3597,13 @@ suite_config() {
   got="$(jqs 'def line: if type == "string" and . != "" and (test("[\u0000-\u001f\u007f]") | not) then . else "\t" end;
     (.config.suiteReuse? | if . == null then "commit" else line end), (.current_phase? | line),
     (if .config.suiteReuseSkips? == true then "yes" else "no" end), (.timing.started? | line),
+    ((try (.timing.attempts | last | .id | numbers | tostring) catch null) // "\t"),
     (.config.testReport? | if . == null then empty elif type == "array" and . != [] then .[] | line else line end)' "$sf")" || got='?'
-  { IFS= read -r SK_MODE; IFS= read -r SK_PHASE; IFS= read -r SK_SKIPS; IFS= read -r SK_RUN
+  { IFS= read -r SK_MODE; IFS= read -r SK_PHASE; IFS= read -r SK_SKIPS; IFS= read -r SK_RUN; IFS= read -r SK_ATTEMPT
     while IFS= read -r line; do SK_REPORT="$SK_REPORT$line"$'\n'; done; } <<EOF
 $got
 EOF
+  LS_FILE="$(run_dir "$1")/last-suite.json"
   # The reports first: a run whose result is not kept still names its failed
   # tests from them.
   if [ -n "$SK_REPORT" ]; then
@@ -3844,6 +3849,54 @@ suite_key_check() {
     || die "could not read the index entries"
   case "$entries" in *$'\001'*) die "${entries##*$'\001'}" ;; esac
   SK_BYTES="$(printf '%s\n' "$entries" | git hash-object --stdin)" || die "could not hash the files' bytes"
+  if [ -z "${SK_WANT:-}" ] || [ -n "$SK_LEAVE" ]; then return 0; fi
+  # The same files, whatever the mode: a commit of them changes the key under
+  # commit, and no byte a test reads. So git's own fields are left out.
+  SK_FILES="$SK_BYTES"
+  if [ "$SK_MODE" = commit ]; then
+    SK_FILES="$(printf '%s\n' "$entries" | awk -v BINMODE=3 -F '\t' '$2 != "gone" { print $1 "\t" $2 "\t" $3 }' | git hash-object --stdin)" \
+      || die "could not hash the files' bytes"
+  fi
+}
+
+# files_now — prints the identity of every file on disk but what git ignores and
+# the state directory: path, mode and bytes, committed or not. It is SK_FILES,
+# taken without a key. Fails, and prints nothing, where there is none to give.
+files_now() {
+  local scratch id SK_MODE=files SK_LEAVE='' SK_WANT=''
+  scratch="$(mktemp "${TMPDIR:-/tmp}/files-now.XXXXXX")" || return 1
+  id="$({ suite_key_check "$scratch" && printf '%s' "$SK_BYTES"; } 2>/dev/null)" || id=''
+  rm -f "$scratch"
+  [ -n "$id" ] && printf '%s' "$id"
+}
+
+# The last run of the suite, for the summary at the end: last-suite.json in the
+# run's folder. suite-key writes that one started, with the files it starts on;
+# suite-record what came of it, also where no result is kept to be reused; and
+# suite-lookup --cite a result that was cited in place of a run. `files` is the
+# identity of the files the result is of, and null where that is not known: the
+# files were others when the command ended, or git could not say. A run that was
+# started and left no result hides the one before it, which is no longer the
+# last. It is an extra: a write that fails is said, and leaves none behind.
+last_suite() {
+  local tmp='' verdict=null
+  [ -n "$LS_FILE" ] || return 0
+  case "$1" in done) verdict="\"$SW_VERDICT\"" ;; esac
+  if tmp="$(mktemp "$LS_FILE.XXXXXX")" \
+    && jq ${JQB:+"$JQB"} -n --arg s "$1" --arg phase "${SK_PHASE#$'\t'}" --arg a "${SK_ATTEMPT#$'\t'}" --arg files "$SK_FILES" --arg at "$(now)" \
+         --argjson verdict "$verdict" --arg why "${SW_WHY:-}" --argjson plan "${TJ_PLAN:-0}" --argjson ok "${TJ_OK:-0}" --argjson skipped "${TJ_SKIP:-0}" \
+         --argjson rc "$((10#${2:-0}))" \
+         '{v: 1, status: $s, phase: $phase, attempt: (if $a == "" then null else ($a | tonumber) end), at: $at, files: (if $files == "" then null else $files end)}
+          + if $s == "started" then {} else {verdict: $verdict, why: $why, plan: $plan, ok: $ok, skipped: $skipped, rc: $rc} end' > "$tmp" \
+    && mv -f "$tmp" "$LS_FILE"; then return 0; fi
+  rm -f "$tmp" "$LS_FILE"
+  warn "what the suite said could not be written down for the summary at the end"
+}
+# last_suite_began — the files the started run began on; fails, and takes the
+# record away, where the last record is of no started run.
+last_suite_began() {
+  [ -n "$LS_FILE" ] && [ -f "$LS_FILE" ] || return 1
+  jqs 'if .status == "started" then .files // "" else error("another") end' "$LS_FILE" 2>/dev/null || { rm -f "$LS_FILE"; return 1; }
 }
 
 # REASON_AWK tells a reason that names a TODO or an expected failure from that
@@ -4509,7 +4562,12 @@ cmd_suite_key() {
   [ $# -eq 1 ] || die "usage: suite-key <feature>"
   need_git_top
   rm -f "$(suite_mark "$1")"
-  if ! suite_key "$1"; then SK_KEY=- why="$SK_WHY"; fi
+  SK_WANT=1
+  if ! suite_key "$1"; then
+    SK_KEY=- why="$SK_WHY"
+    if [ "$SK_MODE" = off ]; then SK_FILES="$(files_now)" || SK_FILES=''; fi
+  fi
+  last_suite started
   # The start is marked with no key too: suite-record, given `-` for the key,
   # keeps nothing and still names the failed tests of this run's report.
   if [ -n "$SK_REPORT" ]; then suite_begin "$1"; fi
@@ -4558,7 +4616,7 @@ report_setup() { printf '%s\0%s' "$SK_CMD" "$SK_REPORT" | git hash-object --stdi
 # the command may have printed none. A run that had no key is recorded with `-`:
 # nothing is kept, and the names are said where the report is of that run.
 cmd_suite_record() {
-  local key="${2:-}" tap="${3:-}" rc="${4:-}" mark began='' setup='' line why=''
+  local key="${2:-}" tap="${3:-}" rc="${4:-}" mark began='' setup='' line why='' files
   [ $# -eq 4 ] || die "usage: suite-record <feature> <key> <tap-file> <rc>"
   need_git_top
   # One start serves one call, whatever comes of it, so it is taken before
@@ -4577,9 +4635,13 @@ cmd_suite_record() {
   fi
   case "$rc" in [0-9]|[0-9][0-9]|[0-9][0-9][0-9]) ;; *) die "the exit code '$rc' is not a number from 0 to 999" ;; esac
   if [ ! -f "$tap" ] || [ ! -r "$tap" ]; then die "the TAP file does not exist or cannot be read"; fi
-  if ! suite_key "$1"; then why="no suite key now: $SK_WHY"
+  SK_WANT=1
+  if ! suite_key "$1"; then
+    why="no suite key now: $SK_WHY"
+    if [ "$SK_MODE" = off ]; then SK_FILES="$(files_now)" || SK_FILES=''; fi
   elif [ "$key" = - ]; then why="there was no suite key when the run began"
   elif [ "$key" != "$SK_KEY" ]; then why="what the key covers (the files, the git state its mode reads, the command, the platform) is not what it was when the key was taken"; fi
+  files="$(last_suite_began)" || files=''
   if [ -n "$SK_REPORT" ]; then
     [ -n "$began" ] || die "nothing recorded — ${why:-no start is marked for this key: run suite-key right before the command, once for each run}"
     [ "$setup" = "$(report_setup)" ] || die "nothing recorded — config.testCommand or config.testReport is not what it was when the run began, so no report is read"
@@ -4588,6 +4650,10 @@ cmd_suite_record() {
   # The next run writes over the report, so what it says is said here too.
   if [ -n "$why" ]; then
     warn "nothing recorded — $why"
+    [ -n "$SK_REPORT" ] || tap_judge "$tap"
+    [ "$files" = "$SK_FILES" ] || SK_FILES=''
+    suite_verdict "$rc"
+    last_suite "done" "$rc"
     if [ -n "$SK_REPORT" ]; then
       warn "the command exited $((10#$rc)), and its report ${TJ_MSG:+says: }${TJ_MSG:-names no failed test}"
       say_failed; keep_reports "$1" "$rc"
@@ -4596,6 +4662,7 @@ cmd_suite_record() {
   fi
   [ -n "$SK_REPORT" ] || tap_judge "$tap"
   suite_write_record "$1" "$tap" "$rc" "$SK_PHASE"
+  last_suite "done" "$rc"
   if [ -n "$SW_WHY" ]; then
     warn "this result is red: $SW_WHY$(skips_hint "$rc")"
     say_failed
@@ -4612,6 +4679,20 @@ skips_hint() {
   fi
 }
 
+# suite_verdict <rc> — what the exit code and the TJ_ counts say together:
+# SW_VERDICT, green or red, SW_WHY and SW_ONLY, as suite_write_record says.
+suite_verdict() {
+  SW_VERDICT=red SW_WHY='' SW_ONLY=false
+  if [ "$((10#$1))" -ne 0 ]; then
+    SW_WHY="the command exited $((10#$1)), and its result ${TJ_MSG:+says: }${TJ_MSG:-names no failed test}"
+  elif [ -n "$TJ_MSG" ]; then
+    SW_WHY="the command exited 0, and its result cannot be cited: $TJ_MSG"
+    if [ "$TJ_ONLY" = 1 ]; then SW_ONLY=true; fi
+  else
+    SW_VERDICT=green
+  fi
+}
+
 # suite_write_record <feature> <tap path> <rc> <phase> — writes the record for
 # SK_KEY from the SK_* values the key set and the TJ_* counts tap_judge or
 # report_judge set, into SUITE_DIR, and prints its verdict. SW_WHY is why it is
@@ -4619,16 +4700,8 @@ skips_hint() {
 # suite-record and for the base suite runner, which calls it from the main
 # tree's top level once its checkout's key is taken.
 suite_write_record() {
-  local tap="$2" rc="$3" dir="$SUITE_DIR" verdict out tmp only=false
-  verdict=red SW_WHY=''
-  if [ "$((10#$rc))" -ne 0 ]; then
-    SW_WHY="the command exited $((10#$rc)), and its result ${TJ_MSG:+says: }${TJ_MSG:-names no failed test}"
-  elif [ -n "$TJ_MSG" ]; then
-    SW_WHY="the command exited 0, and its result cannot be cited: $TJ_MSG"
-    if [ "$TJ_ONLY" = 1 ]; then only=true; fi
-  else
-    verdict=green
-  fi
+  local tap="$2" rc="$3" dir="$SUITE_DIR" out tmp
+  suite_verdict "$rc"
   mkdir -p "$dir"
   out="$dir/$SK_KEY.json"
   # A temporary name of this call's own: two records on one key never write
@@ -4640,10 +4713,10 @@ suite_write_record() {
   # compared.
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
   if ! jq ${JQB:+"$JQB"} -n --arg key "$SK_KEY" --arg mode "$SK_MODE" --arg head "$SK_HEAD" --arg tree "$SK_TREE" --arg bytes "$SK_BYTES" --arg command "$SK_CMD" --arg platform "$SK_PLAT" \
-       --arg verdict "$verdict" --arg feature "$1" --arg tap "$tap" --arg at "$(now)" \
+       --arg verdict "$SW_VERDICT" --arg feature "$1" --arg tap "$tap" --arg at "$(now)" \
        --argjson plan "$TJ_PLAN" --argjson ok "$TJ_OK" --argjson skipped "$TJ_SKIP" --argjson todo "$TJ_TODO" --argjson notOk "$TJ_NOT" \
        --argjson nonTap "$TJ_STRAY" --argjson rc "$((10#$rc))" --argjson pol "$SUITE_POLICY" \
-       --arg report "$SK_REPORT" --arg why "$SW_WHY" --arg phase "$4" --argjson only "$only" --arg run "${SK_RUN#$'\t'}" \
+       --arg report "$SK_REPORT" --arg why "$SW_WHY" --arg phase "$4" --argjson only "$SW_ONLY" --arg run "${SK_RUN#$'\t'}" \
        '{key: $key, policy: $pol, mode: $mode, head: $head, tree: $tree, bytes: $bytes, command: $command, platform: $platform,
          report: ($report | split("\n")), verdict: $verdict, why: $why, onlySkips: $only, phase: $phase,
          plan: $plan, ok: $ok, skipped: $skipped, todo: $todo, notOk: $notOk, nonTap: $nonTap, rc: $rc,
@@ -4651,10 +4724,10 @@ suite_write_record() {
     rm -f "$tmp"; die "the suite record could not be written"
   fi
   mv "$tmp" "$out"
-  printf '%s\n' "$verdict"
+  printf '%s\n' "$SW_VERDICT"
 }
 
-# suite-lookup <feature> [--base] — exit 0 only for a GREEN record whose
+# suite-lookup <feature> [--base] [--cite] — exit 0 only for a GREEN record whose
 # files, command and platform are these, printing the record's path and a
 # summary line; exit 1, the reason on stderr, for anything else. The record
 # may come from any run: a later run's F.5 reuses an earlier run's result on
@@ -4722,17 +4795,41 @@ suite_lookup_one() {
   return 1
 }
 
+# suite_cited <c or nothing> — with --cite, the result just found is the run's
+# last one, in the phase that cites it. Without it a look records nothing.
+suite_cited() {
+  local tmp=''
+  [ -n "$1" ] || return 0
+  if tmp="$(mktemp "$LS_FILE.XXXXXX")" \
+    && jq ${JQB:+"$JQB"} --arg phase "${SK_PHASE#$'\t'}" --arg a "${SK_ATTEMPT#$'\t'}" --arg files "$SK_FILES" --arg at "$(now)" \
+         '{v: 1, status: "cited", phase: $phase, attempt: (if $a == "" then null else ($a | tonumber) end), at: $at, files: (if $files == "" then null else $files end),
+           verdict: "green", why: "", plan, ok, skipped, rc, recordedAt, feature}' "$SUITE_DIR/$SK_KEY.json" > "$tmp" \
+    && mv -f "$tmp" "$LS_FILE"; then return 0; fi
+  rm -f "$tmp" "$LS_FILE"
+  warn "the citation could not be written down for the summary at the end"
+}
+
 cmd_suite_lookup() {
-  local first skips=''
-  case "$#:${2:-}" in 1:|2:--base) ;; *) die "usage: suite-lookup <feature> [--base]" ;; esac
+  local first skips='' f="$1" base='' cite=''
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1:$base$cite" in
+      --base:|--base:c) base=b ;;
+      --cite:|--cite:b) cite=c ;;
+      *) die "usage: suite-lookup <feature> [--base] [--cite]" ;;
+    esac
+    shift
+  done
+  set -- "$f" ${base:+--base}
+  SK_WANT="$cite"
   need_git_top
   if ! suite_key "$1"; then die "no reusable result — no suite key: $SK_WHY"; fi
   if [ $# -eq 1 ] && [ "$SK_SKIPS" = yes ] && [ "$SK_PHASE" = N ]; then skips="$1"; fi
-  if suite_lookup_one "$skips"; then return 0; fi
+  if suite_lookup_one "$skips"; then suite_cited "$cite"; return 0; fi
   if [ $# -eq 1 ] || [ -n "$LK_RED" ]; then die "no reusable result — $LK_WHY"; fi
   first="$LK_WHY"
   if ! suite_key "$1" base; then die "no reusable result — $first; and none without the spec directory: $SK_WHY"; fi
-  if suite_lookup_one; then return 0; fi
+  if suite_lookup_one; then suite_cited "$cite"; return 0; fi
   die "no reusable result — $first; and without the untracked $SK_LEAVE, $LK_WHY"
 }
 
@@ -5292,7 +5389,7 @@ not_abandoned "$feature_arg"
 # Every command that may write under the state directory asks first whether
 # git tracks a link or a submodule there (state_root_untracked). Only the
 # ones that write nothing skip it.
-case "$cmd" in read|validate|get|board|where|piece-next) ;; *) state_root_untracked ;; esac
+case "$cmd" in read|validate|get|board|where|summary|piece-next) ;; *) state_root_untracked ;; esac
 lock_ours "$feature_arg" "$cmd" "${3:-}"
 case "$cmd" in
   init)          shift 2; cmd_init "$feature_arg" "$@" ;;
@@ -5303,6 +5400,9 @@ case "$cmd" in
   where)         shift 2; cmd_where "$feature_arg" "$@" ;;
   phase-done)    cmd_phase_done "$feature_arg" "${3:-}" ;;
   review-mode)   shift 2; cmd_review_mode "$feature_arg" "$@" ;;
+  evidence)      shift 2; cmd_evidence "$feature_arg" "$@" ;;
+  pull-request)  shift 2; cmd_pull_request "$feature_arg" "$@" ;;
+  summary)       shift 2; cmd_summary "$feature_arg" "$@" ;;
   question)      shift 2; cmd_question "$feature_arg" "$@" ;;
   from-validate) cmd_from_validate "$feature_arg" "${3:-}" ;;
   lock-take)     cmd_lock_take "$feature_arg" "${3:-}" ;;

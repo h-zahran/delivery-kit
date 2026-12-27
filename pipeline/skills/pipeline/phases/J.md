@@ -1,6 +1,13 @@
 **J — analyzer and full suite.** Run `analyzeCommand`, then
 `testCommand` (or cite the suite, as F.5 allows, without `--base`).
 
+<!-- share evidence -->
+Each time the analyzer ends, record what it came to with
+`progress.sh evidence <feature> analyzer <passed|failed|skipped> ["<why>"]`:
+`failed` while a finding of this run is open, and `skipped` where no
+`analyzeCommand` is set.
+<!-- /share -->
+
 <!-- share classify -->
 Classify every failure against
 `test_baseline` and its kept reports, by file, name and message; one they
