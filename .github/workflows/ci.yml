@@ -183,7 +183,7 @@ jobs:
           - suite: pipeline/tests-2
             paths: pipeline/tests/base-suite.bats pipeline/tests/card.bats pipeline/tests/evals.bats pipeline/tests/i-measure.bats pipeline/tests/lock.bats pipeline/tests/pending.bats pipeline/tests/prose.bats pipeline/tests/skills.bats pipeline/tests/suite-cache.bats pipeline/tests/test-results.bats pipeline/tests/timing.bats
           - suite: pipeline/tests-3
-            paths: pipeline/tests/faults.bats pipeline/tests/faults-again.bats pipeline/tests/faults-side.bats pipeline/tests/faults-time.bats pipeline/tests/people.bats pipeline/tests/summary.bats
+            paths: pipeline/tests/faults.bats pipeline/tests/faults-again.bats pipeline/tests/faults-side.bats pipeline/tests/faults-time.bats pipeline/tests/people.bats pipeline/tests/summary.bats pipeline/tests/follow-up.bats
     env:
       # bats-core v1.11.0.
       #

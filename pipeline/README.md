@@ -95,13 +95,16 @@ wrote it.
 
 ## What ships
 
-The orchestrator is the thing you invoke. The rest run inside a phase, and two
-of them you can also invoke directly when you want that one job without a run.
+The orchestrator is the thing you invoke. `pipeline:spec-review` and
+`pipeline:device-verify` run inside a phase, and you can also invoke them
+directly when you want that one job without a run. `pipeline:status` and
+`/pipeline:follow-up` are for the time beside a run and after it.
 
 | Piece | Kind | Does |
 |---|---|---|
 | `/pipeline`, or `/pipeline:pipeline` | the skill, or the command that calls it | Starts a run. The only entry — the orchestrator never invokes itself. |
 | `pipeline:status` | a skill | Read-only. Where a run got to, who holds the lock, which gate or pause it waits on, what to type next. |
+| `/pipeline:follow-up` | a skill only you can start | For a pull request a run opened. Reads its comments and checks once, fixes, tests again, shows the commits, and pushes once after your yes. [How it works](docs/phases.md#following-up-a-pull-request). |
 | `pipeline:spec-review` | a skill | Audits an implementation against its specification with three independent lenses: contract compliance, security, and tests. Runs at the deep-review phase, and stands alone when a feature claims to be done and you want to know whether the spec agrees. |
 | `pipeline:device-verify` | a skill | Builds, installs and drives a mobile release build on one attached device, screenshots what changed, and reads the screenshots back. Runs at the runtime check on an Android project, and stands alone when a change claims to work on a device and nobody has watched it do so. |
 

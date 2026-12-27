@@ -838,7 +838,7 @@ fi
 # copies equal. The answer is one word through command substitution, which
 # drops jq's trailing CR, so no -b: jq 1.6 refuses -b off Windows. A run
 # whose name starts with a dot is a run too, so the two dot globs read it.
-RUN_END_JQ='if (.abandoned // false) != false then "abandoned" elif .current_phase == "DONE" then "done" else "live" end'
+RUN_END_JQ='if (.abandoned // false) != false then "abandoned" elif .current_phase != "DONE" then "live" elif ((try .followUps[-1] catch null) | type == "object" and .ended == null) then "follow-up" else "done" end'
 runs_live=false; live_runs='[]'; unreadable_runs='[]'
 for s in .delivery-kit/runs/*/progress.json .delivery-kit/runs/.[!.]*/progress.json .delivery-kit/runs/..?*/progress.json; do
   [ -e "$s" ] || continue
@@ -847,7 +847,8 @@ for s in .delivery-kit/runs/*/progress.json .delivery-kit/runs/.[!.]*/progress.j
     then .[0] | '"$RUN_END_JQ"'
     else "unreadable" end' "$s" 2>/dev/null)" || st=unreadable
   case "$st" in
-    done|abandoned) ;;
+    # A follow-up works on the pull request of a run that has ended.
+    "done"|abandoned|follow-up) ;;
     live) runs_live=true; live_runs="$(jq -n --argjson a "$live_runs" --arg r "$r" '$a + [$r]')" ;;
     *) shown run_s "$r"
        warn "the state file of run '$run_s' is not one JSON object with a current_phase — not counted as live; repair or remove .delivery-kit/runs/$run_s/progress.json"

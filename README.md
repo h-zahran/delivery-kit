@@ -104,7 +104,8 @@ implements and how you review**, **commit**, **push and open the PR**, and
 **release**. Each gate shows you the exact content before anything happens.
 Some things never happen at all: no force-push, no history rewrites, no
 `git add -A`, no skipped hooks, no branch deletion, and it never merges the
-pull request it opens.
+pull request it opens. When that pull request gets comments or a failed check,
+`/pipeline:follow-up` reads them, fixes, and asks before it pushes.
 
 **[mission-control](mission-control/README.md)** adds a side pane with robots:
 one for the main loop and one for every subagent, each with its tools, context,

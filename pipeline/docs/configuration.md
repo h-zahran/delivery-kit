@@ -503,7 +503,8 @@ without one, and the last card stays.
 | `pending` | How many [questions that wait](phases.md#questions-that-wait) are open. Absent when the queue cannot be read |
 
 The first `state` that fits is the one written. `abandoned`: you ended the
-run. `done`: it reached DONE. `blocked`: the current phase recorded a commit
+run. `done`: it reached DONE, and it stays `done` while
+[a follow-up](phases.md#following-up-a-pull-request) works on its pull request. `blocked`: the current phase recorded a commit
 that a hook rejected. `stopped`: no run holds the lock, so a resume is what
 moves it on. `at-gate`: `gate` names a question. `recorded`: none of these.
 

@@ -63,6 +63,9 @@ case "$PHASES_SH" in /*|[A-Za-z]:*) ;; *) PHASES_SH="$SCRIPT_DIR/phases.sh" ;; e
 [ -r "$SCRIPT_DIR/people.sh" ] || die "people.sh is missing beside progress.sh"
 # shellcheck source-path=SCRIPTDIR source=people.sh
 . "$SCRIPT_DIR/people.sh"
+[ -r "$SCRIPT_DIR/follow-up.sh" ] || die "follow-up.sh is missing beside progress.sh"
+# shellcheck source-path=SCRIPTDIR source=follow-up.sh
+. "$SCRIPT_DIR/follow-up.sh"
 
 # Every invocation removes what it made, on any exit: suite-key's scratch
 # file, the mark of a start it is writing or has taken, a text file's checked copy, with_trailers' message copy and its
@@ -85,7 +88,7 @@ on_exit() {
   if [ "$SOFT_EXIT" = 1 ] && [ "$rc" -ne 0 ]; then warn "no question time is recorded, and the run goes on"; exit 0; fi
 }
 trap on_exit EXIT
-usage() { die "usage: progress.sh <init|branch-cut|read|validate|phase-start|phase-done|rules|where|review-mode|question|notice|evidence|pull-request|summary|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|report-check|ask-later|pending|answer|pending-check|abandon|get|board> <feature> [args]"; }
+usage() { die "usage: progress.sh <init|branch-cut|read|validate|phase-start|phase-done|rules|where|review-mode|question|notice|evidence|pull-request|summary|follow-ups|follow-up-start|follow-up-show|follow-up-approve|follow-up-push-check|follow-up-finish|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|report-check|ask-later|pending|answer|pending-check|abandon|get|board> <feature> [args]"; }
 
 # tap-check, report-check, rules and notice need no jq: they read with awk, and the
 # repository's scripts/check-suite.sh calls the first, which needs only bash and
@@ -332,7 +335,9 @@ cmd_question() {
   esac
   sf="$(cmd_validate "$feature")"
   state_lock "$sf"
-  open="$(jqs "$TIMING_DEFS"' [clocks | .waits[] | select(.outcome == "open")] | length' "$sf")" || die "$sf could not be read"
+  open="$(jqs "$TIMING_DEFS"' if ('"$RUN_END_JQ"') == "follow-up" then "none" else [clocks | .waits[] | select(.outcome == "open")] | length end' "$sf")" || die "$sf could not be read"
+  # The run has ended, and its clocks with it.
+  if [ "$open" = none ]; then state_unlock; return 0; fi
   # shellcheck disable=SC2016 # jq programs: their $ names are jq's
   case "$what:$open" in
     shown:*)
@@ -548,11 +553,12 @@ needs_met() {
     [ "$p" != H ] || late=true
     [ "$p" != "$2" ] || break
   done
-  if [ "$2" = DONE ]; then WHERE_STOPS=''; return 0; fi
-  [ "$late" = true ] || [ "$3" = phase-start ] || return 0
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
-  what="$(jqs --argjson starting true '(try ('"$RUN_NEEDS_JQ"') catch "bad") + " " + (try ('"$WHERE_JQ"') catch "?")' "$1")" || die "$1 could not be read"
+  what="$(jqs --argjson starting true '(if ('"$RUN_END_JQ"') == "follow-up" then "follow-up" else (try ('"$RUN_NEEDS_JQ"') catch "bad") end) + " " + (try ('"$WHERE_JQ"') catch "?")' "$1")" || die "$1 could not be read"
   WHERE_STOPS="${what#* }"; what="${what%% *}"
+  # Its one question is before its one push: no phase may go round it.
+  [ "$what" != follow-up ] || die "a follow-up of this run is open, so $3 $2 is refused: /pipeline:follow-up goes on with it, and follow-up-finish ends it"
+  if [ "$2" = DONE ]; then WHERE_STOPS=''; return 0; fi
   [ "$late" = true ] || return 0
   case "$what" in
     ok) ;;
@@ -896,11 +902,12 @@ cmd_piece_next() {
 }
 
 # RUN_END_JQ — how a run stands, in one word: "abandoned" when `abandon`
-# marked it (any abandoned value but null or false), "done" when its phase
-# is DONE, else "live". Read by lock-take's staleness check and by abandon;
+# marked it (any abandoned value but null or false), "live" while its phase is
+# not DONE, "follow-up" when it is and a follow-up of it is open, which holds
+# the repository as a live run does, else "done". Read by lock-take's staleness check and by abandon;
 # preflight.sh judges runsLive by the same rule, in its own copy, since it
 # cannot source this file.
-RUN_END_JQ='if (.abandoned // false) != false then "abandoned" elif .current_phase == "DONE" then "done" else "live" end'
+RUN_END_JQ='if (.abandoned // false) != false then "abandoned" elif .current_phase != "DONE" then "live" elif ((try .followUps[-1] catch null) | type == "object" and .ended == null) then "follow-up" else "done" end'
 
 # not_abandoned <feature> — abandon is terminal: a run it ended is never
 # worked on again. Without this, a resumed abandoned run took the lock and
@@ -911,7 +918,7 @@ RUN_END_JQ='if (.abandoned // false) != false then "abandoned" elif .current_pha
 # command added later is refused on an abandoned run unless it is listed
 # there. A state file it cannot read is left to the command's own validate,
 # which names the fault.
-ABANDONED_OK=" read validate get board where summary metrics abandon lock-release piece-next show-message guide commit-list pending pending-check suite-key suite-record suite-lookup suite-base suite-base-run "
+ABANDONED_OK=" read validate get board where summary follow-up-show metrics abandon lock-release piece-next show-message guide commit-list pending pending-check suite-key suite-record suite-lookup suite-base suite-base-run "
 not_abandoned() {
   local sf c
   for c in $ABANDONED_OK; do [ "$c" = "$cmd" ] && return 0; done
@@ -934,7 +941,7 @@ not_abandoned() {
 # lock_holder <lock file> prints the holder the lock names, or nothing when
 # it names none or cannot be read. lock_holder_run <holder> prints how the
 # holder's run stands: "missing" when no holder is named or it has no state
-# file, else RUN_END_JQ's answer — live, done or abandoned — or "unreadable"
+# file, else RUN_END_JQ's answer — live, follow-up, done or abandoned — or "unreadable"
 # when its state file cannot be read. A lock is stale when that answer is
 # missing, done or abandoned. lock-take and board read both, so the board
 # calls a lock stale exactly when the next lock-take would take it over.
@@ -968,15 +975,17 @@ lock_holder_run() {
 # LOCK_FREE: commands that write nothing, or nothing of the working session's:
 # init makes a run no one can hold yet, suite-record writes a result kept for
 # every run, metrics writes the same file whoever runs it, and suite-base-run
-# is suite-base's own background process. LOCK_OTHERS: commands that may run
+# is suite-base's own background process, and follow-up-start takes the lock
+# itself, before it writes. LOCK_OTHERS: commands that may run
 # on a free lock, and never on a run another session holds: guide and
 # commit-list write files in the run folder that a commit is made from,
-# suite-base starts or waits for a suite run and writes no state file, and
-# abandon and lock-release end that session's work. Those two take
+# suite-base starts or waits for a suite run and writes no state file,
+# follow-up-finish ends one that a session left behind, and abandon and
+# lock-release end that session's work. Those two take
 # --other-session, for when it is gone. A command on neither list is guarded,
 # so one added later is too.
-LOCK_FREE=" init lock-take read validate get board where notice summary from-validate piece-next pending pending-check suite-key suite-record suite-lookup suite-base-run tap-check report-check rules metrics show-message "
-LOCK_OTHERS=" lock-release abandon guide commit-list suite-base "
+LOCK_FREE=" init lock-take read validate get board where notice summary follow-ups follow-up-start follow-up-show from-validate piece-next pending pending-check suite-key suite-record suite-lookup suite-base-run tap-check report-check rules metrics show-message "
+LOCK_OTHERS=" lock-release abandon guide commit-list suite-base follow-up-finish "
 # last_word <feature> <command> [<phase>] — is this phase-done DONE on a
 # finished run? That run has let go of the lock, so the lock may be free, or
 # another run's by now, and the write stays in the finished run's own file.
@@ -1033,8 +1042,11 @@ lock_ours() {
   esac
 }
 
+# A third argument is a function of this script's own, never of a caller's: it
+# is run inside the guard, once this session is sure to get the lock and before
+# the lock is written, so what it records and the lock are one step to others.
 cmd_lock_take() {
-  local holder_s sess_s taken_s
+  local holder_s sess_s taken_s then="${3:-}"
   feature="$1"; session="${2:-}"
   [ -n "$session" ] || die "lock-take needs a session id"
   # A lock under any other id would refuse this session's own next command.
@@ -1048,6 +1060,7 @@ cmd_lock_take() {
     # it at pre-flight and again in phase B, and must not stop on its own
     # lock. Nothing is printed and the lock is left as it is.
     if [ "$holder" = "$feature" ] && [ "$(jqs '.session // empty' "$lf" 2>/dev/null || true)" = "$session" ]; then
+      [ -z "$then" ] || "$then"
       state_unlock
       return 0
     fi
@@ -1076,6 +1089,7 @@ cmd_lock_take() {
       exit 1
     fi
   fi
+  [ -z "$then" ] || "$then"
   # noclobber still guards the claim itself: anything at the path by now —
   # a directory, or a lock written by an older copy of this script, which
   # takes no guard — makes the claim fail rather than overwrite it.
@@ -1127,6 +1141,7 @@ cmd_abandon() {
     live)      state_write "$sf" '.abandoned = {at: $at, phase: .current_phase}' --arg at "$(now)" ;;
     abandoned) warn "$feature is already abandoned: its first record stands" ;;
     done)      die "$feature is DONE: a finished run is not abandoned" ;;
+    follow-up) die "a follow-up of this run is open: follow-up-finish $feature --keep ends it, and its commits stay" ;;
     *)         die "$sf: could not tell how the run stands ('$st') — nothing written" ;;
   esac
   state_unlock
@@ -1294,7 +1309,7 @@ CARD_JQ='
   + {feature: $feature, at: $at, phase: $p, label: ($labels | split("|"))[$i],
      position: ([$i, $total] | min), total: $total,
      state: (($s | '"$RUN_END_JQ"') as $end
-             | if $end != "live" then $end elif $failed then "blocked"
+             | if $end == "follow-up" then "done" elif $end != "live" then $end elif $failed then "blocked"
                elif ($live | not) then "stopped" elif $gate != null then "at-gate"
                else "recorded" end)}
   + (if $gate == null then {} else {gate: $gate} end)
@@ -3598,12 +3613,15 @@ suite_config() {
     (.config.suiteReuse? | if . == null then "commit" else line end), (.current_phase? | line),
     (if .config.suiteReuseSkips? == true then "yes" else "no" end), (.timing.started? | line),
     ((try (.timing.attempts | last | .id | numbers | tostring) catch null) // "\t"),
+    (if ('"$RUN_END_JQ"') == "follow-up" then (try (.followUps[-1].id | numbers | floor) catch 0) // 0 else 0 end),
     (.config.testReport? | if . == null then empty elif type == "array" and . != [] then .[] | line else line end)' "$sf")" || got='?'
-  { IFS= read -r SK_MODE; IFS= read -r SK_PHASE; IFS= read -r SK_SKIPS; IFS= read -r SK_RUN; IFS= read -r SK_ATTEMPT
+  { IFS= read -r SK_MODE; IFS= read -r SK_PHASE; IFS= read -r SK_SKIPS; IFS= read -r SK_RUN; IFS= read -r SK_ATTEMPT; IFS= read -r here
     while IFS= read -r line; do SK_REPORT="$SK_REPORT$line"$'\n'; done; } <<EOF
 $got
 EOF
-  LS_FILE="$(run_dir "$1")/last-suite.json"
+  # A follow-up has a last run of its own: the run's stays what the run made sure of.
+  case "$here" in ''|0|*[!0-9]*) here=last ;; *) here="follow-up-$here" ;; esac
+  LS_FILE="$(run_dir "$1")/$here-suite.json"
   # The reports first: a run whose result is not kept still names its failed
   # tests from them.
   if [ -n "$SK_REPORT" ]; then
@@ -5377,6 +5395,7 @@ if [ "${1:-}" = tap-check ]; then trap - EXIT; shift; cmd_tap_check "$@"; exit 0
 if [ "${1:-}" = rules ]; then trap - EXIT; shift; cmd_rules "$@"; exit 0; fi
 if [ "${1:-}" = notice ]; then trap - EXIT; shift; cmd_notice "$@"; exit 0; fi
 if [ "${1:-}" = report-check ]; then trap - EXIT; shift; cmd_report_check "$@"; exit 0; fi
+if [ "${1:-}" = follow-ups ]; then shift; cmd_follow_ups "$@"; exit 0; fi
 cmd="${1:-}"
 [ "$cmd" != question ] || SOFT_EXIT=1
 # The notice first: a clock that refuses the call must not keep it from the person.
@@ -5403,6 +5422,11 @@ case "$cmd" in
   evidence)      shift 2; cmd_evidence "$feature_arg" "$@" ;;
   pull-request)  shift 2; cmd_pull_request "$feature_arg" "$@" ;;
   summary)       shift 2; cmd_summary "$feature_arg" "$@" ;;
+  follow-up-start)   shift 2; cmd_follow_up_start "$feature_arg" "$@" ;;
+  follow-up-show)    shift 2; cmd_follow_up_show "$feature_arg" "$@" ;;
+  follow-up-approve) shift 2; cmd_follow_up_approve "$feature_arg" "$@" ;;
+  follow-up-push-check) shift 2; cmd_follow_up_push_check "$feature_arg" "$@" ;;
+  follow-up-finish)  shift 2; cmd_follow_up_finish "$feature_arg" "$@" ;;
   question)      shift 2; cmd_question "$feature_arg" "$@" ;;
   from-validate) cmd_from_validate "$feature_arg" "${3:-}" ;;
   lock-take)     cmd_lock_take "$feature_arg" "${3:-}" ;;

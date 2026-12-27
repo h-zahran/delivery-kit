@@ -110,7 +110,9 @@ exactly() {
    be read: say so, and never guess its holder. A `holder_run` of
    `unreadable` means the holder's state file could not be read: never
    present that holder as a live run; say its state file is unreadable,
-   and that `lock-take` will not take the lock over.
+   and that `lock-take` will not take the lock over. A `holder_run` of
+   `follow-up` is a run that reached DONE and is open again for its pull
+   request: its lock is as good as a live run's.
    A lock that is not `stale` makes `lock-take` refuse every session but
    the one that holds it. When `this_run` and `this_session` are both
    true, this session holds it: resume, and release nothing. When

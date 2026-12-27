@@ -1,0 +1,576 @@
+#!/usr/bin/env bats
+
+bats_require_minimum_version 1.5.0
+
+# Suite for the follow-up: work on the pull request of a run that has ended. It
+# starts only where the branch, origin and the pull request agree, keeps a
+# record of its own, and pushes once, after a yes for one commit.
+#
+# gh is a stub in every test here, and origin a folder: nothing leaves the
+# machine.
+
+load ../../tests/helper
+
+setup() {
+  PROG="$ROOT/pipeline/scripts/progress.sh"
+  WORK="$BATS_TEST_TMPDIR/work"
+  mkdir -p "$WORK" "$BATS_TEST_TMPDIR/home" "$BATS_TEST_TMPDIR/bin"
+  cd "$WORK" || return 1
+  export HOME="$BATS_TEST_TMPDIR/home" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/home/.config"
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$BATS_TEST_TMPDIR/home/.gitconfig"
+  export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
+  export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+  export CLAUDE_CODE_SESSION_ID=me
+  F=001-demo
+  RUN=".delivery-kit/runs/$F"
+  SF="$RUN/progress.json"
+  LOCK=.delivery-kit/lock
+  PR=https://github.com/acme/app/pull/12
+  ORIGIN="$BATS_TEST_TMPDIR/origin.git"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+}
+
+p() { bash "$PROG" "$@" > "$BATS_TEST_TMPDIR/said" 2>&1 || { echo "refused: $*"; cat "$BATS_TEST_TMPDIR/said"; return 1; }; }
+
+# edit <jq program> — the state file as an older release or a crash left it.
+edit() { jq "$1" "$SF" > "$BATS_TEST_TMPDIR/edited" && cp "$BATS_TEST_TMPDIR/edited" "$SF"; }
+
+# is <jq filter> <expected, compact JSON> — of the state file.
+is() {
+  local got
+  got="$(jq -c "$1" "$SF" | tr -d '\r')"
+  [ "$got" = "$2" ] || { echo "$1 is $got, expected $2"; return 1; }
+}
+
+# github <state> <may push> [<head of the pull request>] — what gh answers.
+github() {
+  jq -n --arg s "$1" --arg h "${3:-$(git rev-parse HEAD)}" --arg b "${4:-$F}" \
+    '{state: $s, merged: false, head: {ref: $b, sha: $h, repo: {full_name: "acme/app"}}}' > "$BATS_TEST_TMPDIR/pull.json"
+  printf '{"permissions":{"push":%s}}\n' "$2" > "$BATS_TEST_TMPDIR/repo.json"
+  cat > "$BATS_TEST_TMPDIR/bin/gh" <<G
+#!/usr/bin/env bash
+case "\$*" in
+  *repos/acme/app/pulls/12) cat "$BATS_TEST_TMPDIR/pull.json" ;;
+  *repos/acme/app) cat "$BATS_TEST_TMPDIR/repo.json" ;;
+  *check-runs*) printf '%s\n' '{"check_runs":[{"name":"build","status":"in_progress","conclusion":null}]}' ;;
+  */status*) printf '%s\n' '{"statuses":[]}' ;;
+  *) exit 1 ;;
+esac
+G
+  chmod +x "$BATS_TEST_TMPDIR/bin/gh"
+}
+
+# ended — a run that reached DONE, with its pull request open and its commits
+# pushed.
+ended() {
+  git init -q .
+  git symbolic-ref HEAD refs/heads/main
+  git config commit.gpgsign false
+  git config core.autocrlf false
+  printf 'base\n' > a.txt
+  printf '.delivery-kit/\n' > .gitignore
+  git add a.txt .gitignore
+  git commit -q -m base
+  git init -q --bare "$ORIGIN"
+  git remote add origin "$ORIGIN"
+  git push -q origin main
+  git checkout -q -b "$F"
+  p init "$F" "$F" main other
+  p lock-take "$F" me
+  p state-set "$F" config '{"testCommand":"run-the-suite","codeRoots":["."]}'
+  printf 'feature\n' >> a.txt
+  git commit -q -a -m feature
+  p record-branch "$F"
+  git push -q origin "$F"
+  p pull-request "$F" "$PR"
+  p phase-start "$F" DONE
+  p lock-release "$F"
+  github open true
+}
+
+# fix <word> — one more change, committed the way M and N commit.
+fix() {
+  printf '%s\n' "$1" >> a.txt
+  printf 'fix: %s\n' "$1" > "$RUN/msg.txt"
+  p remainder-commit "$F" "$RUN/msg.txt"
+}
+
+# no <words> <command...> — it is refused with those words, and the state file
+# and the lock are as they were.
+no() {
+  local words="$1"
+  shift
+  cp "$SF" "$BATS_TEST_TMPDIR/before.json"
+  rm -f "$BATS_TEST_TMPDIR/lock"
+  if [ -e "$LOCK" ]; then cp "$LOCK" "$BATS_TEST_TMPDIR/lock"; fi
+  run bash "$PROG" "$@"
+  [ "$status" -eq 1 ] || { echo "status $status: $*"; echo "$output"; return 1; }
+  [[ "$output" == *"$words"* ]] || { echo "not said: $words"; echo "$output"; return 1; }
+  cmp "$SF" "$BATS_TEST_TMPDIR/before.json" || return 1
+  if [ -e "$LOCK" ]; then cmp "$LOCK" "$BATS_TEST_TMPDIR/lock"; else [ ! -e "$BATS_TEST_TMPDIR/lock" ]; fi
+}
+
+# --- the start --------------------------------------------------------------------
+
+@test "a follow-up opens a record of its own and holds the lock as a live run does" {
+  local head
+  ended
+  head="$(git rev-parse HEAD)"
+  cp "$SF" "$BATS_TEST_TMPDIR/run.json"
+  run bash "$PROG" follow-up-start "$F" me
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$output" = "Follow-up 1 of $F is open: $PR, branch $F of acme/app, at ${head:0:12}." ] || { echo "$output"; false; }
+  is '.followUps | map([.id, .step, .remoteHead, .approved, .ended])' "[[1,\"fixing\",\"$head\",null,null]]"
+  # The run itself is as it was.
+  is 'del(.followUps)' "$(jq -c . "$BATS_TEST_TMPDIR/run.json" | tr -d '\r')"
+  [ "$(jq -r '[.feature, .session] | join(" ")' "$LOCK" | tr -d '\r')" = "$F me" ]
+  [ ! -e "$LOCK.lock" ] && [ ! -e "$SF.lock" ]
+  # Another run does not take the lock over, as it would from a run that is done.
+  p init 002-other other main other
+  run env CLAUDE_CODE_SESSION_ID=you bash "$PROG" lock-take 002-other you
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"locked by a live run"* ]] || { echo "$output"; false; }
+  [ "$(bash "$PROG" board 002-other | jq -c '.lock | [.holder_run, .stale]' | tr -d '\r')" = '["follow-up",false]' ]
+}
+
+@test "a follow-up starts only where the branch, origin and the pull request are one" {
+  local head old
+  ended
+  head="$(git rev-parse HEAD)" old="$(git rev-parse HEAD~1)"
+  edit '.current_phase = "N"'
+  no 'has not reached its end' follow-up-start "$F" me
+  edit '.current_phase = "DONE"'
+  no 'a session id' follow-up-start "$F"
+  github closed true
+  no 'is not open' follow-up-start "$F" me
+  github open false
+  no 'may not push' follow-up-start "$F" me
+  github open null
+  no 'did not say' follow-up-start "$F" me
+  github open true "$head" another
+  no 'another branch' follow-up-start "$F" me
+  github open true "$old"
+  no 'are not one' follow-up-start "$F" me
+  rm "$BATS_TEST_TMPDIR/pull.json"
+  no 'could not be read' follow-up-start "$F" me
+  github open true
+  printf 'mine\n' > new.txt
+  no 'new.txt' follow-up-start "$F" me
+  rm new.txt
+  git checkout -q main
+  no "is not on the run's branch" follow-up-start "$F" me
+  git checkout -q "$F"
+  # A commit only here, and one only there.
+  git commit -q --allow-empty -m here
+  no 'are not one' follow-up-start "$F" me
+  git push -q origin "$F"
+  git reset -q --hard HEAD~1
+  no 'are not one' follow-up-start "$F" me
+  mv "$ORIGIN" "$ORIGIN.gone"
+  no 'could not be asked' follow-up-start "$F" me
+}
+
+@test "commits that the run did not push are shown, and need the person's word" {
+  local head
+  ended
+  printf 'by hand\n' >> a.txt
+  git commit -q -a -m 'a commit by hand'
+  git push -q origin "$F"
+  head="$(git rev-parse HEAD)"
+  github open true
+  cp "$SF" "$BATS_TEST_TMPDIR/run.json"
+  run bash "$PROG" follow-up-start "$F" me
+  [ "$status" -eq 3 ] || { echo "status $status: $output"; false; }
+  [[ "$output" == *"${head:0:12} a commit by hand"* ]] || { echo "$output"; false; }
+  [[ "$output" != *' feature'* ]] || { echo 'a commit of the run is shown as one that is not'; false; }
+  [[ "$output" == *"--accept $head"* ]] || { echo "$output"; false; }
+  cmp "$SF" "$BATS_TEST_TMPDIR/run.json"
+  [ ! -e "$LOCK" ]
+  no 'names another commit' follow-up-start "$F" me --accept "$(git rev-parse HEAD~1)"
+  p follow-up-start "$F" me --accept "$head"
+  is '.followUps[0] | [.accepted, .remoteHead]' "[\"$head\",\"$head\"]"
+}
+
+@test "a run with no recorded push takes the address of its pull request, and the same word" {
+  local head
+  ended
+  head="$(git rev-parse HEAD)"
+  edit 'del(.pullRequest) | .pr_url = ""'
+  no 'no pull request is recorded' follow-up-start "$F" me
+  no 'the address of a pull request is' follow-up-start "$F" me --pull-request https://evil.example/acme/app/pull/12
+  run bash "$PROG" follow-up-start "$F" me --pull-request "$PR"
+  [ "$status" -eq 3 ] || { echo "status $status: $output"; false; }
+  [[ "$output" == *'recorded no push'* ]] || { echo "$output"; false; }
+  p follow-up-start "$F" me --pull-request "$PR" --accept "$head"
+  is '.followUps[0].pullRequest | [.address, .number, .repository, .home, .branch]' "[\"$PR\",12,\"acme/app\",\"acme/app\",\"$F\"]"
+}
+
+@test "a push address that is another than the run's needs the person's word" {
+  local head
+  ended
+  head="$(git rev-parse HEAD)"
+  cp -R "$ORIGIN" "$BATS_TEST_TMPDIR/copy.git"
+  git remote set-url origin "$BATS_TEST_TMPDIR/copy.git"
+  run bash "$PROG" follow-up-start "$F" me
+  [ "$status" -eq 3 ] || { echo "status $status: $output"; false; }
+  [[ "$output" == *'origin pushes to another place'* ]] || { echo "$output"; false; }
+  # It may hold a password.
+  [[ "$output" != *copy.git* ]] || { echo "$output"; false; }
+}
+
+# --- while it is open ---------------------------------------------------------------
+
+@test "while a follow-up is open no phase starts, and the run's own records stay" {
+  local before
+  ended
+  edit '.completed_phases += ["M"] | .artifacts.spec = "a.txt"'
+  printf 'run result\n' > "$RUN/last-suite.json"
+  p follow-up-start "$F" me
+  before="$(jq -c 'del(.followUps)' "$SF")"
+  no 'a follow-up of this run is open' phase-start "$F" preflight
+  no 'a follow-up of this run is open' phase-start "$F" N
+  no 'a follow-up of this run is open' phase-start "$F" DONE
+  no 'a follow-up of this run is open' from-validate "$F" M
+  no 'a follow-up of this run is open' from-validate "$F" D
+  no 'a follow-up of this run is open' abandon "$F"
+  # A question is no question of the run's: its notice is shown, no clock runs.
+  run bash "$PROG" question "$F" shown push
+  [ "$status" -eq 0 ]
+  p evidence "$F" analyzer passed
+  p evidence "$F" runtime skipped 'nothing to run'
+  [ "$(jq -c 'del(.followUps)' "$SF")" = "$before" ] || { echo 'the record of the run changed'; false; }
+  is '.followUps[0].evidence | map_values([.outcome, .why])' '{"analyzer":["passed",null],"runtime":["skipped","nothing to run"]}'
+  # The suite of a follow-up has its own result.
+  key="$(bash "$PROG" suite-key "$F")"
+  printf '1..1\nok 1 a\n' > "$RUN/suite.tap"
+  p suite-record "$F" "$key" "$RUN/suite.tap" 0
+  [ "$(cat "$RUN/last-suite.json")" = 'run result' ]
+  [ "$(jq -c '[.status, .verdict, .ok]' "$RUN/follow-up-1-suite.json" | tr -d '\r')" = '["done","green",1]' ]
+}
+
+@test "a second session is refused while a follow-up works, and changes nothing" {
+  ended
+  p follow-up-start "$F" me
+  export CLAUDE_CODE_SESSION_ID=you
+  no 'locked by a live run' follow-up-start "$F" you
+  no 'another session' follow-up-approve "$F" "$(git rev-parse HEAD)"
+  no 'another session' follow-up-finish "$F"
+}
+
+@test "pre-flight counts a run with an open follow-up as ended" {
+  ended
+  p follow-up-start "$F" me
+  run --separate-stderr bash "$ROOT/pipeline/scripts/preflight.sh"
+  [ "$(printf '%s' "$output" | jq -c '.tree | [.runsLive, .liveRuns, .unreadableRuns]' | tr -d '\r')" = '[false,[],[]]' ] || { echo "$output $stderr"; false; }
+}
+
+# --- what is shown, and the yes -----------------------------------------------------
+
+@test "follow-up-show says what goes, where it goes, and what was made sure of" {
+  local one two
+  ended
+  p follow-up-start "$F" me
+  run bash "$PROG" follow-up-show "$F"
+  [[ "$output" == *$'\nCommits: none.\n'* ]] || { echo "$output"; false; }
+  fix one
+  one="$(git rev-parse HEAD)"
+  printf 'x\n' > 'ملف.txt'
+  printf 'fix: two\n' > "$RUN/msg.txt"
+  p remainder-commit "$F" "$RUN/msg.txt" --include-outside
+  two="$(git rev-parse HEAD)"
+  key="$(bash "$PROG" suite-key "$F")"
+  printf '1..2\nok 1 a\nok 2 b\n' > "$RUN/suite.tap"
+  p suite-record "$F" "$key" "$RUN/suite.tap" 0
+  p evidence "$F" analyzer failed 'one warning is left'
+  run bash "$PROG" follow-up-show "$F"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  diff <(printf '%s\n' "$output") - <<SHOWN
+Follow-up: 1 of $F, open.
+Pull request: $PR
+Goes to: branch $F of acme/app.
+Commits: 2, not pushed.
+  ${one:0:12} fix: one
+    M a.txt
+  ${two:0:12} fix: two
+    A ملف.txt
+Full suite: passed, 2 of 2 tests. It is of the files as they are now.
+Analyzer: failed: one warning is left. It is of the files as they are now.
+Runtime check: not recorded.
+A yes is for commit $two.
+SHOWN
+  # A change after the checks is named, and so is what no commit holds.
+  printf 'later\n' >> a.txt
+  run bash "$PROG" follow-up-show "$F" --ci
+  [[ "$output" == *$'\nNot committed: 1 file: a.txt\n'* ]] || { echo "$output"; false; }
+  [[ "$output" == *$'\nFull suite: passed, 2 of 2 tests. The files are not the same now.\n'* ]] || { echo "$output"; false; }
+  [[ "$output" == *$'\nAnalyzer: failed: one warning is left. The files are not the same now.\n'* ]] || { echo "$output"; false; }
+  [[ "$output" != *'A yes is for'* ]] || { echo "$output"; false; }
+  [[ "$output" == *$'\nCI: pending for that commit: 1 of 1 checks has not ended.'* ]] || { echo "$output"; false; }
+}
+
+@test "a yes is for one commit, on a clean tree, over the head it was asked about" {
+  local head
+  ended
+  p follow-up-start "$F" me
+  no 'nothing to push' follow-up-approve "$F" "$(git rev-parse HEAD)"
+  fix one
+  head="$(git rev-parse HEAD)"
+  no 'usage' follow-up-approve "$F"
+  no 'is not the commit' follow-up-approve "$F" "${head:0:12}"
+  no 'is not the commit' follow-up-approve "$F" "$(git rev-parse HEAD~1)"
+  printf 'later\n' >> a.txt
+  no 'a.txt' follow-up-approve "$F" "$head"
+  git checkout -q a.txt
+  p follow-up-approve "$F" "$head"
+  is '.followUps[0] | [.step, .approved.head, .approved.remoteHead]' "[\"approved\",\"$head\",\"$(git rev-parse HEAD~1)\"]"
+}
+
+# asked — a follow-up with one fix and the yes for it.
+asked() {
+  ended
+  p follow-up-start "$F" me
+  fix one
+  p follow-up-approve "$F" "$(git rev-parse HEAD)"
+}
+
+@test "the push is one command for that commit and that branch, and takes no tag along" {
+  local head said
+  asked
+  head="$(git rev-parse HEAD)"
+  # A setting that would push a tag, which can start a release.
+  git config push.followTags true
+  git tag -a v9 -m v9
+  said="$(bash "$PROG" follow-up-push-check "$F")"
+  [ "$said" = "git push --no-follow-tags origin $head:'refs/heads/$F'" ] || { echo "$said"; false; }
+  eval "$said" 2>/dev/null
+  [ "$(git ls-remote origin | cut -f 2 | grep -c tags || true)" -eq 0 ]
+  [ "$(git ls-remote origin "refs/heads/$F" | cut -f 1)" = "$head" ]
+  # Asked again, it gives no command: the push is made once.
+  said="$(bash "$PROG" follow-up-push-check "$F")"
+  [ "$said" = 'The push is done already, and is not made again.' ] || { echo "$said"; false; }
+  p pull-request "$F"
+  p follow-up-finish "$F"
+  is '.followUps[0] | [.step, .outcome, .endHead]' "[\"ended\",\"pushed\",\"$head\"]"
+  is .pullRequest.head "\"$head\""
+  [ ! -e "$LOCK" ]
+}
+
+# lost <words> — the push is refused with those words, and the yes is used up.
+lost() {
+  run --separate-stderr bash "$PROG" follow-up-push-check "$F"
+  [ "$status" -eq 1 ] && [ -z "$output" ] || { echo "status $status: $output"; return 1; }
+  [[ "$stderr" == *"$1"* ]] || { echo "not said: $1"; echo "$stderr"; return 1; }
+  is '.followUps[0] | [.step, .approved]' '["fixing",null]'
+}
+
+@test "a yes is used up when the commit, the tree, the branch or the place is another" {
+  local keep
+  asked
+  keep="$(cat "$SF")"
+  printf 'later\n' >> a.txt
+  lost 'a.txt'
+  git checkout -q a.txt
+  printf '%s\n' "$keep" > "$SF"
+  git commit -q --allow-empty -m more
+  lost 'test it, then ask again'
+  git reset -q --hard HEAD~1
+  printf '%s\n' "$keep" > "$SF"
+  git checkout -q --detach
+  lost "is not on the run's branch"
+  git checkout -q "$F"
+  printf '%s\n' "$keep" > "$SF"
+  cp -R "$ORIGIN" "$BATS_TEST_TMPDIR/copy.git"
+  git remote set-url origin "$BATS_TEST_TMPDIR/copy.git"
+  lost 'origin pushes to another place'
+  git remote set-url origin "$ORIGIN"
+  printf '%s\n' "$keep" > "$SF"
+  # A second place is another place too.
+  git remote set-url --add --push origin "$ORIGIN"
+  git remote set-url --add --push origin "$BATS_TEST_TMPDIR/copy.git"
+  lost 'origin pushes to another place'
+}
+
+@test "a yes is used up when the remote, the pull request or the right to push changed" {
+  local keep
+  asked
+  keep="$(cat "$SF")"
+  github closed true
+  lost 'is not open'
+  printf '%s\n' "$keep" > "$SF"
+  github open false
+  lost 'may not push'
+  printf '%s\n' "$keep" > "$SF"
+  github open true
+  git push -q origin "main:refs/heads/$F" --force
+  lost 'someone else pushed'
+  # With no yes there is no command.
+  no 'no yes is recorded' follow-up-push-check "$F"
+}
+
+@test "what cannot be read refuses the push and keeps the yes" {
+  local gone
+  asked
+  rm "$BATS_TEST_TMPDIR/pull.json"
+  no 'could not be read' follow-up-push-check "$F"
+  github open true
+  mv "$ORIGIN" "$ORIGIN.gone"
+  no 'could not be asked' follow-up-push-check "$F"
+}
+
+# --- the end ------------------------------------------------------------------------
+
+@test "a follow-up ends as pushed, as nothing to push, or as kept, and says which" {
+  local head
+  ended
+  no 'no follow-up of this run is open' follow-up-finish "$F"
+  p follow-up-start "$F" me
+  printf 'later\n' >> a.txt
+  no 'a.txt' follow-up-finish "$F"
+  git checkout -q a.txt
+  run bash "$PROG" follow-up-finish "$F"
+  [ "$status" -eq 0 ] && [ "$output" = "Follow-up 1 of $F ended: there was nothing to push." ] || { echo "$output"; false; }
+  [ ! -e "$LOCK" ]
+  is '.followUps[0] | [.step, .outcome, (.ended | type)]' '["ended","nothing","string"]'
+  # The run is ended again, for every reader.
+  p follow-up-start "$F" me
+  is '.followUps | map(.id)' '[1,2]'
+  fix one
+  head="$(git rev-parse HEAD)"
+  no '1 commit is not pushed' follow-up-finish "$F"
+  p follow-up-approve "$F" "$head"
+  no '1 commit is not pushed' follow-up-finish "$F"
+  run bash "$PROG" follow-up-finish "$F" --keep
+  [ "$status" -eq 0 ] && [ "$output" = "Follow-up 2 of $F ended: 1 commit stays on this machine." ] || { echo "$output"; false; }
+  is '.followUps[1].outcome' '"kept"'
+  [ "$(git rev-parse HEAD)" = "$head" ]
+  # What was shown last can be seen after the end.
+  run bash "$PROG" follow-up-show "$F"
+  [[ "$output" == "Follow-up: 2 of $F, ended: kept on this machine."* ]] || { echo "$output"; false; }
+  [[ "$output" == *"  ${head:0:12} fix: one"* && "$output" != *'A yes is for'* ]] || { echo "$output"; false; }
+  run bash "$PROG" summary "$F"
+  [[ "$output" == *$'\nAfter the run: 2 follow-ups. The last one ended: kept on this machine.'* ]] || { echo "$output"; false; }
+}
+
+# --- broken off -----------------------------------------------------------------------
+
+@test "broken off before the push, it goes on with its commits and without the old yes" {
+  local head
+  asked
+  head="$(git rev-parse HEAD)"
+  p lock-release "$F"
+  github open true "$(git rev-parse HEAD~1)"
+  run bash "$PROG" follow-up-start "$F" me
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$output" = "Follow-up 1 of $F goes on: $PR, branch $F of acme/app. 1 commit is not pushed, and an earlier yes is not used again." ] || { echo "$output"; false; }
+  is '.followUps | map([.id, .step, .approved])' '[[1,"fixing",null]]'
+  no 'no yes is recorded' follow-up-push-check "$F"
+}
+
+@test "broken off, a commit or a change that no record knows needs the person's word" {
+  local head
+  ended
+  p follow-up-start "$F" me
+  fix one
+  p lock-release "$F"
+  printf 'by hand\n' >> a.txt
+  git commit -q -a -m 'a commit by hand'
+  printf 'half\n' >> a.txt
+  head="$(git rev-parse HEAD)"
+  run bash "$PROG" follow-up-start "$F" me
+  [ "$status" -eq 3 ] || { echo "status $status: $output"; false; }
+  [[ "$output" == *"${head:0:12} a commit by hand"* && "$output" == *'a.txt'* && "$output" != *'fix: one'* ]] || { echo "$output"; false; }
+  [ ! -e "$LOCK" ]
+  p follow-up-start "$F" me --accept "$head"
+  # The word holds for the next time: that commit is not asked about again.
+  git checkout -q a.txt
+  p lock-release "$F"
+  p follow-up-start "$F" me
+}
+
+@test "broken off after the push, it makes no second one: the text and the end are left" {
+  local head
+  asked
+  head="$(git rev-parse HEAD)"
+  git push -q origin "$F"
+  p lock-release "$F"
+  run bash "$PROG" follow-up-start "$F" me
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ "$output" = "Follow-up 1 of $F goes on: $PR, branch $F of acme/app. Its push is done and is not made again: the text of the pull request and the end are left." ] || { echo "$output"; false; }
+  is '.followUps[0].step' '"pushed"'
+  [ "$(bash "$PROG" follow-up-push-check "$F")" = 'The push is done already, and is not made again.' ]
+  p follow-up-finish "$F"
+  is '.followUps[0].outcome' '"pushed"'
+}
+
+@test "broken off while someone else pushed, it does not go on, and can be ended" {
+  ended
+  p follow-up-start "$F" me
+  fix one
+  p lock-release "$F"
+  git push -q --force origin "main:refs/heads/$F"
+  no 'someone else pushed' follow-up-start "$F" me
+  # The end needs no lock: there is nothing it could take from anyone.
+  p follow-up-finish "$F" --keep
+  is '.followUps[0].outcome' '"kept"'
+}
+
+# --- which run -------------------------------------------------------------------------
+
+@test "follow-ups names the runs that have ended, by pull request" {
+  ended
+  run bash "$PROG" follow-ups
+  [ "$status" -eq 0 ] && [ "$output" = "$F: branch $F, $PR" ] || { echo "$output"; false; }
+  p init 002-other other main other
+  mkdir -p .delivery-kit/runs/003-broken
+  printf 'no json\n' > .delivery-kit/runs/003-broken/progress.json
+  p follow-up-start "$F" me
+  [ "$(bash "$PROG" follow-ups 12)" = "$F: branch $F, $PR, a follow-up is open" ]
+  run bash "$PROG" follow-ups 13
+  [ "$status" -eq 0 ] && [ -z "$output" ] || { echo "$output"; false; }
+  run bash "$PROG" follow-ups 'x y'
+  [ "$status" -eq 1 ]
+}
+
+# --- the documents ----------------------------------------------------------------------
+
+@test "the documents say how a follow-up starts, asks, and lets go" {
+  local flat say f
+  while IFS='|' read -r f say; do
+    [ -n "$f" ] || continue
+    flat="$(tr -d '\r' < "$ROOT/$f" | tr -s '\n ' '  ')"
+    [[ "$flat" == *"$say"* ]] || { echo "$f does not say: $say"; false; }
+  done <<'PINS'
+pipeline/docs/phases.md|Only you can start it: Claude cannot load that skill by itself.
+pipeline/docs/phases.md|Your yes is for that one commit.
+pipeline/docs/phases.md|The push is never forced, and takes no tag along.
+pipeline/docs/phases.md|`progress.sh lock-release <feature> --other-session` lets go of the lock.
+pipeline/README.md|shows the commits, and pushes once after your yes.
+pipeline/skills/status/SKILL.md|its lock is as good as a live run's.
+pipeline/skills/status/SKILL.md|for a run at DONE whose last `followUps` entry has no `ended`
+PINS
+}
+
+# --- the skill ---------------------------------------------------------------------------
+
+@test "the follow-up skill is started by a person, and keeps the rules of M and N" {
+  local flat say
+  flat="$(tr -d '\r' < "$ROOT/pipeline/skills/follow-up/SKILL.md" | tr -s '\n ' '  ')"
+  grep -qx -- 'disable-model-invocation: true' "$ROOT/pipeline/skills/follow-up/SKILL.md"
+  while IFS= read -r say; do
+    [ -n "$say" ] || continue
+    [[ "$flat" == *"$say"* ]] || { echo "not said: $say"; false; }
+  done <<'PINS'
+Only a person starts it, by typing `/pipeline:follow-up`.
+It merges nothing, publishes nothing and never enters O.
+`progress.sh rules M`
+`progress.sh rules N`
+No setting, no flag, no comment and no earlier answer is that yes.
+Run the command it prints, as it stands, and no other push.
+It is never forced.
+Nothing is pushed by M or by N here.
+On a yes, run it again with the `--accept <commit>` it names.
+Only the person's answer to this question is that yes.
+only a yes allows `--include-outside`
+PINS
+}
