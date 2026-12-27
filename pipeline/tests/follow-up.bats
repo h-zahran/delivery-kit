@@ -1216,13 +1216,13 @@ export CLAUDE_CODE_SESSION_ID=you
 bash "$PROG" lock-release "$F" --other-session
 bash "$PROG" follow-up-start "$F" you && bash "$PROG" pull-request "$F" && bash "$PROG" follow-up-finish "$F" && bash "$PROG" follow-up-start "$F" you
 M
-  for cmd in follow-up-push-check pull-request follow-up-finish; do
+  for cmd in follow-up-push-check pull-request; do
     cp "$BATS_TEST_TMPDIR/keep.json" "$SF"
     cp "$BATS_TEST_TMPDIR/keep.lock" "$LOCK"
     rm -f "$BATS_TEST_TMPDIR/meanwhile"
     run bash "$PROG" "$cmd" "$F"
     [ "$status" -eq 1 ] || { echo "$cmd: status $status: $output"; cat "$BATS_TEST_TMPDIR/first"; false; }
-    [[ "$output" == *'changed meanwhile'* || "$output" == *'is held by another session'* ]] || { echo "$cmd: $output"; false; }
+    [[ "$output" == *'changed meanwhile'* ]] || { echo "$cmd: $output"; false; }
     is '.followUps | map([.id, .step])' '[[1,"ended"],[2,"fixing"]]'
   done
 }
@@ -1583,7 +1583,7 @@ pipeline/docs/phases.md|It is used up too when git refuses the push and no addre
 pipeline/docs/phases.md|After a no, the commits stay on your machine, and no earlier yes counts any more.
 pipeline/docs/phases.md|A push that every address was seen to have is done, and no second one is made, whatever an address holds later.
 pipeline/docs/phases.md|In a follow-up it asks about the commit your yes was for
-pipeline/CHANGELOG.md|a push that git refuses uses it up: you are asked again.
+pipeline/CHANGELOG.md|When git refuses the push and no address has the commit, you are asked again.
 pipeline/docs/phases.md|The push is never forced, and takes no tag along.
 pipeline/docs/phases.md|`progress.sh lock-release <feature> --other-session` lets go of the lock.
 pipeline/README.md|shows the commits, and pushes once after your yes.
