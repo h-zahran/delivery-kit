@@ -515,7 +515,7 @@ phase that is done proves no result. DONE shows them.
 | Analyzer, Runtime check | `progress.sh evidence <feature> <analyzer or runtime> <passed, failed or skipped> ["<why>"]`. It holds what the run said, as the script runs neither. When N started again and recorded none, the line says so |
 | Review | the findings of phase I |
 | Accepted by you | your recorded answers at F, H.5, H.7, I, J, M, N and N.5, where the run asks only about what is still open |
-| Pull request | `progress.sh pull-request <feature> <address>`. It asks `origin` what its branch holds, and refuses when that is not this checkout's commit |
+| Pull request | `progress.sh pull-request <feature> <address>`. It asks `origin` what its branch holds, and refuses when that is not this checkout's commit. In a follow-up it asks about the commit your yes was for |
 | CI | with `--ci`, GitHub, asked once about the commit that was pushed: passed, failed, pending, no check, or could not be read. It waits for nothing |
 | Not made sure of | each of these that has no proof |
 
@@ -545,17 +545,19 @@ and what was made sure of. "Where they go" is every address a push to `origin`
 goes to, without a name or a password. Your yes is for that one commit, and it
 is taken only when the suite and the analyzer have a result for it. Right before
 the push the script looks at everything again. When something is another by then,
-the yes is used up and you are asked again. The push is never forced, and takes
-no tag along. After a no, the commits stay on your machine, and the next
-`/pipeline:follow-up` asks about them again.
+the yes is used up and you are asked again. It is used up too when git refuses
+the push and no address has the commit. The push is never forced, and takes no
+tag along. After a no, the commits stay on your machine, and no earlier yes
+counts any more. The next `/pipeline:follow-up` asks about them again.
 
 While a follow-up is open it holds the repository, as a live run does, and no
 phase of that run starts. When its session is gone,
 `progress.sh lock-release <feature> --other-session` lets go of the lock.
-`/pipeline:follow-up` then goes on where it was, and makes no second push when
-the first one landed. When `origin` has more than one address and the push
-reached only a part of them, the same commit goes to the rest. `progress.sh follow-up-finish <feature> --keep` ends it
-and leaves its commits. The run's own times, questions and results stay as they
+`/pipeline:follow-up` then goes on where it was. A push that every address was
+seen to have is done, and no second one is made, whatever an address holds
+later. When `origin` has more than one address and the push reached only a part
+of them, your yes still stands, and the same commit goes to the rest.
+`progress.sh follow-up-finish <feature> --keep` ends it and leaves its commits. The run's own times, questions and results stay as they
 were; `progress.sh follow-up-show <feature>` prints what the last follow-up did.
 
 It needs `gh`, signed in, and the state file of the run, so it works in the
