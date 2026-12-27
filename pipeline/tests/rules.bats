@@ -111,8 +111,8 @@ holds() {
       [ -z "$line" ] || holds "$text" "$line" no || { echo "in $p"; false; }
     done < <(printf '%s\n' "$no" | tr ';' '\n')
   done <<'ROWS'
-F.5|STOP AND ASK, unless;suite-base <feature> peek;gates.G.reviewMode|The package carries seven parts
-G|STOP AND ASK, unless;The package carries seven parts|suite-base <feature> peek
+F.5|STOP AND ASK, once;suite-base <feature> peek;reviewModeFrom|The package carries seven parts
+G|STOP AND ASK, once;The package carries seven parts|suite-base <feature> peek
 I|snapshot <feature> late;The run's change is every commit|No separate pass;speckit-converge
 J|Every full `testCommand` run is bracketed;No test command;snapshot <feature> late;Redaction binds that carry|suite-base <feature> peek;Record the result verbatim
 K|carries a duty the other caps do not;progress.sh guide <feature>;the full body before anything leaves;pending-check <feature>|Classify every failure;and open a pull request. STOPS

@@ -25,7 +25,7 @@ running; red or missing, run.
 F.5 adds `--base`, which also accepts one for these files
 without the run's untracked spec directory. F.5 first runs `progress.sh
 suite-base <feature> peek`: on exit 2, unless `--until F.5` or `--dry-run`
-holds, it does G's asking now (question kinds `implementer`, `review`).
+holds, it does G's asking now, as one question.
 Then `suite-base <feature> wait`, again while it exits 2 — it waits for the run
 B started, and never decides reuse — then asks `suite-lookup <feature>
 --base`; an exit 1 from the wait is printed too, and the lookup

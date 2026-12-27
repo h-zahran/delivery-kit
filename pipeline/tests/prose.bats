@@ -83,12 +83,13 @@ RULES
     || { echo 'the auto-release assurance altered — check its SUBJECT, not just its tail'; false; }
   # Changed on purpose by feature 019 (FR-020). The old row ended "and G
   # stops unless `implementer` pre-answered it." — false once G asks the
-  # review question on every fresh `claude` run. Pinned whole, inside the
+  # review question. Changed again in specs/064: one question with two halves,
+  # and `--review-mode` answers the second. Pinned whole, inside the
   # Flags table: a copy moved elsewhere, or a cell appended, is not the row.
   local flags
   flags="$(prose_slice "$ORCH" '^## Flags$' '^## Pre-flight$' raw-inside 'flags')" || return 1
   rows_in "$flags" 'the --auto flags' <<'ROWS'
-| `--auto` | Collapse the K and L gates to automatic. It collapses neither C, G nor O: C and O stop when they have something to ask, and G stops for the review question on every fresh `claude` run, and for the implementer question unless `implementer` pre-answered it. It never collapses a pause, K's stops for a path outside `codeRoots`, the feature's spec directory and `tasks.md` or for a commit it cannot show, L's stops for a commit it cannot show or a stale `commits` entry, B's exit 3, or the stop for a state file tracked in git. |
+| `--auto` | Collapse the K and L gates to automatic. It collapses neither C, G nor O: C and O stop when they have something to ask, and G stops for each half of its question that `implementer` or `--review-mode` did not answer. It never collapses a pause, K's stops for a path outside `codeRoots`, the feature's spec directory and `tasks.md` or for a commit it cannot show, L's stops for a commit it cannot show or a stale `commits` entry, B's exit 3, or the stop for a state file tracked in git. |
 ROWS
 }
 
@@ -211,7 +212,7 @@ PARTS
   cflat="$(prose_flat < "$changelog")"
   grep -qxF '## The implementer key' "$docs" \
     || { echo 'the configuration page lost its implementer section heading'; false; }
-  grep -qF '| `implementer` | Pre-answers G'\''s implementer question: `claude` or `handoff`; `ask` restores the stop; unset means ask. A `claude` run still stops at G for the review question. |' "$docs" \
+  grep -qF '| `implementer` | Pre-answers G'\''s implementer question: `claude` or `handoff`; `ask` restores the stop; unset means ask. A `claude` run still stops at G for commits or pauses, unless `--review-mode` was typed. |' "$docs" \
     || { echo 'the docs key-table row altered'; false; }
   grep -qF 'With `ask` the gate simply asks, as it does when the key is unset' <<<"$dflat" \
     || { echo 'the docs ask sentence altered'; false; }
@@ -242,16 +243,20 @@ PARTS
   # released 1.1.0 wording; the two no longer agree verbatim, by design.
   grep -qF 'Cap breaches, a missing required tool, hard failures, a failed runtime check, no test command at B, a state file tracked in git, a pause, and the commit and push phases'\'' own stops — a path outside the feature once the branch holds commits, a commit they cannot show, a record of a commit that is not on the branch — still stop a run, whatever `--auto` collapsed.' <<<"$dflat" \
     || { echo 'the docs stop-list sentence altered'; false; }
-  # Feature 021, phase I: the floor itself, and the old claims it replaced.
+  # The floor itself, and the old claims it replaced (feature 021, phase I). Since
+  # specs/064 a fresh run can reach the end unasked, on two flags typed together:
+  # the page must say so, name what such a run does, and what it still never does.
   # A mutant re-inserting "does not stop — an --auto run then touches the
   # human at clarify only" beside the new text passed every pin above.
-  grep -qF 'No fresh run reaches the end without a stop: a `claude` run stops at the implementer gate for the review question, and a `handoff` run parks at the implement phase.' <<<"$dflat" \
+  grep -qF 'A fresh run reaches the end without a stop only when you typed both `--auto` and `--review-mode`, `implementer` is `claude`, and nothing named below stops it. It then commits, pushes and opens the pull request without asking; it still publishes nothing unless `--auto-release` was typed too. Without `--review-mode` a `claude` run stops at the implementer gate, and a `handoff` run parks at the implement phase.' <<<"$dflat" \
     || { echo 'the docs floor sentence altered'; false; }
   absent_in "$dflat" <<'ABSENT' || return 1
 records the typed answer and does not stop
 touches the human at clarify only
 no gate stopping it
 pre-answers the implementer gate
+No fresh run reaches the end
+No key or flag answers that question
 ABSENT
   # Both READMEs carried the same false floor and gate wording (feature 021,
   # PR review): nothing in the suite read them, so it could come back unseen.
@@ -271,6 +276,8 @@ This is the whole of what the run asks you
 These are the only places it asks
 pre-answers a gate
 take the stop back
+No fresh run reaches the end
+nothing answers commits or pauses
 plus an `implementer` value from a config file
 ABSENT
   done
@@ -279,7 +286,7 @@ ABSENT
   # green.
   local pflat
   pflat="$(sed 's/^> //' < "$ROOT/pipeline/README.md" | prose_flat)"
-  [[ $pflat == *'No fresh run reaches the end without stopping: a run that builds here stops at G to ask how you want to review, and a handoff run parks at H. A run re-entered past G is different'* ]] \
+  [[ $pflat == *'A fresh run can reach the end without asking you anything, but only when you typed both `--auto` and `--review-mode commits` and the `implementer` setting is `claude`. It then commits, pushes and opens the pull request by itself; publishing still needs `--auto-release`. Without `--review-mode`, a run that builds here stops at G, and a handoff run parks at H. A run re-entered past G is different'* ]] \
     || { echo "pipeline/README.md no longer states the floor before you automate"; false; }
 
   # The FIRST json block only. Reading every fence let a later illustrative
@@ -299,15 +306,15 @@ ABSENT
   local flat
   flat="$(prose_slice "$ORCH" '^\*\*G — implementer gate\.\*\*' '^\*\*H — implement\.\*\*' flat-inside 'phase G to H')" || return 1
 
-  grep -qF '**G — implementer gate.** STOP AND ASK, unless `implementer` pre-answered it: implement with Claude here, or produce a handoff package for a cheaper model.' <<<"$flat" \
+  grep -qF '**G — implementer gate.** STOP AND ASK, once: who builds, and how you review it. One question with three choices, each with what the run then commits without asking again:' <<<"$flat" \
     || { echo "the G lead's pre-answer qualifier altered"; false; }
   # Changed on purpose by feature 019 (FR-005): "does not stop" became false
   # for `claude` once G asks the review question. The old sentence was:
   # "... G records that answer in `gates` and does not stop — the choice was
   # typed on purpose."
-  grep -qF 'When `implementer` resolves to `claude` or `handoff` (config or flag), G records that answer in `gates` and does not ask it — the choice was typed on purpose.' <<<"$flat" \
+  grep -qF '`implementer` resolved to `claude` or `handoff` (config or flag): G records that answer in `gates` and does not ask it — the choice was typed on purpose.' <<<"$flat" \
     || { echo "the G pre-answer sentence altered"; false; }
-  grep -qF 'With `claude`, G still stops for the review question below; with `handoff`, G does not stop.' <<<"$flat" \
+  grep -qF 'With `claude`, commits or pauses is left, a wait of the kind `review`; with `handoff`, nothing is.' <<<"$flat" \
     || { echo "the G stop-for-the-review-question sentence altered"; false; }
   grep -qF '`ask` pre-answers nothing: G stops, asks, and records the owner'"'"'s answer in `gates` like any asked gate.' <<<"$flat" \
     || { echo "the ask re-arm sentence altered"; false; }
@@ -320,7 +327,7 @@ ABSENT
   # saying so" while the carve-out survived, and the suite stayed green.
   grep -qF 'An illegal `implementer` value — one that is none of `claude`, `handoff` or `ask`, unset being no value at all — stops pre-flight by name, never coerced and never treated as unset.' <<<"$flat" \
     || { echo "the G illegal-value sentence altered"; false; }
-  grep -qF 'Record the answer under `gates.G`, and treat that entry as its only authoritative record — the re-ask suppression every gate relies on reads `gates`.' <<<"$flat" \
+  grep -qF '`gates.G` is the answer'\''s only authoritative record — the re-ask suppression every gate relies on reads `gates`.' <<<"$flat" \
     || { echo "the gates.G authority sentence altered"; false; }
   grep -qF 'The state file also carries a top-level `implementer` field, created empty by `init` and read by nothing: write nothing there.' <<<"$flat" \
     || { echo "the write-nothing-there instruction altered"; false; }
@@ -1475,7 +1482,7 @@ SPAN
   # the base run is a minute from done; "never decides reuse" dropped, a
   # wait's "ended: green" could be read as leave to cite.
   pins_in "$flat" 'phase F.5' <<'PINS'
-F.5 first runs `progress.sh suite-base <feature> peek`: on exit 2, unless `--until F.5` or `--dry-run` holds, it does G's asking now (question kinds `implementer`, `review`). Then `suite-base <feature> wait`, again while it exits 2 — it waits for the run B started, and never decides reuse — then asks `suite-lookup <feature> --base`; an exit 1 from the wait is printed too, and the lookup follows.
+F.5 first runs `progress.sh suite-base <feature> peek`: on exit 2, unless `--until F.5` or `--dry-run` holds, it does G's asking now, as one question. Then `suite-base <feature> wait`, again while it exits 2 — it waits for the run B started, and never decides reuse — then asks `suite-lookup <feature> --base`; an exit 1 from the wait is printed too, and the lookup follows.
 F.5 records in the metrics whether it cited, as `f5Cited`, a JSON boolean, and the wait's last line as `baseSuite`.
 PINS
   # INSERTION GUARD — see the block above. A clause anchor proves a rule is
@@ -1485,7 +1492,7 @@ PINS
 
 span_f5() {
   cat <<'SPAN'
-**F.5 — test baseline.** With `gates.B.testCommand` recorded, F.5, J and N follow "No test command" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`. Once H has begun, F.5 keeps the baseline it finds and runs nothing. Run `testCommand`. Record the result verbatim in `test_baseline` (`exit <status>, no output` where that is blank), with the failed tests and `reports kept` file `suite-record` names: J classifies against both. Every full `testCommand` run is bracketed: `progress.sh suite-key <feature>` before it, its stdout and stderr in one file in the run directory, `suite-record <feature> <key> <file> <rc>` after, with `-` for no key; print what it says (`-` or a refusal: no result kept). F.5, J and N may cite, quoting its two lines verbatim, a `suite-lookup <feature>` that exits 0 — a GREEN result (at N, also J's with only plain skips) for these identical files, git state as `suiteReuse` says, and command — instead of running; red or missing, run. F.5 adds `--base`, which also accepts one for these files without the run's untracked spec directory. F.5 first runs `progress.sh suite-base <feature> peek`: on exit 2, unless `--until F.5` or `--dry-run` holds, it does G's asking now (question kinds `implementer`, `review`). Then `suite-base <feature> wait`, again while it exits 2 — it waits for the run B started, and never decides reuse — then asks `suite-lookup <feature> --base`; an exit 1 from the wait is printed too, and the lookup follows. F.5 records in the metrics whether it cited, as `f5Cited`, a JSON boolean, and the wait's last line as `baseSuite`. **G — implementer gate.** STOP AND ASK, unless `implementer` pre-answered
+**F.5 — test baseline.** With `gates.B.testCommand` recorded, F.5, J and N follow "No test command" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`. Once H has begun, F.5 keeps the baseline it finds and runs nothing. Run `testCommand`. Record the result verbatim in `test_baseline` (`exit <status>, no output` where that is blank), with the failed tests and `reports kept` file `suite-record` names: J classifies against both. Every full `testCommand` run is bracketed: `progress.sh suite-key <feature>` before it, its stdout and stderr in one file in the run directory, `suite-record <feature> <key> <file> <rc>` after, with `-` for no key; print what it says (`-` or a refusal: no result kept). F.5, J and N may cite, quoting its two lines verbatim, a `suite-lookup <feature>` that exits 0 — a GREEN result (at N, also J's with only plain skips) for these identical files, git state as `suiteReuse` says, and command — instead of running; red or missing, run. F.5 adds `--base`, which also accepts one for these files without the run's untracked spec directory. F.5 first runs `progress.sh suite-base <feature> peek`: on exit 2, unless `--until F.5` or `--dry-run` holds, it does G's asking now, as one question. Then `suite-base <feature> wait`, again while it exits 2 — it waits for the run B started, and never decides reuse — then asks `suite-lookup <feature> --base`; an exit 1 from the wait is printed too, and the lookup follows. F.5 records in the metrics whether it cited, as `f5Cited`, a JSON boolean, and the wait's last line as `baseSuite`. **G — implementer gate.** STOP AND ASK, once: who builds,
 SPAN
 }
 
@@ -1929,22 +1936,23 @@ absent_in() {
   run absent_in "a b" <<<"zz";      [ "$status" -eq 0 ] || { echo "absent_in refused an absent string"; false; }
 }
 
-@test "G asks the review question on every run and never lets --auto collapse it" {
+@test "G is one question, and only a typed --review-mode answers commits or pauses" {
   # FR-001 to FR-004, and the shape of gates.G. G7 (never migrated) is pinned
   # with the legacy rule further down.
   local flat
   flat="$(prose_slice "$ORCH" '^\*\*G — implementer gate\.\*\*' '^The package carries seven parts' flat-inside 'phase G')" || return 1
   pins_in "$flat" 'G review-question' <<'PINS'
-When the implementer answer is `claude`, G then asks the review question below, which nothing pre-answers.
-Once the implementer answer is `claude`, asked or pre-answered, G asks the review question — commits or pauses — and records the answer as `gates.G.reviewMode`, `commits` or `pauses`.
-The review question is asked on every fresh `claude` run: no configuration key or flag pre-answers it, and `--auto` never collapses it.
-When the implementer answer is `handoff`, G does not ask the review question and says so in one line: review pieces are not available on the handoff path, and the run keeps the single-commit flow.
-`gates.G` is an object: `answer` holds the implementer answer and `reviewMode` the review answer.
+1. **Build here, with commits.** Each piece is one commit; you read them at K. 2. **Build here, with pauses.** The run shows you each piece and waits before it commits it. 3. **A handoff package** for a cheaper model. The run parks until its report is back, and makes one commit at K.
+Say with the first two that the spec, and what a late phase changes, are committed by themselves, that K shows every commit, and that nothing leaves the machine before L.
+`--auto` never collapses this gate: it spends money.
+One reply is one wait, of the kind `implementer`, and one write records it: `gates.G` is an object, `answer` holds `claude` or `handoff`, and `reviewMode` holds `commits` or `pauses`. A handoff has no `reviewMode`: say in one line that the run keeps the single-commit flow.
+`--review-mode`, typed in this run's command: B recorded it in `gates.G`, with `reviewModeFrom`. Keep both in the write of the answer. When who builds is still open, ask that alone, and say which review the flag chose. With a handoff it is not used: say so.
+Nothing but that flag answers commits or pauses in advance: it is the consent to commits, so a `reviewMode` key in a configuration layer, a `--config` file, the plan file or an issue is named and passed over. `--auto` does not answer it.
 PINS
   # The re-entry half moved, word for word, to "A re-entry into G".
   flat="$(rare_section 'A re-entry into G')" || return 1
   pins_in "$flat" 'G re-entry' <<'PINS'
-A re-entry that finds `gates.G.reviewMode` recorded never asks it again, and no flag replaces it.
+A re-entry that finds `gates.G.reviewMode` recorded never asks it again, and no flag replaces it, `--review-mode` included: `progress.sh review-mode` says which answer stands. Keep `reviewMode`, and `reviewModeFrom` where it is there, in every write of `gates.G`; the script refuses one that drops them.
 If a `--implementer handoff` typed on a re-entry replaces a recorded `claude`, the recorded review answer stays in the state file unused, commits already made stand, and the rest of the run follows the single-commit flow, saying so in that one line.
 PINS
   # The plain-string half moved, word for word, to docs/rare-paths.md
@@ -2033,7 +2041,7 @@ Re-entering H in the piece flow — `--resume` or `--from H` — enters the piec
 PINS
 }
 
-@test "the gate floor counts the review question, and every commit names every path" {
+@test "the gate floor counts commits or pauses, and every commit names every path" {
   # FR-019 to FR-023: every sentence the change made false elsewhere in the
   # orchestrator, rewritten, and the old wording pinned ABSENT. Each slice
   # is taken ONCE, raw, and flattened from that: two calls would put the
@@ -2042,8 +2050,8 @@ PINS
   raw="$(prose_slice "$ORCH" '^## Gates$' '^## Parallel agents$' raw-inside 'gates')" || return 1
   flat="$(prose_flat <<<"$raw")"
   pins_in "$flat" 'gates' <<'PINS'
-A pre-answered `implementer` removes the implementer question, never the review question, so G stops on every fresh `claude` run.
-No fresh run reaches DONE without a stop: on a `claude` run G stops for the review question, and on a `handoff` run the run parks at H.
+A pre-answered `implementer` removes one half of G's question and `--review-mode` the other.
+A fresh run reaches DONE without a stop only when the person typed both `--auto` and `--review-mode`, `implementer` is `claude`, and nothing below stops it. Without `--review-mode` a `claude` run stops at G, and a `handoff` run parks at H.
 A re-entry past G asks nothing there and so can reach DONE with no gate stopping it — for example a run resumed from an older pipeline that had completed G (see G), or a run re-entered with `--from H` or later.
 A pause (H, pause mode) is a stop the developer chose, not a sixth gate, and `--auto` never collapses it.
 Nothing outside the gate table is silenced by `--auto` — the pre-flight constitution offer, every cap breach, a missing required tool, any hard failure, B's exit 3 and a failed runtime check all still stop.
@@ -2051,7 +2059,7 @@ PINS
   [[ "$(prose_flat < "$ROOT/pipeline/docs/configuration.md")" == *'The `implementer` key can arrive from a tracked `.delivery-kit.json` somebody else wrote, in a repository just cloned, and it removes the implementer question without anyone at the keyboard choosing that.'* ]] \
     || { echo "configuration.md lost why the Implementer line names its layer"; false; }
   rows_in "$raw" 'gate table' <<'ROWS'
-| Implementer | G | Claude, or a handoff package for a cheaper model; then, for Claude, commits or pauses |
+| Implementer | G | Three choices: build here with commits, build here with pauses, or a handoff package for a cheaper model |
 ROWS
   flat="$(prose_slice "$ORCH" '^## Parallel agents$' '^## The rules that never bend$' flat-inside 'parallel')" || return 1
   pins_in "$flat" 'parallel' <<'PINS'
@@ -2066,21 +2074,22 @@ PINS
 | `git add -A`, or staging by wildcard | Every commit names every path it stages, not only K's. A wildcard is how an unrelated file, a secret, or another session's work gets committed. |
 ROWS
   pins_in "$flat" 'never-bend' <<'PINS'
-read as paralysis: create and check out the feature branch, make the local spec, piece and late commits the run makes once G's review question is answered, every path named and nothing pushed, write
-Everything that leaves the machine, or that cannot be undone by editing a file, is behind a gate — the spec, piece and late commits included: the review question at G is their consent, and in pause mode each pause is the yes for its piece; the late commits are made without a pause, and K shows each of them before anything leaves, waiting for the answer unless `--auto` collapsed K.
+read as paralysis: create and check out the feature branch, make the local spec, piece and late commits the run makes once commits or pauses is answered, every path named and nothing pushed, write
+Everything that leaves the machine, or that cannot be undone by editing a file, is behind a gate — the spec, piece and late commits included: that answer, at G or as `--review-mode`, is their consent, and in pause mode each pause is the yes for its piece; the late commits are made without a pause, and K shows each of them before anything leaves, waiting for the answer unless `--auto` collapsed K.
 PINS
   flat="$(pf_walk flat-inside)" || return 1
   pins_in "$flat" 'pre-flight walk' <<'PINS'
-The offer is a conditional stop that `--auto` does not collapse — like C, and like G, which asks its review question on every fresh `claude` run and its implementer question whenever `implementer` is unset or `ask`, it needs an answer only the owner can give, and no answer is ever invented for it.
+The offer is a conditional stop that `--auto` does not collapse — like C, and like G where no one answered it in advance, it needs an answer only the owner can give, and no answer is ever invented for it.
 PINS
   raw="$(prose_slice "$ORCH" '^## Configuration$' '^## Flags$' raw-inside 'configuration')" || return 1
   rows_in "$raw" 'configuration' <<'ROWS'
-| `implementer` | unset | Pre-answers G's implementer question: `claude` or `handoff`; `ask` restores the stop. It never pre-answers the review question |
+| `implementer` | unset | Pre-answers G's implementer question: `claude` or `handoff`; `ask` restores the stop. It never answers commits or pauses |
 | `commitStyle` | `conventional` | The message shape of every commit the run makes |
 ROWS
   raw="$(prose_slice "$ORCH" '^## Flags$' '^## Pre-flight$' raw-inside 'flags')" || return 1
   rows_in "$raw" 'flags' <<'ROWS'
-| `--implementer <claude\|handoff\|ask>` | Pre-answers G's implementer question, or restores it with `ask`; beats the config key. On a fresh run that resolves to `claude`, the review question is still asked. |
+| `--implementer <claude\|handoff\|ask>` | Pre-answers G's implementer question, or restores it with `ask`; beats the config key. With `claude`, commits or pauses is still asked, unless `--review-mode` answers it. |
+| `--review-mode <commits\|pauses>` | Answers commits or pauses at G, for this run alone. Typed in the command only: no configuration layer, `--config` file, plan file or issue answers it. It is the consent to the run's local commits. Never replaces a recorded answer. |
 ROWS
   flat="$(prose_flat < "$ORCH")"
   absent_in "$flat" <<'ABSENT'
@@ -2093,6 +2102,8 @@ Phase K's message shape
 G stops unless `implementer` pre-answered it
 G records that answer in `gates` and does not stop
 That combination is never a default
+No fresh run reaches DONE without a stop
+which nothing pre-answers
 | Implementer | G | Claude, or a handoff package for a cheaper model |
 cannot be undone by editing a file, is behind a gate.
 ABSENT
@@ -2751,8 +2762,8 @@ ROWS
   pre="$(prose_slice "$ORCH" '^## Pre-flight$' '^\*\*Read item 11 before item 1\.\*\*' flat-inside 'pre-flight')" || return 1
   [[ $pre == *'Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/preflight.sh"` (add `--values-file`, `--base-branch-override`, `--feature-branch`, `--spec-dir` and `--trailer` as `${CLAUDE_PLUGIN_ROOT}/docs/configuration.md` says, read before this call — the `--base-branch` flag goes as `--base-branch-override`, never as `--base-branch`),'* ]] \
     || { echo "the pre-flight call no longer names every argument"; false; }
-  [[ $pre == *'and the Branch, Spec folder and Trailers lines only when set or recorded.'* ]] \
-    || { echo "a resume no longer prints the recorded Branch, Spec folder and Trailers lines"; false; }
+  [[ $pre == *'the Branch, Spec folder, Trailers and Review mode lines only when set or recorded, and Not asked only with a flag it names, per **Not asked:** below.'* ]] \
+    || { echo "a resume no longer prints the recorded Branch, Spec folder, Trailers and Review mode lines"; false; }
   [[ $flat == *'Record `commitTrailers` as pre-flight reports it, never the key'"'"'s list alone.'* ]] \
     || { echo "the record of commitTrailers may come from the key alone again"; false; }
   base="$(prose_slice "$ORCH" '^\*\*Base branch:\*\*' '^\*\*Implementer:\*\*' flat-inside 'base branch')" || return 1
@@ -3240,14 +3251,14 @@ PINS
   # Plain form: this pin ends on the closing line, which is what catches text added at the walk's end.
   s="$(pf_walk flat)" || return 1
   pins_in "$s" 'pre-flight walk' <<'PINS'
-never coerced, never treated as unset. Before naming it, read "An illegal implementer value" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`. 11. **git absent or unusable**
+never coerced, never treated as unset. Before naming it, read "An illegal implementer value" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`. A `--review-mode` that is neither `commits` nor `pauses` stops the same way. 11. **git absent or unusable**
 install or configure nothing — the missing-tool ground rule at the top of this document, applied. Before reporting the stop, read "The git stop" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`. **Base branch:**
 governance file never rides silently inside the feature's commits. For an accepted write orphaned before B exists, read "An orphaned constitution write" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`. 10. **Illegal
 so a session that dies before it may ask once more. On a resume, read "The constitution offer on a resume" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md` first. The offer is a conditional stop
 PINS
   s="$(prose_slice "$ORCH" '^\*\*G — implementer gate\.\*\*' '^\*\*H — implement\.\*\*' flat-inside 'phase G')" || return 1
   pins_in "$s" 'phase G' <<'PINS'
-`gates.G` is an object: `answer` holds the implementer answer and `reviewMode` the review answer. A `gates.G` that is a plain string comes from an older pipeline: read "A state file from an older pipeline" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`. On a re-entry into G — a `--resume`, or `--from G` — read "A re-entry into G" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md` first. Once the implementer answer is `claude`
+write nothing there. A `gates.G` that is a plain string comes from an older pipeline: read "A state file from an older pipeline" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`. On a re-entry into G — a `--resume`, or `--from G` — read "A re-entry into G" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md` first. The package carries seven parts
 A "handoff" answer parks the run at H: read "The handoff path" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md` and follow it. A gate whose answer is already recorded in `gates` never re-asks
 PINS
   s="$(prose_slice "$ORCH" '^\*\*H — implement\.\*\*' '^\*\*H\.5 — converge\.\*\*' flat-inside 'phase H')" || return 1
@@ -3293,9 +3304,9 @@ The enum is checked when configuration resolves, before this decision walk begin
 ## The git stop
 What to print depends on `gitReason`, and nothing is run for the owner: - `absent`: git is not on the search path. Print the link. - `broken`: git was found, but it opened no repository and `git --version` failed too. Say so; repairing or reinstalling it is the owner's. Print the link. - `refused-ownership`: git found a repository but refuses it, because another user owns it (git's ownership check). The pipeline names no path and runs no fix: it cannot tell which repository git found, and the owner must look before trusting one. Tell the owner to run `git rev-parse --git-dir` in that folder: git's own message names the repository's top folder and the command that trusts it. If that path holds a space or another shell character and git printed it without quotes, as older gits do, it goes in single quotes before it is pasted. Before running that command, the owner checks that the named repository is the checkout they meant to run in. If it is a folder ABOVE it that they do not own, such as a shared temporary folder or another user's home, they must not trust it: a repository planted above a working folder is exactly what the check exists to stop, and the run belongs inside their own checkout. Trusting a repository lets its configuration run programs as the owner. When the files are the owner's own but another account made them (`sudo`, a container), giving the files back to the owner fixes it without trusting anyone. The fix is never run by the pipeline: trusting a repository is the owner's decision. - `no-repository`: git runs, but opened no repository at the probed folder. That is not a claim that there is none: a refusal for another cause reads the same, and so does an ownership refusal on a git older than 2.38, which ignores the one-command lift. Say to start the run inside the repository, or to run `git rev-parse --git-dir` there to read git's own reason; if git says the repository has dubious ownership, it is the `refused-ownership` case above, and its advice applies. For `absent` and `broken`, the missing-tool ground rule asks for an install command; across the three supported systems there is no single one, so the page listing them all stands in its place, and the link is what to print. Why it cannot wait: items 5 and 6 call git themselves, and without a git that works here they would read a clean, unignored tree nothing looked at; and phases B, K and L are git operations, so no part of the run survives. git is a CAPABILITY, never a `willSkip` entry: a degradation names a phase the run can do without, and there is no such phase here. Do not repeat the `Will skip` lines as findings when this item fires: without a usable git the remote could not be READ, so a "no git remote" reason names a cause nobody established. Report that the run stops for git, and say nothing about a remote. The recording follows the timing every state write follows (see the missing-tool rule). On a resume, take the lock before the answer is recorded, and release it with the stop: every command that writes refuses a session without it.
 ## A state file from an older pipeline
-A state file whose `gates.G` is a plain string holds the implementer answer alone and has no review answer; read it that way, never as an error. On a resume into an unfinished G whose `gates.G` is a plain string, G records the review answer by turning `gates.G` into an object: `answer` takes the string it held, and `reviewMode` the review answer.
+A state file whose `gates.G` is a plain string holds the implementer answer alone and has no review answer; read it that way, never as an error. On a resume into an unfinished G whose `gates.G` is a plain string, G records the review answer by turning `gates.G` into an object: `answer` takes the string it held, and `reviewMode` the review answer. With `--review-mode` typed on the re-entry, `progress.sh review-mode` writes that same object, and G asks nothing.
 ## A re-entry into G
-A re-entry that finds an answer already under `gates.G` — a `--resume`, or `--from G` — takes the recorded answer over the CONFIGURATION KEY: an inherited file never quietly flips an answer the run already holds. A `--implementer` typed on that command line is different, and it WINS: typing it is a present-tense act by the person at the keyboard, and it is the only way `ask` can do the job it exists for. A flag that disagrees with the record is never applied silently — say which answer now stands and which it replaced. Where the replaced answer was "handoff", the package written for it is superseded: stamp it VOID per the G rule below before going on. A re-entry that finds `gates.G.reviewMode` recorded never asks it again, and no flag replaces it. If a `--implementer handoff` typed on a re-entry replaces a recorded `claude`, the recorded review answer stays in the state file unused, commits already made stand, and the rest of the run follows the single-commit flow, saying so in that one line. A re-entry into G whose state file already lists G as completed without `gates.G.reviewMode` does not ask it: that run started before the review question existed, or on the handoff path, and it keeps the single-commit flow for its life — it is never migrated mid-run. If the gate's answer later changes, delete the written package file (or stamp it VOID at the top) before proceeding — a stale package addressed to another model is an instruction nobody should find. The package is written into the run directory under `.delivery-kit/runs/<feature>/`; removing one the gate's changed answer has superseded is the one artefact removal a run performs, and the idempotency rule's two shapes govern artefact writes, not that cleanup. Prefer the VOID stamp — it is a plain write and keeps the audit trail; delete only on the owner's explicit instruction.
+A re-entry that finds an answer already under `gates.G` — a `--resume`, or `--from G` — takes the recorded answer over the CONFIGURATION KEY: an inherited file never quietly flips an answer the run already holds. A `--implementer` typed on that command line is different, and it WINS: typing it is a present-tense act by the person at the keyboard, and it is the only way `ask` can do the job it exists for. A flag that disagrees with the record is never applied silently — say which answer now stands and which it replaced. Where the replaced answer was "handoff", the package written for it is superseded: stamp it VOID per the G rule below before going on. A re-entry that finds `gates.G.reviewMode` recorded never asks it again, and no flag replaces it, `--review-mode` included: `progress.sh review-mode` says which answer stands. Keep `reviewMode`, and `reviewModeFrom` where it is there, in every write of `gates.G`; the script refuses one that drops them. If a `--implementer handoff` typed on a re-entry replaces a recorded `claude`, the recorded review answer stays in the state file unused, commits already made stand, and the rest of the run follows the single-commit flow, saying so in that one line. A re-entry into G whose state file already lists G as completed without `gates.G.reviewMode` does not ask it: that run started before the review question existed, or on the handoff path, and it keeps the single-commit flow for its life — it is never migrated mid-run. If the gate's answer later changes, delete the written package file (or stamp it VOID at the top) before proceeding — a stale package addressed to another model is an instruction nobody should find. The package is written into the run directory under `.delivery-kit/runs/<feature>/`; removing one the gate's changed answer has superseded is the one artefact removal a run performs, and the idempotency rule's two shapes govern artefact writes, not that cleanup. Prefer the VOID stamp — it is a plain write and keeps the audit trail; delete only on the owner's explicit instruction.
 ## The handoff path
 A "handoff" answer parks the run at H: record the answer in the state file's `gates` key and the package path in `artifacts`, run `phase-done <feature> G` then `phase-start <feature> H`, release the lock (the `--until` rule binds — state file intact, lock released, resumable), say where the package lives, and stop; the implement command is not invoked. The owner hands the package to the implementer and, when its report is back, resumes with `--resume`, pointing the session at the report file. H's re-entry on this path consumes the report BEFORE anything is dispatched: read it against the tasks file (the Report-back contract in `docs/handoff-package.md` is its shape), verify each claimed `[X]` against the uncommitted diff, run the full verification once over the claimed-complete work, take over anything on the could-not-do list, and only then dispatch the remaining unclaimed tasks — never the claimed ones.
 ## Pause mode
@@ -3414,7 +3425,7 @@ SPAN
 
 span_resume() {
   cat <<'SPAN'
-## Resume `--resume` re-enters at the recorded phase. Run `progress.sh validate <feature>` first — a corrupted state file must fail here, not three phases later. The resume prompt (shown when a live run exists and `--resume` was not given) offers: resume at the recorded phase; `--from <phase>` (validated by `progress.sh from-validate`); or abandon (`progress.sh abandon <feature>`, with `--other-session` when a session that is gone holds the run: it marks the run abandoned, so pre-flight no longer counts it as live, and releases the lock if that run holds it; the state file is kept, and no command resumes the run; touch nothing else). If the handoff plugin is installed, a live run also appears in its handoff document; if it is absent, the state file alone is the memory — say which of the two you are working from. Before any recorded answer is used — at pre-flight before decision item 5 accepts a state file's claim on the dirt, on every re-entry, and in B straight after an `init` that finds a state file already there — read "The tracked-state check" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md` and run it. Re-entering H in the piece flow — `--resume` or `--from H` — enters the piece `piece-next` names, under H's rules: a recorded piece is never rebuilt, and a built piece not yet committed is handled first.
+## Resume `--resume` re-enters at the recorded phase. Run `progress.sh validate <feature>` first — a corrupted state file must fail here, not three phases later. The resume prompt (shown when a live run exists and `--resume` was not given) offers: resume at the recorded phase; `--from <phase>` (validated by `progress.sh from-validate`); or abandon (`progress.sh abandon <feature>`, with `--other-session` when a session that is gone holds the run: it marks the run abandoned, so pre-flight no longer counts it as live, and releases the lock if that run holds it; the state file is kept, and no command resumes the run; touch nothing else). If the handoff plugin is installed, a live run also appears in its handoff document; if it is absent, the state file alone is the memory — say which of the two you are working from. Before any recorded answer is used — at pre-flight before decision item 5 accepts a state file's claim on the dirt, on every re-entry, and in B straight after an `init` that finds a state file already there — read "The tracked-state check" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md` and run it. After it, with the lock held, a re-entry with `--review-mode` runs `progress.sh review-mode <feature> <mode>` and prints its line. Re-entering H in the piece flow — `--resume` or `--from H` — enters the piece `piece-next` names, under H's rules: a recorded piece is never rebuilt, and a built piece not yet committed is handled first.
 SPAN
 }
 

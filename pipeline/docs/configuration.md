@@ -97,7 +97,7 @@ before it spends it.
 | `verifyCommand` | The runtime check's fallback strategy; it must produce an artefact. |
 | `releaseCommand` | What the release gate runs, shown exactly before it runs. Unset means there is nothing to publish — the release gate records that and moves on; no command is ever detected or invented for this key. |
 | `devCommand` | The web runtime check's server command; without it the project manifest's script table is tried: `dev`, then `start`, then `serve`. |
-| `implementer` | Pre-answers G's implementer question: `claude` or `handoff`; `ask` restores the stop; unset means ask. A `claude` run still stops at G for the review question. |
+| `implementer` | Pre-answers G's implementer question: `claude` or `handoff`; `ask` restores the stop; unset means ask. A `claude` run still stops at G for commits or pauses, unless `--review-mode` was typed. |
 | `maxVerifyIters` | Verification fix-loop cap, at J and again at N; a breach stops and asks. A breach waved through at J is recorded in the commit message and the pull request, and one at N in the pull request. |
 | `suiteReuse` | What a kept suite result must match before F.5, J or N cite it instead of running the test command. `commit`, the default: the files, HEAD's commit and the index, so a suite that reads HEAD's commit message or staged bytes is never told a result that does not hold; the branch's name, tags and other branches (the base among them) are not covered; J commits before its last full-suite run, so N can cite that run when nothing came after it, but N cannot cite J's run once K commits. `files`: the files alone, so N can cite J's run after K commits the files it ran on; for a suite that reads no git state. `off`: nothing is kept or reused, and no base suite run starts. Any other value keeps and reuses nothing, and starts no base suite run. See [reusing a suite run](phases.md#reusing-a-suite-run). |
 | `suiteReuseSkips` | `true` lets N cite J's result of the same run when skipped tests are all that is wrong with it, and one test at least passed. The cited line says how many were skipped. For a project where some tests always skip. `false`, the default: a skip is not a pass, and N runs the suite again. No other phase cites such a result. A TODO, an expected failure, and a skip whose type or reason says more than that the test was left out are never cited. |
@@ -343,13 +343,16 @@ What the run does with trailers:
 
 ## The implementer key
 
-`implementer` answers the first of the implementer gate's two questions
-in advance — the choice between implementing here and writing a
-handoff package for a cheaper model. Unset means the gate asks it. With
-`claude`, the gate records the typed answer and goes on to its second
-question, commits or pauses — how you want to review the build. No key
-or flag answers that question in advance, and `--auto` does not collapse
-it, so a fresh `claude` run always stops there. With `handoff`, the gate
+The implementer gate asks one question with three choices: build here with
+commits, build here with pauses, or write a handoff package for a cheaper
+model. `implementer` answers one half of it in advance — who builds. Unset
+means the gate asks. With `claude`, the gate records the typed answer and asks
+only what is left, commits or pauses — how you want to review the build. No
+key answers that half, and `--auto` does not collapse it. One flag does:
+`--review-mode commits` or `--review-mode pauses`, typed in the command, for
+that run alone. A `reviewMode` key in any layer or `--config` file is named and
+passed over: it is the consent to the run's local commits, so it has to come
+from the person at the keyboard. With `handoff`, the gate
 stops asking and the run parks at the implement phase with the package
 written, waiting for the external implementer's report. With `ask` the
 gate simply asks, as it does when the key is unset — the difference is
@@ -368,10 +371,13 @@ but never returned to unset. If a repository's tracked
 question back for one run, pass `--implementer ask`; if you want it back
 for good, write `"implementer": "ask"` in the layer that should win.
 
-What stops a run is a range, and both ends of it are worth knowing. No
-fresh run reaches the end without a stop: a `claude` run stops at the
-implementer gate for the review question, and a `handoff` run parks at
-the implement phase. Above that floor, the clarify gate stops whenever
+What stops a run is a range, and both ends of it are worth knowing. A fresh
+run reaches the end without a stop only when you typed both `--auto` and
+`--review-mode`, `implementer` is `claude`, and nothing named below stops it.
+It then commits, pushes and opens the pull request without asking; it still
+publishes nothing unless `--auto-release` was typed too. Without
+`--review-mode` a `claude` run stops at the implementer gate, and a `handoff`
+run parks at the implement phase. Above that floor, the clarify gate stops whenever
 the spec tool has a question, the release gate whenever `releaseCommand`
 is set and `--auto-release` was not also typed, and the pre-flight
 constitution offer whenever the constitution is unset. Without `--auto`
@@ -442,7 +448,11 @@ file it came from.
 The `implementer` key can arrive from a tracked `.delivery-kit.json`
 somebody else wrote, in a repository just cloned, and it removes the
 implementer question without anyone at the keyboard choosing that.
-That gap is why pre-flight prints the Implementer line and its layer.
+That gap is why pre-flight prints the Implementer line and its layer, and why
+no file can answer commits or pauses. When `--review-mode` is typed, pre-flight
+prints a `Review mode` line, and with `--review-mode commits`, `--auto` or
+`--auto-release` a `Not asked` line: what this command line does without a
+question.
 `baseBranchOverride`, `commitTrailers` and `testCommand` can arrive the same
 way, so the Base branch, Trailers and Test command lines name their layer too.
 

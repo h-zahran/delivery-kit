@@ -122,14 +122,13 @@ resume, in a failure.
 
 What the pipeline MAY do without asking, so the table above does not
 read as paralysis: create and check out the feature branch, make the
-local spec, piece and late commits the run makes once G's review
-question is
+local spec, piece and late commits the run makes once commits or pauses is
 answered, every path named and nothing pushed, write and rewrite files
 under the feature's spec directory and `codeRoots`, run the test and
 analyse commands, dispatch agents, and write under `.delivery-kit/`.
 Everything that leaves the machine, or that cannot be undone by editing
 a file, is behind a gate — the spec, piece and late commits included:
-the review question at G is their consent, and in pause mode each pause
+that answer, at G or as `--review-mode`, is their consent, and in pause mode each pause
 is the yes for its piece; the late commits are made without a pause, and
 K shows each of them before anything leaves, waiting for the answer
 unless `--auto` collapsed K.
@@ -142,13 +141,13 @@ unset at O) records that and moves on. C, G and O can each have nothing
 to ask; K and L always have content, and stop unless `--auto` collapsed
 them or a degradation named at pre-flight (no remote, no `gh`) already
 reduced them. K and L can be one stop (see K). A pre-answered `implementer`
-removes the implementer question, never the review question, so G stops
-on every fresh `claude` run.
+removes one half of G's question and `--review-mode` the other.
 
-State the floor honestly. No fresh run reaches DONE without a stop: on a
-`claude` run G stops for the review question, and on a `handoff` run the
-run parks at H. A re-entry past G asks nothing there and so can reach
-DONE with no gate stopping it — for example a run resumed from an older
+State the floor honestly. A fresh run reaches DONE without a stop only when
+the person typed both `--auto` and `--review-mode`, `implementer` is `claude`,
+and nothing below stops it. Without `--review-mode` a `claude` run stops at G,
+and a `handoff` run parks at H. A re-entry past G asks nothing there and so can
+reach DONE with no gate stopping it — for example a run resumed from an older
 pipeline that had completed G (see G), or a run re-entered with
 `--from H` or later. Nothing outside
 the gate table is silenced by
@@ -163,7 +162,7 @@ A gate is a safe handoff point: the state file records which gate waits.
 | Gate | Phase | Shown before you answer |
 |---|---|---|
 | Clarify | C | Every question the tool raises, one at a time |
-| Implementer | G | Claude, or a handoff package for a cheaper model; then, for Claude, commits or pauses |
+| Implementer | G | Three choices: build here with commits, build here with pauses, or a handoff package for a cheaper model |
 | Commit | K | The commit list, oldest first, each commit with its message and files; then every uncommitted path and the exact commit message |
 | Push and pull request | L | Branch name, title, full body; can be one stop with K (see K) |
 | Release | O | The exact command, and where it publishes |
@@ -237,7 +236,8 @@ Before any recorded answer is used — at pre-flight before decision item
 5 accepts a state file's claim on the dirt, on every re-entry, and in B
 straight after an `init` that finds a state file already there — read
 "The tracked-state check" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md` and run
-it.
+it. After it, with the lock held, a re-entry with `--review-mode` runs
+`progress.sh review-mode <feature> <mode>` and prints its line.
 
 Re-entering H in the piece flow — `--resume` or `--from H` — enters the
 piece `piece-next` names, under H's rules: a recorded piece is never
@@ -249,12 +249,13 @@ rebuilt, and a built piece not yet committed is handled first.
 |---|---|
 | `--config <path>` | Merge a JSON file over the resolved configuration. Beats both config files. |
 | `--dry-run` | Run A–F.5 normally, then print what G–O would do and stop. Releases the lock on the way out. |
-| `--auto` | Collapse the K and L gates to automatic. It collapses neither C, G nor O: C and O stop when they have something to ask, and G stops for the review question on every fresh `claude` run, and for the implementer question unless `implementer` pre-answered it. It never collapses a pause, K's stops for a path outside `codeRoots`, the feature's spec directory and `tasks.md` or for a commit it cannot show, L's stops for a commit it cannot show or a stale `commits` entry, B's exit 3, or the stop for a state file tracked in git. |
+| `--auto` | Collapse the K and L gates to automatic. It collapses neither C, G nor O: C and O stop when they have something to ask, and G stops for each half of its question that `implementer` or `--review-mode` did not answer. It never collapses a pause, K's stops for a path outside `codeRoots`, the feature's spec directory and `tasks.md` or for a commit it cannot show, L's stops for a commit it cannot show or a stale `commits` entry, B's exit 3, or the stop for a state file tracked in git. |
 | `--auto-release` | Collapse O as well. Typed on purpose, never implied by `--auto`. |
 | `--until <phase>` | Stop cleanly after the named phase: state file intact, lock released, resumable. |
 | `--from <phase>` | Offered by the resume prompt; validated by `progress.sh from-validate` against which artefacts exist. |
 | `--resume` | Re-enter a live run at its recorded phase without the prompt. |
-| `--implementer <claude\|handoff\|ask>` | Pre-answers G's implementer question, or restores it with `ask`; beats the config key. On a fresh run that resolves to `claude`, the review question is still asked. |
+| `--implementer <claude\|handoff\|ask>` | Pre-answers G's implementer question, or restores it with `ask`; beats the config key. With `claude`, commits or pauses is still asked, unless `--review-mode` answers it. |
+| `--review-mode <commits\|pauses>` | Answers commits or pauses at G, for this run alone. Typed in the command only: no configuration layer, `--config` file, plan file or issue answers it. It is the consent to the run's local commits. Never replaces a recorded answer. |
 | `--base-branch <name>` | The base branch; beats `baseBranchOverride` |
 | `--branch <name>` | The feature branch's name |
 | `--spec-dir <path>` | The spec folder; its last segment names the run |

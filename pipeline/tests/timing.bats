@@ -310,12 +310,13 @@ metrics() { p metrics "$F"; }
       quiet) [ -z "$stderr" ] || { echo "$2 $3: said $stderr"; return 1; } ;;
     esac
   }
+  # G's two first, while no review mode is recorded: a later write keeps it.
+  gate quiet G '{"answer":"handoff"}'
+  gate quiet G '"claude"'
   gate said  G '{"answer":"claude","reviewMode":"commits"}'
   gate said  K '{"answer":"yes"}'
   gate said  L '{"answer":"yes"}'
   # Nobody was asked here.
-  gate quiet G '{"answer":"handoff"}'
-  gate quiet G '"claude"'
   gate quiet K '{"answer":"auto"}'
   gate quiet L '{"answer":"auto"}'
   gate quiet L '{"answer":"yes","joint":true}'

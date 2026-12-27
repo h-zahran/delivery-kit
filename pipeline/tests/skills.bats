@@ -187,7 +187,7 @@ TEXT
   local s row ph entry want
   s="$(span "$STATUS" '^4[.] ' '^5[.] ')" || return 1
   pins_in "$s" 'status step 4' <<'PINS'
-Otherwise read `gate` in step 3's object, which the script judges from this same file, older shapes included: never judge `gates` yourself. It names the question the run is parked at: `clarify` at C; `implementer`, then `review` (commits or pauses), at G; `commit` at K; `push` at L; `release` at O. It says that no answer is recorded, not that the question is on a screen now. A `gate` of null names no question.
+Otherwise read `gate` in step 3's object, which the script judges from this same file, older shapes included: never judge `gates` yourself. It names the question the run is parked at: `clarify` at C; `implementer`, the whole question, or `review`, when only commits or pauses is left, at G; `commit` at K; `push` at L; `release` at O. It says that no answer is recorded, not that the question is on a screen now. A `gate` of null names no question.
 - L, when `gate` is null: `gates.L` holds the push answer, or only a record of stale `commits` entries removed, which is not that answer: L asks then. Where the entry does not show which it is, say so rather than guess.
 - O, when its entry records `ran` and O is not completed: the release command may have run, so a re-entry asks before it runs again.
 PINS

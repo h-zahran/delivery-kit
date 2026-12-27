@@ -20,8 +20,8 @@ already finished, or when you are choosing a value for `--until` or `--from`.
 | D | plan | Runs the spec-kit plan command, and checks the plan against the constitution. |
 | E | tasks | Runs the spec-kit tasks command, then audits each task for a named file, independent verifiability, and ordering. |
 | F | analyze | Runs the spec-kit analyze command and fixes what it finds, in a capped loop that ends after a round with no critical or high finding — see [the analyze loop](#the-analyze-loop). |
-| F.5 | test baseline | Runs the test command and records the result verbatim. Failures that exist *before* the feature are not the feature's, and phase J classifies against this record. May reuse a green result on identical files instead, or on the files as they were before the feature, or a result the run's own background run recorded on the base commit. While that run still works, G's questions are asked here — see [reusing a suite run](#reusing-a-suite-run). |
-| **G** | implementer | **Stops and asks** up to two questions. First, who builds: here, or a package for a cheaper model — the `implementer` setting can answer this one. Then, for a build here, how you review it: **commits** (one commit per piece, read afterwards) or **pauses** (a stop before each piece's commit). The second question is asked on every fresh run that builds here; nothing answers it in advance, and `--auto` does not collapse it. Choosing the package parks the run and hands you a brief. |
+| F.5 | test baseline | Runs the test command and records the result verbatim. Failures that exist *before* the feature are not the feature's, and phase J classifies against this record. May reuse a green result on identical files instead, or on the files as they were before the feature, or a result the run's own background run recorded on the base commit. While that run still works, G's question is asked here — see [reusing a suite run](#reusing-a-suite-run). |
+| **G** | implementer | **Stops and asks** one question with three choices: build here with **commits** (one commit per piece, read afterwards), build here with **pauses** (a stop before each piece's commit), or a package for a cheaper model. Each choice says what the run then commits without asking. The `implementer` setting answers who builds, and `--review-mode`, typed in the command, answers commits or pauses; G asks only what is left, and `--auto` answers neither. Choosing the package parks the run and hands you a brief. |
 | H | implement | Runs the spec-kit implement command. On a run that builds here, it commits the spec first, then builds one phase of the tasks file — a *piece* — at a time and commits each piece on its own; in pause mode it stops before each piece's commit (go on, fix this, or stop here). A handoff run, or one begun on an older pipeline, builds in one pass and leaves the commit to K. Independent tasks in the same group run in parallel; two agents never edit one file. |
 | H.5 | converge | Re-reads the tree against the spec and appends whatever is still missing as new tasks. Skipped, and said so, where the spec tool does not ship it. In the piece flow, commits what it changed. |
 | H.7 | simplify | No separate pass: the simplify work is the `simplify` lens of I's round. Says so, changes no file and makes no commit. A run begun before pipeline 1.7.0 keeps the commit its H.7 already made. |
@@ -37,7 +37,8 @@ already finished, or when you are choosing a value for `--until` or `--from`.
 
 Phases in bold are the gates. A gate with nothing to ask records that and moves
 on — no clarify questions, a pre-answered `handoff`, no release command. A fresh
-run that builds here always has G's review question to ask.
+run that builds here has G's question to ask, unless `implementer` and
+`--review-mode` answered both halves.
 
 ## The fractional phases
 
@@ -541,5 +542,6 @@ part, and one wait that was not measured makes `ownerWaitSeconds` `null`.
 The run records a wait with `progress.sh question <feature> shown <kind>`
 right before it asks, and `question <feature> answered` as soon as the reply
 is in. A call that is wrong, or refused, is said and stops nothing. G's
-questions, `implementer` and `review`, are waits of F.5 when they are asked there. `phase-done` says when G, K or
+question is one wait: of the kind `implementer`, or `review` when who builds was
+answered in advance. It is a wait of F.5 when it is asked there. `phase-done` says when G, K or
 L holds the owner's answer and no question was recorded there.
