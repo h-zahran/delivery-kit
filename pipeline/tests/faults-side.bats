@@ -42,7 +42,7 @@ SH
 
 @test "the setting is told where people look for it, with the values the script takes" {
   grep -qF 'case "$MAX" in [1-4]) ;; *) die' "$FR"
-  grep -qxF '| `maxParallelFaults` | 4 | Planted faults at once, 1 to 4; 1 when tests share a database or port |' "$ROOT/pipeline/skills/pipeline/SKILL.md"
+  grep -qxF '| `maxParallelFaults` | 4 | Planted faults at once, 1 to 4; 1 when tests share a database or port |' "$ROOT/pipeline/skills/pipeline/phases/preflight.md"
   row="$(grep -F '| `maxParallelFaults` |' "$ROOT/pipeline/docs/configuration.md")"
   for w in '1, 2, 3 or 4, and never more than half the CPUs' 'a database or a fixed port' 'Any other value stops the script' '(phases.md#planting-faults)'; do
     [[ "$row" == *"$w"* ]] || { echo "the row lost: $w"; false; }

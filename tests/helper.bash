@@ -151,6 +151,59 @@ PROBE="$PIPELINE/scripts/preflight.sh"
 # possible; it is not a style choice.
 BASH_ABS="$(command -v bash)"
 
+# skill_whole <out file> — the pipeline skill and the pages of its phases, put
+# back into one document, in the order they had while they were one file. The
+# rules of a phase live in skills/pipeline/phases/<phase>.md and reach a run
+# through `progress.sh rules`, so a test that asks "does the skill still say
+# this, in the section of phase K" asks this document. What `rules` prints for
+# each phase is rules.bats' business.
+#
+# It refuses a section it does not know, one that is missing and one that is
+# there twice: a rule moved to a new heading would otherwise leave the document,
+# and every pin on it, in silence.
+skill_whole() {
+  local d="$ROOT/pipeline/skills/pipeline" p phases
+  local -a pages=()
+  phases="$(sed -n 's/^PHASES="\(.*\)"$/\1/p' "$ROOT/pipeline/scripts/progress.sh")"
+  [ -n "$phases" ] || { echo "skill_whole: no PHASES in progress.sh" >&2; return 1; }
+  for p in $phases; do
+    [ "$p" = preflight ] || pages+=("$d/phases/$p.md")
+  done
+  for p in "$d/SKILL.md" "$d/phases/preflight.md" "${pages[@]}"; do
+    [ -s "$p" ] || { echo "skill_whole: no page at ${p#"$ROOT"/}" >&2; return 1; }
+  done
+  WHOLE_ORDER='head
+## Ground rules
+## Configuration
+## Flags
+## Pre-flight
+## The twenty phases
+pages
+## Gates
+## Parallel agents
+## The rules that never bend
+## Red flags — findings are fixed or surfaced, never waved through
+## When a phase fails
+## Resume
+## Not in v1' awk '
+    { sub(/\r$/, "") }
+    /^<!-- \/?share( [a-z]+)? -->$/ { next }
+    FNR == 1 { file++; if (file <= 2) k = "head"; else { k = "pages"; if (file > 3) sec[k] = sec[k] "\n" } }
+    file <= 2 && /^## / { k = $0; if (k in sec) bad = bad "twice: " k "\n" }
+    { sec[k] = sec[k] $0 "\n" }
+    END {
+      sec["pages"] = sec["pages"] "\n"
+      n = split(ENVIRON["WHOLE_ORDER"], order, "\n")
+      for (i = 1; i <= n; i++) {
+        if (!(order[i] in sec)) bad = bad "missing: " order[i] "\n"
+        known[order[i]] = 1
+      }
+      for (k in sec) if (!(k in known)) bad = bad "not known: " k "\n"
+      if (bad != "") { printf "skill_whole: sections of the skill\n%s", bad > "/dev/stderr"; exit 1 }
+      for (i = 1; i <= n; i++) printf "%s", sec[order[i]]
+    }' "$d/SKILL.md" "$d/phases/preflight.md" "${pages[@]}" > "$1"
+}
+
 setup() {
   # Every test gets its own TMPDIR and its own HOME. The hook keeps per-session
   # bucket state under TMPDIR and reads configuration from $HOME, so a shared
