@@ -721,7 +721,7 @@ no_start() {
   # suite-base (feature 053; its internal suite-base-run, started by
   # suite-base alone, is not listed), and to thirty-four with question, edited here rather than pinned by a
   # second, weaker test beside this one.
-  [[ "$output" == *"<init|branch-cut|read|validate|phase-start|phase-done|rules|review-mode|question|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|report-check|ask-later|pending|answer|pending-check|abandon|get|board>"* ]]
+  [[ "$output" == *"<init|branch-cut|read|validate|phase-start|phase-done|rules|where|review-mode|question|notice|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|report-check|ask-later|pending|answer|pending-check|abandon|get|board>"* ]]
 }
 
 @test "validate names the file and the key when completed_phases is not a list" {
@@ -1782,12 +1782,12 @@ board_vs_lock_take() {
   # The commands that still work on an abandoned run, written here as the
   # contract: they read it, refresh its metrics, mark it again, or release
   # a lock; tap-check and report-check read a result, never a run; rules
-  # reads the plugin; suite-base's start
+  # and notice read the plugin; where says where it ended; suite-base's start
   # refuses an abandoned run itself, and its wait may stop a base suite
   # runner the abandoned run left (feature 053). Every other command the
   # usage line lists is refused — a command added later included, since the
   # list is read from the script's usage.
-  ok=" read validate get board metrics abandon lock-release piece-next show-message guide commit-list pending pending-check suite-key suite-record suite-lookup suite-base tap-check report-check rules "
+  ok=" read validate get board metrics abandon lock-release piece-next show-message guide commit-list pending pending-check suite-key suite-record suite-lookup suite-base tap-check report-check rules where notice "
   run bash "$PROG"
   list="${output#*<}"; list="${list%%>*}"
   [[ "|$list|" == *"|init|"* && "|$list|" == *"|state-set|"* && "|$list|" == *"|get|"* ]] \

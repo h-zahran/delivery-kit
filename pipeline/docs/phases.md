@@ -541,7 +541,11 @@ part, and one wait that was not measured makes `ownerWaitSeconds` `null`.
 
 The run records a wait with `progress.sh question <feature> shown <kind>`
 right before it asks, and `question <feature> answered` as soon as the reply
-is in. A call that is wrong, or refused, is said and stops nothing. G's
+is in. The first prints the notice of that stop: three lines that say what the
+run waits for, why, and what comes after the answer, and one line for a
+notification, which holds fixed words and the run's name only. `progress.sh
+notice <kind> [<feature>]` prints it by itself.
+A call that is wrong, or refused, is said and stops nothing. G's
 question is one wait: of the kind `implementer`, or `review` when who builds was
 answered in advance. It is a wait of F.5 when it is asked there. `phase-done` says when G, K or
 L holds the owner's answer and no question was recorded there.

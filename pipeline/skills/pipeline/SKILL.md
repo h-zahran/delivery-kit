@@ -20,6 +20,11 @@ script when you reach it, and they bind as this page does.
    what it prints. Then `rules A B`: those act before they are recorded.
 2. From C on, `progress.sh phase-start <feature> <phase>` records the phase
    and prints its rules. Read them to the end before you act.
+   Give it, `rules` and `where` those of `--auto`, `--auto-release`,
+   `--until <phase>` and `--dry-run` that this run's command has. The first
+   line it prints says where the run is: show it at once, in the person's
+   language, its numbers and phase letters as they are.
+   `progress.sh where <feature>` prints it at any time.
 3. Before DONE, `progress.sh rules DONE`: DONE too acts before it is recorded.
 4. On a resume, after the conversation was shortened, or when you are not sure
    what a phase asks, run `progress.sh rules <phase>` for the phase in
@@ -185,7 +190,19 @@ Once this session holds the lock, and the tracked-state check has passed on
 a resume, run `progress.sh question <feature> shown
 <kind>` (one word, as `commit`) right before any question to the owner,
 and `question <feature> answered` as soon as the reply is in: a wait for
-the owner is never counted as work.
+the owner is never counted as work. It prints a notice: what the run waits
+for, why, and what comes after the answer. Put those three lines above the
+question, in the person's language. Send the words after `Notification:`,
+in that language and with nothing added, with the `PushNotification` tool
+where this session has it, once for each stop; with no such tool, or an
+answer that nothing was sent, go on, and run no command in its place.
+Kinds: `clarify`, `implementer`, `review`, `pause`, `commit`,
+`commit-and-push` (K and L as one stop), `push`, `release`, `resume`,
+`constitution`, `gitignore`, `tracked`, `tests`, `limit`, `tool`, `outside`,
+`rejected`, `runtime`, `pending`; for any other stop a word of your own.
+Where the clock does not run yet, and at a stop that asks nothing —
+`stopped` (`--until`, a dry run, a no), `handoff`, `failed`, `done` —
+`progress.sh notice <kind> [<feature>]` prints the same.
 
 A question may wait only when its answer changes nothing the run does
 before its next stop; in doubt, it stops the run now. After L nothing

@@ -126,10 +126,20 @@ rules_back() {
   printf 'If these rules leave your view, print them again before you act: bash %s rules %s\n' "$path" "$*"
 }
 
-# rules <phase>... — the rules, for a phase not recorded yet or to read again.
+# rules <phase>... [flags] — the rules, for a phase not recorded yet or to read
+# again. Pre-flight and A run before there is a state file, so the line that says
+# where the run is comes from here: C is then the first planned stop.
 cmd_rules() {
-  [ $# -gt 0 ] || die "usage: rules <phase>..."
+  local phases=()
+  while [ $# -gt 0 ]; do
+    case "$1" in --*) break ;; esac
+    phases+=("$1"); shift
+  done
+  [ "${#phases[@]}" -gt 0 ] || die "usage: rules <phase>... [--auto] [--auto-release] [--until <phase>] [--dry-run]"
+  where_flags "$@" || die "rules takes --auto, --auto-release, --until <phase> and --dry-run after the phases"
+  set -- "${phases[@]}"
   rules_read "$@"
+  case "$1" in preflight|A) where_line "$1" C G K L; printf '%s\n\n' "$WHERE" ;; esac
   printf '%s\n\n' "$RULES_TEXT"
   rules_back "$@"
 }
