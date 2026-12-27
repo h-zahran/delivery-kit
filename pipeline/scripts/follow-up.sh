@@ -128,17 +128,19 @@ EOF
 # that the yes was for: at all of them, at a part, at none, or `other` where one
 # holds what this follow-up did not leave there. A push landed too where someone
 # has pushed on top of it since: FU_OVER is 1 where there is such a place. FU_GOT
-# is 1 where the commit is at one of them, whatever the others hold.
+# is 1 where the commit is at one of them, whatever the others hold, and FU_HAVE
+# names those.
 fu_place() {
   local id u yes=0 no=0 odd=0
-  LANDED=other FU_GOT=0 FU_OVER=0
+  LANDED=other FU_GOT=0 FU_OVER=0 FU_HAVE=''
   fu_places || return 1
   heads_read "$FU_URLS" "$FU_BRANCH" || return 1
   while IFS= read -r u <&3 && read -r id <&4; do
     if [ "$id" = "$FU_REMOTE" ]; then no=1
     elif [ -n "$FU_YES" ] && [ "$id" = "$FU_YES" ]; then yes=1
     elif [ -n "$FU_YES" ] && fu_on_top "$id" "$u"; then yes=1 FU_OVER=1
-    else odd=1; fi
+    else odd=1; continue; fi
+    [ "$id" = "$FU_REMOTE" ] || FU_HAVE="$FU_HAVE${FU_HAVE:+ and }$(address_said "$u")"
   done 3<<URLS 4<<HEADS
 $FU_URLS
 URLS
@@ -409,6 +411,22 @@ fu_list() {
 $(git -c core.quotePath=false -c log.showSignature=false log --reverse --diff-merges=first-parent --no-renames --ignore-submodules=none --name-status --format='commit %H %P|%s' "$range" "$@" --)
 EOF
 }
+# fu_count <range> — how many commits it has, as K lists them: what a merge
+# brings in is shown as the files of the merge. A ? where they are not here.
+# fu_all <range> <that number> — ends the line with those a merge brought in, and
+# lists them all. A push takes them along, with what they added and took away
+# again.
+fu_count() { git rev-list --count --first-parent "$1" 2>/dev/null || printf '?'; }
+fu_all() {
+  local more line
+  more=$(($(git rev-list --count "$1") - $2))
+  [ "$more" -eq 0 ] || printf ', and %s that came in with a merge' "$more"
+  printf '.\n'
+  fu_list "$1" --first-parent
+  [ "$more" -gt 0 ] || return 0
+  line="$(fu_list "$1" --not --remotes=origin)"
+  [ -z "$line" ] || printf 'Came in with a merge, and on no branch that origin is known to have:\n%s\n' "$line"
+}
 
 # fu_tested <last suite, JSON> — whether the suite and the analyzer have a result
 # for the commit that is here, whatever it is: N pushes a commit so checked
@@ -447,7 +465,7 @@ FU_SHOW_JQ='
   "Full suite: \(suite_says($suite | if type == "object" then .files = (if .touched == true then null else .head end) else . end; $files; false).text)"
     + (if ($suite | type) == "object" and $suite.touched == true and $suite.head == $files then " Files of the project changed while it ran, and it began on this commit." else "" end), "Analyzer: \(ran("analyzer"))", "Runtime check: \(ran("runtime"))"'
 cmd_follow_up_show() {
-  local suite files range state line tip n=0 word more=0 where='' since='' FU_SEEN=''
+  local suite files range state line tip n=0 word where='' since='' FU_SEEN=''
   feature="$1"
   case "$#:${2:-}" in 1:|2:--ci) ;; *) die "usage: follow-up-show <feature> [--ci]" ;; esac
   need_git_top
@@ -464,9 +482,7 @@ cmd_follow_up_show() {
     [ "$FU_STEP" != approved ] || [ -z "$FU_YES" ] || { word='with a yes to push them'; range="$FU_REMOTE..$FU_YES"; since="$FU_YES..$tip"; }
     [ "$FU_STEP" != pushed ] || { word=pushed; state='open, and its push is done'; range="$FU_REMOTE..${FU_YES:-$tip}"; }
   fi
-  # As K lists them: what a merge brings in is shown as the files of the merge.
-  n="$(git rev-list --count --first-parent "$range" 2>/dev/null)" || n='?'
-  [ "$n" = '?' ] || more=$(($(git rev-list --count "$range") - n))
+  n="$(fu_count "$range")"
   if [ "$FU_STEP" = ended ]; then where='.'
   elif ! fu_places; then where=", and there is no remote named origin."
   else
@@ -477,17 +493,11 @@ cmd_follow_up_show() {
   case "$n" in
     0) printf 'Commits: none.\n' ;;
     '?') printf 'Commits: they are not in this checkout any more.\n' ;;
-    *) printf 'Commits: %s, %s%s.\n' "$n" "$word" "$([ "$more" -eq 0 ] || printf ', and %s that came in with a merge' "$more")"
-       fu_list "$range" --first-parent
-       # The push takes these along too, with what they added and took away again.
-       if [ "$more" -gt 0 ]; then
-         line="$(fu_list "$range" --not --remotes=origin)"
-         [ -z "$line" ] || printf 'Came in with a merge, and on no branch that origin is known to have:\n%s\n' "$line"
-       fi ;;
+    *) printf 'Commits: %s, %s' "$n" "$word"; fu_all "$range" "$n" ;;
   esac
   if [ -n "$since" ]; then
-    line="$(git rev-list --count --first-parent "$since" 2>/dev/null)" || line=0
-    [ "$line" = 0 ] || { printf 'Commits since that yes, which it does not cover: %s.\n' "$line"; fu_list "$since" --first-parent; }
+    line="$(fu_count "$since")"
+    case "$line" in 0|'?') ;; *) printf 'Commits since that yes, which it does not cover: %s' "$line"; fu_all "$since" "$line" ;; esac
   fi
   if [ "$FU_STEP" != ended ] && fu_dirty; then printf 'Not committed: %s\n' "$FU_FILES"; else FU_FILES=''; fi
   suite="$(fu_suite)"
@@ -532,8 +542,19 @@ fu_rest() {
   if [ "$FU_STEP" = approved ]; then printf 'follow-up-push-check %s lets the same commit go to the rest, or follow-up-finish %s --keep ends it as it is' "$feature" "$feature"
   else printf 'It goes no further, as the yes for it was used up: follow-up-finish %s --keep ends it as it is' "$feature"; fi
 }
-# fu_done — writes down that every place was seen to hold the approved commit.
-fu_done() { state_write "$sf" '.followUps[(.followUps | length) - 1].step = "pushed"'; }
+# fu_write <jq program> [<jq arguments>] — changes the entry that was read, and no
+# other: where another session changed it meanwhile, nothing is written.
+# fu_done: every place was seen to hold the approved commit. fu_used: its yes is
+# used up, and which commit it was for stays known.
+fu_write() {
+  local prog="$1"
+  shift
+  # shellcheck disable=SC2016 # a jq program: its $ names are jq's
+  state_write "$sf" 'if (.followUps[-1] | tojson) == $was then . else error("the follow-up changed meanwhile") end
+    | .followUps[(.followUps | length) - 1] |= ('"$prog"')' --arg was "$FU_WAS" "$@"
+}
+fu_done() { fu_write '.step = "pushed"'; }
+fu_used() { fu_write '.step = "fixing"'; }
 # fu_clean — the same of this checkout: its branch, with nothing uncommitted.
 fu_clean() {
   fu_here || return 1
@@ -542,14 +563,16 @@ fu_clean() {
 
 # follow-up-approve <feature> <commit> — the person's yes, for that commit over
 # the head origin holds now. The whole id, as follow-up-show prints it: a yes
-# for what was seen, never for whatever is there by now.
+# for what was seen, never for whatever is there by now. With --no it is their no,
+# which also takes back a yes of before that no push has used.
 cmd_follow_up_approve() {
   feature="$1"
-  { [ $# -eq 2 ] && [ -n "$2" ]; } || die "usage: follow-up-approve <feature> <commit>"
+  { [ $# -eq 2 ] && [ -n "$2" ]; } || die "usage: follow-up-approve <feature> <commit|--no>"
   need_git_top
   sf="$(cmd_validate "$feature")"
   fu_open
   [ "$FU_STEP" != pushed ] || die "the push of this follow-up is done already: follow-up-finish $feature ends it, and what came after is not part of it"
+  if [ "$2" = --no ]; then fu_used; return 0; fi
   fu_where || die "$FU_WHY. No yes is recorded"
   case "$LANDED" in
     all) fu_done; die "the push of this follow-up is done already: follow-up-finish $feature ends it, and what came after is not part of it" ;;
@@ -561,7 +584,7 @@ cmd_follow_up_approve() {
   git merge-base --is-ancestor "$THERE" HEAD 2>/dev/null || die "the branch here does not hold origin's head, so a push would have to be forced: none is. No yes is recorded"
   fu_tested "$(fu_suite)" || die "$FU_WHY, then show it and ask again. No yes is recorded"
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
-  state_write "$sf" '.followUps[(.followUps | length) - 1] |= (.step = "approved" | .approved = {head: $h, remoteHead: $r, at: $t})' \
+  fu_write '.step = "approved" | .approved = {head: $h, remoteHead: $r, at: $t}' \
     --arg h "$HEAD_ID" --arg r "$THERE" --arg t "$(now)"
 }
 
@@ -604,7 +627,7 @@ cmd_follow_up_push_check() {
     die "$FU_WHY. The push reached a part of the places already: $HEADS_SAID. Nothing more may be pushed until this is put right, and follow-up-finish $feature --keep ends it as it is"
   fi
   if [ "$rc" -eq 1 ]; then
-    state_write "$sf" '.followUps[(.followUps | length) - 1] |= (.step = "fixing")'
+    fu_used
     die "$FU_WHY. The yes is used up, and nothing may be pushed: put it right, show it, and ask again"
   fi
   [ "$rc" -eq 0 ] || die "$FU_WHY. Nothing may be pushed until it can be read. The yes stays"
@@ -662,7 +685,7 @@ cmd_follow_up_finish() {
   lock_ours "$feature" follow-up-finish
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
   ( STATE_LOCK=''
-    state_write "$sf" '.followUps[(.followUps | length) - 1] |= (.step = "ended" | .ended = $t | .outcome = $o | .endHead = $h)' --arg t "$(now)" --arg o "$how" --arg h "$end"
+    fu_write '.step = "ended" | .ended = $t | .outcome = $o | .endHead = $h' --arg t "$(now)" --arg o "$how" --arg h "$end"
   ) || die "the end could not be written down: the follow-up is still open"
   if [ -f "$lf" ] && [ "$(lock_holder "$lf")" = "$feature" ]; then CARD_SESSION="$(lock_session "$lf")"; rm -f "$lf"; fi
   state_unlock

@@ -135,6 +135,28 @@ mirror() {
   git remote set-url --add --push origin "$MIRROR"
 }
 
+# meanwhile <place> — what stands on standard input is run once, right after git
+# has asked that place what it holds: another session, in the middle of a command.
+meanwhile() {
+  local real
+  real="$(command -v git)"
+  cat > "$BATS_TEST_TMPDIR/meanwhile.sh"
+  cat > "$BATS_TEST_TMPDIR/bin/git" <<G
+#!/usr/bin/env bash
+"$real" "\$@"
+rc=\$?
+case "\$*" in
+  *ls-remote*$1*)
+    if [ ! -e "$BATS_TEST_TMPDIR/meanwhile" ]; then
+      : > "$BATS_TEST_TMPDIR/meanwhile"
+      bash "$BATS_TEST_TMPDIR/meanwhile.sh" > "$BATS_TEST_TMPDIR/first" 2>&1
+    fi ;;
+esac
+exit "\$rc"
+G
+  chmod +x "$BATS_TEST_TMPDIR/bin/git"
+}
+
 # --- the start --------------------------------------------------------------------
 
 @test "a follow-up opens a record of its own and holds the lock as a live run does" {
@@ -1151,7 +1173,7 @@ lost() {
 }
 
 @test "what a second session read before the first one went on is not written over it" {
-  local head real
+  local head
   ended
   mirror
   run bash "$PROG" follow-up-start "$F" me
@@ -1165,23 +1187,11 @@ lost() {
   p lock-release "$F"
   # Right after the second session has asked the last place, the first one brings
   # the push to its end and lets go of the lock.
-  real="$(command -v git)"
-  cat > "$BATS_TEST_TMPDIR/bin/git" <<G
-#!/usr/bin/env bash
-"$real" "\$@"
-rc=\$?
-case "\$*" in
-  *ls-remote*mirror.git*)
-    if [ ! -e "$BATS_TEST_TMPDIR/meanwhile" ]; then
-      : > "$BATS_TEST_TMPDIR/meanwhile"
-      { "$real" push -q "$MIRROR" "$head:refs/heads/$F"
-        export CLAUDE_CODE_SESSION_ID=me
-        bash "$PROG" lock-take "$F" me && bash "$PROG" pull-request "$F" && bash "$PROG" lock-release "$F"; } > "$BATS_TEST_TMPDIR/first" 2>&1
-    fi ;;
-esac
-exit "\$rc"
-G
-  chmod +x "$BATS_TEST_TMPDIR/bin/git"
+  meanwhile mirror.git <<M
+git push -q "$MIRROR" "$head:refs/heads/$F"
+export CLAUDE_CODE_SESSION_ID=me
+bash "$PROG" lock-take "$F" me && bash "$PROG" pull-request "$F" && bash "$PROG" lock-release "$F"
+M
   export CLAUDE_CODE_SESSION_ID=you
   run bash "$PROG" follow-up-start "$F" you
   rm "$BATS_TEST_TMPDIR/bin/git"
@@ -1192,6 +1202,92 @@ G
   # Asked again, it goes on from there.
   p follow-up-start "$F" you
   is '.followUps[0].step' '"pushed"'
+}
+
+@test "nor over a later follow-up, where the whole one ended meanwhile" {
+  local cmd
+  asked
+  git push -q origin "$F"
+  github open true
+  cp "$SF" "$BATS_TEST_TMPDIR/keep.json"
+  cp "$LOCK" "$BATS_TEST_TMPDIR/keep.lock"
+  meanwhile origin.git <<M
+export CLAUDE_CODE_SESSION_ID=you
+bash "$PROG" lock-release "$F" --other-session
+bash "$PROG" follow-up-start "$F" you && bash "$PROG" pull-request "$F" && bash "$PROG" follow-up-finish "$F" && bash "$PROG" follow-up-start "$F" you
+M
+  for cmd in follow-up-push-check pull-request follow-up-finish; do
+    cp "$BATS_TEST_TMPDIR/keep.json" "$SF"
+    cp "$BATS_TEST_TMPDIR/keep.lock" "$LOCK"
+    rm -f "$BATS_TEST_TMPDIR/meanwhile"
+    run bash "$PROG" "$cmd" "$F"
+    [ "$status" -eq 1 ] || { echo "$cmd: status $status: $output"; cat "$BATS_TEST_TMPDIR/first"; false; }
+    [[ "$output" == *'changed meanwhile'* || "$output" == *'is held by another session'* ]] || { echo "$cmd: $output"; false; }
+    is '.followUps | map([.id, .step])' '[[1,"ended"],[2,"fixing"]]'
+  done
+}
+
+@test "a push that reached nowhere uses the yes up, and so does a no" {
+  local head
+  ended
+  mirror
+  run bash "$PROG" follow-up-start "$F" me
+  p follow-up-start "$F" me --accept "$(word "$output")"
+  fix one
+  tested
+  head="$(git rev-parse HEAD)"
+  p follow-up-approve "$F" "$head"
+  # git refused it at both, and the skill asks what landed.
+  run bash "$PROG" pull-request "$F"
+  [ "$status" -eq 1 ] && [[ "$output" == *'did not land'*'The yes is used up'* ]] || { echo "$output"; false; }
+  is '.followUps[0] | [.step, .approved.head]' "[\"fixing\",\"$head\"]"
+  # With another yes, and then a no to a question asked again.
+  p follow-up-approve "$F" "$head"
+  p follow-up-approve "$F" --no
+  is '.followUps[0] | [.step, .approved.head]' "[\"fixing\",\"$head\"]"
+  p follow-up-approve "$F" --no
+  p lock-release "$F"
+  git push -q "$ORIGIN" "$head:refs/heads/$F"
+  github open true "$head"
+  no 'the yes for it was used up' follow-up-start "$F" me
+  # A push that is done is no question any more.
+  git push -q "$MIRROR" "$head:refs/heads/$F"
+  p follow-up-start "$F" me
+  no 'done already' follow-up-approve "$F" --no
+}
+
+@test "of a push that reached a part, pull-request says which places have it" {
+  local head other="$BATS_TEST_TMPDIR/other"
+  ended
+  mirror
+  run bash "$PROG" follow-up-start "$F" me
+  p follow-up-start "$F" me --accept "$(word "$output")"
+  fix one
+  tested
+  head="$(git rev-parse HEAD)"
+  p follow-up-approve "$F" "$head"
+  git push -q "$ORIGIN" "$head:refs/heads/$F"
+  no "the push reached a part of the places only, $ORIGIN: " pull-request "$F"
+  # A later commit on top of it there does not hide that.
+  git clone -q -b "$F" "$ORIGIN" "$other"
+  git -C "$other" commit -q --allow-empty -m theirs
+  git -C "$other" push -q origin "$F"
+  no "the push reached a part of the places only, $ORIGIN: " pull-request "$F"
+  [[ "$output" == *'follow-up-push-check'* ]] || { echo "$output"; false; }
+}
+
+@test "a merge made after the yes hides nothing that came in with it" {
+  asked
+  git checkout -q -b side main
+  printf 'secret\n' > side.txt
+  git add side.txt
+  git commit -q -m 'add it'
+  git rm -q side.txt
+  git commit -q -m 'take it away'
+  git checkout -q "$F"
+  git merge -q --no-ff -m 'merge the side' side
+  run bash "$PROG" follow-up-show "$F"
+  [[ "$output" == *$'\nCommits since that yes, which it does not cover: 1, and 2 that came in with a merge.\n'*'merge the side'*$'\nCame in with a merge, and on no branch that origin is known to have:\n'*'add it'*'side.txt'*'take it away'* ]] || { echo "$output"; false; }
 }
 
 @test "a commit made after the yes is shown apart, with no yes" {
@@ -1479,6 +1575,7 @@ A yes is taken only for a commit that both have a result for.
 Only the person's answer to this question is that yes.
 Where it prints that the push is done already, there is no command: go to step 6.
 When git refuses the push, see first what landed, with `progress.sh pull-request <feature>`.
+No, to this question or to one asked again: `progress.sh follow-up-approve <feature> --no`
 Where it says that the push was done and is not there any more, say so, and go on to the end.
 only a yes allows `--include-outside`
 PINS
