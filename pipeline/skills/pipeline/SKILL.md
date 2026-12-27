@@ -196,7 +196,7 @@ question, in the person's language. Send the words after `Notification:`,
 in that language and with nothing added, with the `PushNotification` tool
 where this session has it, once for each stop; with no such tool, or an
 answer that nothing was sent, go on, and run no command in its place.
-Kinds: `clarify`, `implementer`, `review`, `pause`, `commit`,
+Kinds: `clarify`, `implementer`, `builder`, `review`, `pause`, `commit`,
 `commit-and-push` (K and L as one stop), `push`, `release`, `resume`,
 `constitution`, `gitignore`, `tracked`, `tests`, `limit`, `tool`, `outside`,
 `rejected`, `runtime`, `pending`; for any other stop a word of your own.

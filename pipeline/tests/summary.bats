@@ -196,6 +196,18 @@ UNKNOWN='Whether it is of the files as they are now is not known.'
   is "$LAST" .phase '"N"'
 }
 
+@test "a test that was skipped is not counted as one that passed" {
+  local recorded
+  begun
+  at J
+  p state-set "$F" config '{"testCommand":"run-the-suite","suiteReuseSkips":true}'
+  suite 0 1..3 'ok 1 a' 'ok 2 b' 'ok 3 c # SKIP no network'
+  recorded="$(jq -r .recordedAt .delivery-kit/suite-results/*.json | tr -d '\r')"
+  at N
+  p suite-lookup "$F" --cite
+  says "Full suite: passed, 2 of 3 tests, 1 skipped, recorded $recorded by run $F and cited in N. $NOW"
+}
+
 @test "a project with no test command says that no suite ran" {
   begun
   edit '.gates.B = {testCommand: "none", answer: "go on"}'
@@ -212,6 +224,9 @@ UNKNOWN='Whether it is of the files as they are now is not known.'
   p evidence "$F" analyzer passed
   is "$SF" '.evidence.analyzer | [.outcome, .phase, .attempt]' '["passed","J",1]'
   says 'Analyzer: passed, in J.'
+  # Nor does the phase it was recorded in, when that one ran again.
+  at J
+  says 'Analyzer: passed, in J. The last J recorded none.'
   # A phase that is done proves no result.
   at N
   says 'Analyzer: passed, in J. N recorded none.'
@@ -245,6 +260,10 @@ UNKNOWN='Whether it is of the files as they are now is not known.'
   printf 'more\n' >> a.txt
   git commit -q -a -m more
   says "Pull request: $PR. Commit ${head:0:12} was pushed. 1 commit after it is not pushed."
+  # What passed for the commit that was pushed says nothing of that one.
+  gh_says '{"check_runs":[{"name":"a","status":"completed","conclusion":"success"}]}' '{"statuses":[]}'
+  says 'CI: passed for that commit: 1 check.' --ci
+  [[ "$output" == *'Not made sure of: '*', CI.' ]] || { echo "$output"; false; }
   run bash "$PROG" pull-request "$F"
   [ "$status" -eq 1 ]
   [[ "$output" == *'the push did not land'* ]] || { echo "$output"; false; }
@@ -339,7 +358,7 @@ Not made sure of: the full suite, the analyzer, the review, the runtime check, C
   # One page after another, and the older kind of check beside the new one.
   gh_says '{"check_runs":[{"name":"a","status":"completed","conclusion":"success"}]}
 {"check_runs":[{"name":"b","status":"completed","conclusion":"skipped"}]}' '{"statuses":[{"context":"old","state":"success"}]}'
-  says 'CI: passed for that commit: 3 checks.' --ci
+  says 'CI: passed for that commit: 2 checks, and 1 was skipped.' --ci
   gh_says '{"check_runs":[{"name":"a","status":"in_progress","conclusion":null},{"name":"b","status":"completed","conclusion":"success"}]}' '{"statuses":[]}'
   says 'CI: pending for that commit: 1 of 2 checks has not ended.' --ci
   gh_says '{"check_runs":[{"name":"bu\nild","status":"completed","conclusion":"timed_out"},{"name":"b","status":"queued","conclusion":null}]}' '{"statuses":[{"context":"old","state":"error"}]}'
@@ -347,6 +366,9 @@ Not made sure of: the full suite, the analyzer, the review, the runtime check, C
   # Only checks that were left out: nothing was checked.
   gh_says '{"check_runs":[{"name":"a","status":"completed","conclusion":"skipped"}]}' '{"statuses":[]}'
   says 'CI: no check ran for that commit: 1 was skipped.' --ci
+  # No name in them reaches the screen as it stands.
+  gh_says '{"check_runs":[{"name":"a\u202eb\u009bc","status":"completed","conclusion":"failure"}]}' '{"statuses":[]}'
+  says 'CI: failed for that commit: 1 of 1 checks: a?b?c.' --ci
   # A word GitHub adds later is no pass.
   gh_says '{"check_runs":[{"name":"a","status":"completed","conclusion":"new_word"}]}' '{"statuses":[]}'
   says 'CI: failed for that commit: 1 of 1 checks: a.' --ci

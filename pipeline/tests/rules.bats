@@ -181,7 +181,8 @@ ROWS
 # --- a page that is not whole -------------------------------------------------
 
 @test "a page that is missing, empty or not whole stops the phase, and nothing is recorded" {
-  local P="$BATS_TEST_TMPDIR/p" before n=0
+  local P="$BATS_TEST_TMPDIR/p" before n=0 d
+  d="$P/skills/pipeline/phases"
   plugin_copy "$P"
   begun
   # one <what> <page to spoil> <command>
@@ -196,21 +197,24 @@ ROWS
     [ "$(cksum < "$SF")" = "$before" ] || { echo "$1: the state file changed"; return 1; }
     run bash "$P/scripts/progress.sh" rules J
     [ "$status" -eq 1 ] || { echo "$1: rules printed them"; return 1; }
-    cp "$PAGES"/*.md "$P/skills/pipeline/phases/"
+    [ ! -d "$d/$2" ] || rmdir "$d/$2"
+    cp "$PAGES"/*.md "$d/"
   }
-  local d="$P/skills/pipeline/phases"
   rm "$d/J.md";                                                   one 'no page' J.md
   : > "$d/J.md";                                                  one 'an empty page' J.md
   sed '$d' "$PAGES/J.md" > "$d/J.md";                             one 'no end mark' J.md
   head -12 "$PAGES/J.md" > "$d/J.md";                             one 'a page cut short' J.md
   { cat "$PAGES/J.md"; echo more; } > "$d/J.md";                  one 'text after the end mark' J.md
+  printf '\n \n<!-- end -->\n' > "$d/J.md";                          one 'a page with no rule in it' J.md
+  awk '/^<!-- share late -->$/ { print; s = 1; next } /^<!-- \/share -->$/ { s = 0 } !s { print }' "$PAGES/H.5.md" > "$d/H.5.md"; one 'a shared rule with nothing in it' H.5.md
   rm "$d/H.5.md";                                                 one 'no page of a shared rule' H.5.md
   sed '/^<!-- share late -->$/d' "$PAGES/H.5.md" > "$d/H.5.md";   one 'no start of a shared rule' H.5.md
   sed '/^<!-- \/share -->$/d' "$PAGES/H.5.md" > "$d/H.5.md";      one 'no end of a shared rule' H.5.md
   sed 's/^<!-- share late -->$/<!-- share lat -->/' "$PAGES/H.5.md" > "$d/H.5.md"; one 'a shared rule by another name' H.5.md
   awk '/^<!-- share late -->$/ { print; print; next } { print }' "$PAGES/H.5.md" > "$d/H.5.md"; one 'a shared rule opened twice' H.5.md
   { sed '$d' "$PAGES/H.5.md"; printf '<!-- share late -->\nx\n<!-- /share -->\n<!-- end -->\n'; } > "$d/H.5.md"; one 'a shared rule there twice' H.5.md
-  [ "$n" -eq 11 ]
+  mkdir "$d/x"; rm "$d/H.5.md"; mv "$d/x" "$d/H.5.md";             one 'a folder in place of a page' H.5.md
+  [ "$n" -eq 14 ]
   # The control: the same copy, whole again, starts the phase.
   bash "$P/scripts/progress.sh" phase-start "$F" J > /dev/null
   [ "$(jq -r .current_phase "$SF" | tr -d '\r')" = J ]

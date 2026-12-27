@@ -316,7 +316,7 @@ TIMING_DEFS='
            elif $p == "K" or $p == "L" then ($g.answer | type == "string" and (test("^auto") | not))
              and ($p == "K" or $g.joint != true)
            else false end)
-      and ([clocks | .waits[] | select(.phase == $p or ($p == "G" and .phase == "F.5" and (.kind | test("^(implementer|review)$"))?))] | length == 0);'
+      and ([clocks | .waits[] | select(.phase == $p or ($p == "G" and .phase == "F.5" and (.kind | test("^(implementer|builder|review)$"))?))] | length == 0);'
 
 # question <feature> shown <kind> | answered — the owner's side of the clock:
 # run just before a question is put to the owner, and as soon as the reply is
@@ -624,13 +624,18 @@ cmd_phase_done() {
   tmp="$(mktemp "$sf.XXXXXX")" || die "could not make a temporary file beside $sf — the state file is unchanged"
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
   if ! jq ${JQB:+"$JQB"} --arg p "$phase" --arg t "$(now)" \
-     "$TIMING_DEFS"'.completed_phases = (if (.completed_phases | index($p)) then .completed_phases else .completed_phases + [$p] end)
+     "$TIMING_DEFS"'if ('"$RUN_END_JQ"') == "follow-up" then error("a follow-up is open") else . end
+      | .completed_phases = (if (.completed_phases | index($p)) then .completed_phases else .completed_phases + [$p] end)
       | .timestamps[$p] = ((.timestamps[$p] // {}) + {done: $t})
       | if (.timing | clocks_ok) then
           .timing.attempts |= map(if .phase == $p and .outcome == "running" then .ended = $t | .outcome = "done" else . end)
           | .timing.waits |= map(if .phase == $p and .outcome == "open" then .outcome = "interrupted" else . end)
         else . end' \
-     "$sf" > "$tmp"; then rm -f "$tmp"; die "the write to $sf failed — the state file is unchanged"; fi
+     "$sf" > "$tmp"; then
+    rm -f "$tmp"
+    case "$(jqs "$RUN_END_JQ" "$sf" 2>/dev/null)" in follow-up) die "a follow-up of this run is open, so phase-done $phase is refused: the run's own times stay as they were" ;; esac
+    die "the write to $sf failed — the state file is unchanged"
+  fi
   mv "$tmp" "$sf"
   state_unlock
   CARD_DUE=1
@@ -3897,24 +3902,36 @@ files_now() {
 # started and left no result hides the one before it, which is no longer the
 # last. It is an extra: a write that fails is said, and leaves none behind.
 last_suite() {
-  local tmp='' verdict=null
+  local tmp='' verdict=null head=''
   [ -n "$LS_FILE" ] || return 0
+  # In a follow-up, the commit too, where nothing stood beside it from the start
+  # to the end: a yes is taken for one that was tested.
+  case "$LS_FILE" in
+    */follow-up-*) head="$(feature="${LS_FILE%/*}"; feature="${feature##*/}"; fu_commit)" ;;
+  esac
+  if [ "$1" = "done" ] && [ "$head" != "$LS_HEAD" ]; then head=''; fi
   case "$1" in done) verdict="\"$SW_VERDICT\"" ;; esac
   if tmp="$(mktemp "$LS_FILE.XXXXXX")" \
-    && jq ${JQB:+"$JQB"} -n --arg s "$1" --arg phase "${SK_PHASE#$'\t'}" --arg a "${SK_ATTEMPT#$'\t'}" --arg files "$SK_FILES" --arg at "$(now)" \
+    && jq ${JQB:+"$JQB"} -n --arg s "$1" --arg phase "${SK_PHASE#$'\t'}" --arg a "${SK_ATTEMPT#$'\t'}" --arg files "$SK_FILES" --arg at "$(now)" --arg head "$head" \
          --argjson verdict "$verdict" --arg why "${SW_WHY:-}" --argjson plan "${TJ_PLAN:-0}" --argjson ok "${TJ_OK:-0}" --argjson skipped "${TJ_SKIP:-0}" \
          --argjson rc "$((10#${2:-0}))" \
          '{v: 1, status: $s, phase: $phase, attempt: (if $a == "" then null else ($a | tonumber) end), at: $at, files: (if $files == "" then null else $files end)}
+          + (if $head == "" then {} else {head: $head} end)
           + if $s == "started" then {} else {verdict: $verdict, why: $why, plan: $plan, ok: $ok, skipped: $skipped, rc: $rc} end' > "$tmp" \
     && mv -f "$tmp" "$LS_FILE"; then return 0; fi
   rm -f "$tmp" "$LS_FILE"
   warn "what the suite said could not be written down for the summary at the end"
 }
-# last_suite_began — the files the started run began on; fails, and takes the
-# record away, where the last record is of no started run.
+# last_suite_began — sets LS_FILES, the files the started run began on, and
+# LS_HEAD, the commit; both are empty, and the record is taken away, where the
+# last record is of no started run.
 last_suite_began() {
-  [ -n "$LS_FILE" ] && [ -f "$LS_FILE" ] || return 1
-  jqs 'if .status == "started" then .files // "" else error("another") end' "$LS_FILE" 2>/dev/null || { rm -f "$LS_FILE"; return 1; }
+  local got
+  LS_FILES='' LS_HEAD=''
+  [ -n "$LS_FILE" ] && [ -f "$LS_FILE" ] || return 0
+  if got="$(jqs 'if .status == "started" then "\(.files // "") \(.head // "")" else error("another") end' "$LS_FILE" 2>/dev/null)"; then
+    LS_FILES="${got%% *}" LS_HEAD="${got#* }"
+  else rm -f "$LS_FILE"; fi
 }
 
 # REASON_AWK tells a reason that names a TODO or an expected failure from that
@@ -4634,7 +4651,7 @@ report_setup() { printf '%s\0%s' "$SK_CMD" "$SK_REPORT" | git hash-object --stdi
 # the command may have printed none. A run that had no key is recorded with `-`:
 # nothing is kept, and the names are said where the report is of that run.
 cmd_suite_record() {
-  local key="${2:-}" tap="${3:-}" rc="${4:-}" mark began='' setup='' line why='' files
+  local key="${2:-}" tap="${3:-}" rc="${4:-}" mark began='' setup='' line why=''
   [ $# -eq 4 ] || die "usage: suite-record <feature> <key> <tap-file> <rc>"
   need_git_top
   # One start serves one call, whatever comes of it, so it is taken before
@@ -4659,7 +4676,7 @@ cmd_suite_record() {
     if [ "$SK_MODE" = off ]; then SK_FILES="$(files_now)" || SK_FILES=''; fi
   elif [ "$key" = - ]; then why="there was no suite key when the run began"
   elif [ "$key" != "$SK_KEY" ]; then why="what the key covers (the files, the git state its mode reads, the command, the platform) is not what it was when the key was taken"; fi
-  files="$(last_suite_began)" || files=''
+  last_suite_began
   if [ -n "$SK_REPORT" ]; then
     [ -n "$began" ] || die "nothing recorded — ${why:-no start is marked for this key: run suite-key right before the command, once for each run}"
     [ "$setup" = "$(report_setup)" ] || die "nothing recorded — config.testCommand or config.testReport is not what it was when the run began, so no report is read"
@@ -4669,7 +4686,7 @@ cmd_suite_record() {
   if [ -n "$why" ]; then
     warn "nothing recorded — $why"
     [ -n "$SK_REPORT" ] || tap_judge "$tap"
-    [ "$files" = "$SK_FILES" ] || SK_FILES=''
+    [ "$LS_FILES" = "$SK_FILES" ] || SK_FILES=''
     suite_verdict "$rc"
     last_suite "done" "$rc"
     if [ -n "$SK_REPORT" ]; then

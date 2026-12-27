@@ -312,7 +312,7 @@ line() {
 # --- the notice of a stop ---------------------------------------------------------
 
 # The kinds that wait for an answer, and those that end or park the run.
-ASKS='clarify implementer review pause commit commit-and-push push release constitution gitignore resume tracked tests limit tool outside rejected runtime pending'
+ASKS='clarify implementer builder review pause commit commit-and-push push release constitution gitignore resume tracked tests limit tool outside rejected runtime pending'
 ENDS='stopped handoff failed done'
 
 @test "each kind of stop says what it waits for, why, and what comes after" {

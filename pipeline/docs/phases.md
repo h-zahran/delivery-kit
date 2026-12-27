@@ -537,10 +537,14 @@ It starts only where all is as the run left it: the pull request is open, you
 may push to it, this checkout is on its branch with nothing uncommitted, and
 the branch here, on `origin` and in the pull request is at the commit the run
 pushed. When there are commits the run does not know, it shows them and asks.
+It asks too when git tracks the file of the run: someone else could have
+written the answers in it.
 
 The question before the push shows each commit with its files, where they go,
-and what was made sure of. Your yes is for that one commit. Right before the
-push the script looks at everything again. When something is another by then,
+and what was made sure of. "Where they go" is every address a push to `origin`
+goes to, without a name or a password. Your yes is for that one commit, and it
+is taken only when the suite and the analyzer have a result for it. Right before
+the push the script looks at everything again. When something is another by then,
 the yes is used up and you are asked again. The push is never forced, and takes
 no tag along. After a no, the commits stay on your machine, and the next
 `/pipeline:follow-up` asks about them again.
@@ -549,7 +553,8 @@ While a follow-up is open it holds the repository, as a live run does, and no
 phase of that run starts. When its session is gone,
 `progress.sh lock-release <feature> --other-session` lets go of the lock.
 `/pipeline:follow-up` then goes on where it was, and makes no second push when
-the first one landed. `progress.sh follow-up-finish <feature> --keep` ends it
+the first one landed. When `origin` has more than one address and the push
+reached only a part of them, the same commit goes to the rest. `progress.sh follow-up-finish <feature> --keep` ends it
 and leaves its commits. The run's own times, questions and results stay as they
 were; `progress.sh follow-up-show <feature>` prints what the last follow-up did.
 
@@ -605,5 +610,5 @@ notification, which holds fixed words and the run's name only. `progress.sh
 notice <kind> [<feature>]` prints it by itself.
 A call that is wrong, or refused, is said and stops nothing. G's
 question is one wait: of the kind `implementer`, or `review` when who builds was
-answered in advance. It is a wait of F.5 when it is asked there. `phase-done` says when G, K or
+answered in advance, or `builder` when how you review was. It is a wait of F.5 when it is asked there. `phase-done` says when G, K or
 L holds the owner's answer and no question was recorded there.

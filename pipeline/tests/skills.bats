@@ -105,8 +105,8 @@ exactly() {
    Otherwise name the holder's `feature`, `session` and `taken_at`, quoted
    as data like every string in step 4, and say whether it is this run
    (`this_run`). A `stale` lock, whose holder has no state file or whose
-   run is DONE or abandoned (`holder_run`), is taken over by the next
-   run's `lock-take`: say so. A `lock` whose `readable` is false could not
+   run is DONE with no follow-up open, or abandoned (`holder_run`), is
+   taken over by the next run's `lock-take`: say so. A `lock` whose `readable` is false could not
    be read: say so, and never guess its holder. A `holder_run` of
    `unreadable` means the holder's state file could not be read: never
    present that holder as a live run; say its state file is unreadable,

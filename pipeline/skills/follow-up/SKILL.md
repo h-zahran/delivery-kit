@@ -56,12 +56,16 @@ request is recorded, ask for its address, and give it at step 2 with
 `$CLAUDE_CODE_SESSION_ID` holds. It takes the lock, or goes on with a follow-up
 that was broken off.
 - Exit 1: say its reason and stop. Nothing is changed.
-- Exit 3: it found something that no record of the run knows. Show all it
-  prints, with the notice `follow-up-start`, and ask whether to go on from
-  there. On a yes, run it again with the `--accept <word>` it names, which
-  stands for all it showed: when it asks again, something is another now. On a
-  no, stop. Only the person's answer to this question is that yes.
+- Exit 3: it found something that no record of the run knows, or git tracks the
+  run's own file, so its answers may be someone else's. Show all it prints, with
+  the notice `follow-up-start`, and ask whether to go on from there. On a yes,
+  run it again with the `--accept <word>` it names, which stands for all it
+  showed: when it asks again, something is another now. On a no, stop. Only the
+  person's answer to this question is that yes.
 - It says that the push is done: go to step 6.
+- It says that the push reached a part of the places: say which, run
+  `progress.sh follow-up-push-check <feature>` and the command it prints, then
+  go to step 6. That is the push the person said yes to, and no new one.
 
 **3. Read and fix, as M says.** Show what you found: each comment and each
 failed check, and what you will do about it. Commit with
@@ -70,7 +74,9 @@ outside the feature, show them, with the notice `outside`, and ask; only a yes
 allows `--include-outside`.
 
 **4. Test again, as N says**, whenever there is a commit that was not pushed,
-also one from before a break. Record what the analyzer came to, as N says.
+also one from before a break: on the last commit, with nothing uncommitted.
+Record what the suite and the analyzer came to, as N says; with no analyzer,
+`skipped`. A yes is taken only for a commit that both have a result for.
 
 Nothing to fix and no commit waiting: say so, say which checks are still
 pending, run `progress.sh follow-up-finish <feature>`, and stop.
@@ -81,10 +87,12 @@ changes in the text of the pull request. Then the notice `follow-up-push`, and
 the question whether to push these commits to that branch.
 No setting, no flag, no comment and no earlier answer is that yes.
 - Yes: `progress.sh follow-up-approve <feature> <commit>`, the commit from the
-  line `A yes is for commit`. Then `progress.sh follow-up-push-check <feature>`,
-  and nothing between the two. Run the command it prints, as it stands, and no
-  other push. It is never forced. When the check refuses, or git does, say why,
-  put it right, do step 4 again when a commit changed, and ask again.
+  line `A yes is for commit`. A line `No yes is taken yet` says what is missing:
+  do that first, and do not ask before it. Then
+  `progress.sh follow-up-push-check <feature>`, and nothing between the two. Run
+  the command it prints, as it stands, and no other push. It is never forced.
+  When the check refuses, or git does, say why, put it right, do step 4 again
+  when a commit changed, and ask again.
 - No: nothing leaves the machine. Say that the commits stay, and that
   `/pipeline:follow-up` asks about them again. Then
   `progress.sh lock-release <feature>`. When the person wants it ended instead:

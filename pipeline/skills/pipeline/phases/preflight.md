@@ -152,7 +152,8 @@ through 10 keep the numbers they have always had.
    the owner's word that it is gone. A refusal names the holding run and the removal
    command — surface both and stop; `locked by another write` means a
    claim is in progress: wait about a minute and rerun. The script takes
-   over stale locks (no state file, or state DONE or abandoned) by
+   over stale locks (no state file, or state DONE with no
+   follow-up open, or abandoned) by
    itself; everything else is reported, never assumed.
 8. **Live run** (`tree.runsLive` true) with no `--resume`: offer the
    resume prompt for each run `tree.liveRuns` names — the recorded

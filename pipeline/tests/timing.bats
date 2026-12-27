@@ -355,6 +355,12 @@ metrics() { p metrics "$F"; }
   p phase-start "$F" G
   run --separate-stderr bash "$PROG" phase-done "$F" G
   [[ "$stderr" == *"no question was recorded"* ]] || { echo "phase-done G said: $stderr"; false; }
+  # Who builds, asked alone, is G's too.
+  jq '.timing.waits |= map(.kind = "builder")' "$SF" > "$BATS_TEST_TMPDIR/t.json"
+  cp "$BATS_TEST_TMPDIR/t.json" "$SF"
+  p phase-start "$F" G
+  run --separate-stderr bash "$PROG" phase-done "$F" G
+  [ -z "$stderr" ] || { echo "phase-done G said: $stderr"; false; }
   # What was asked at F.5 answers for no other gate.
   jq '.timing.waits |= map(.kind = "implementer")' "$SF" > "$BATS_TEST_TMPDIR/t.json"
   cp "$BATS_TEST_TMPDIR/t.json" "$SF"
