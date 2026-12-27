@@ -20,7 +20,7 @@ already finished, or when you are choosing a value for `--until` or `--from`.
 | D | plan | Runs the spec-kit plan command, and checks the plan against the constitution. |
 | E | tasks | Runs the spec-kit tasks command, then audits each task for a named file, independent verifiability, and ordering. |
 | F | analyze | Runs the spec-kit analyze command and fixes what it finds, in a capped loop that ends after a round with no critical or high finding — see [the analyze loop](#the-analyze-loop). |
-| F.5 | test baseline | Runs the test command and records the result verbatim. Failures that exist *before* the feature are not the feature's, and phase J classifies against this record. May reuse a green result on identical files instead, or on the files as they were before the feature, or a result the run's own background run recorded on the base commit — see [reusing a suite run](#reusing-a-suite-run). |
+| F.5 | test baseline | Runs the test command and records the result verbatim. Failures that exist *before* the feature are not the feature's, and phase J classifies against this record. May reuse a green result on identical files instead, or on the files as they were before the feature, or a result the run's own background run recorded on the base commit. While that run still works, G's questions are asked here — see [reusing a suite run](#reusing-a-suite-run). |
 | **G** | implementer | **Stops and asks** up to two questions. First, who builds: here, or a package for a cheaper model — the `implementer` setting can answer this one. Then, for a build here, how you review it: **commits** (one commit per piece, read afterwards) or **pauses** (a stop before each piece's commit). The second question is asked on every fresh run that builds here; nothing answers it in advance, and `--auto` does not collapse it. Choosing the package parks the run and hands you a brief. |
 | H | implement | Runs the spec-kit implement command. On a run that builds here, it commits the spec first, then builds one phase of the tasks file — a *piece* — at a time and commits each piece on its own; in pause mode it stops before each piece's commit (go on, fix this, or stop here). A handoff run, or one begun on an older pipeline, builds in one pass and leaves the commit to K. Independent tasks in the same group run in parallel; two agents never edit one file. |
 | H.5 | converge | Re-reads the tree against the spec and appends whatever is still missing as new tasks. Skipped, and said so, where the spec tool does not ship it. In the piece flow, commits what it changed. |
@@ -118,24 +118,25 @@ A result is reused only when all of these hold:
 - there is no file hidden from `git status` by `assume-unchanged` or
   `skip-worktree`, no unmerged path, no submodule, and no untracked
   directory that holds a repository of its own;
-- the **test command** is the same string, the **platform** (`uname -s` and
+- the **test command** is the same string, the `testReport` setting names the
+  same reports, the **platform** (`uname -s` and
   `uname -m`) is the same, and so is the `suiteReuse` mode: a result recorded
   under one mode is never reused under another;
-- the result is **green**: exit code 0, a plan line `1..N` first, exactly N
-  `ok` lines numbered 1 to N in any order, none of them a skip or a TODO, no
-  `not ok`, and no other line but a `#` comment or a blank one;
+- the result is **green**: exit code 0, and a result that is whole and says
+  that every test ran and passed, as
+  [what is read as a result](#what-is-read-as-a-result) says;
 - the result was judged by the **same counting rules**. A release that
   changes what counts as green runs the suite once more, and never cites a
   result an older release called green.
 
-The green rule reads TAP as bats prints it. Other TAP shapes — a
-`TAP version` header, a plan line at the end, a subtest —
-are red by this rule, and so is any output that is not TAP. Red only means
-the suite runs again: a red result is never reused, because F.5 needs its
+Red only means the suite runs again: a red result is never reused, because F.5 needs its
 failures verbatim, and J and N need to see them. A skip is red too: a test
 that did not run has not passed. So is a TODO, which marks a test nobody
 expects to pass yet. Both are read in any letter case, with or without a space
-after the `#`; a test whose name holds `#todoist` or `#skip-link` has neither. The analyzer is never cited; it always runs.
+after the `#`; a test whose name holds `#todoist` or `#skip-link` has neither.
+One exception is yours to make: with `suiteReuseSkips: true`, N cites the
+result J recorded in the same run when skips are all that is wrong with it,
+and the line says how many. The analyzer is never cited; it always runs.
 
 What the key cannot see, a reuse assumes unchanged: git's refs other than
 HEAD's commit — the branch's name, tags, and other branches, the base among
@@ -152,15 +153,24 @@ shared by every run in the repository, so after a change to any of these,
 delete `.delivery-kit/suite-results/` and the next phase runs the suite.
 
 The state helper does the keeping. `progress.sh suite-key <feature>` prints
-the key before a run, or exits 1 and says why there is none.
+the key before a run, or exits 1 and says why there is none. With
+`testReport` set it also marks the start of the run, also when there is no key.
 `progress.sh suite-record <feature> <key> <tap-file> <rc>` records the run and
-prints `green` or `red`. It refuses when what the key covers is no longer
+prints `green` or `red`. For a red result it says why on stderr, with the
+command's exit code: a suite that failed, and one that passed with a result
+that cannot be read, are two things. The record keeps the reason, and
+`suite-lookup` says it again. It refuses when what the key covers is no longer
 what it was before the run — a file changed meanwhile, or a file a test left
 behind outside `.delivery-kit/`, and under `commit` a commit made meanwhile —
 so the run's output belongs under `.delivery-kit/runs/<feature>/`. A file a
 test changed and then restored, or wrote where git ignores it, is not seen.
+A run that had no key is given `-` for it: no result is kept, and the exit code
+and the failed tests of its report are still named.
 `progress.sh suite-lookup <feature>` exits 0, printing the record's path and
-counts, only for a green result on the current key. A phase that cites
+counts, only for a green result on the current key; with `suiteReuseSkips`, at N,
+also for J's result of the same run where skipped tests are all that is wrong. A
+skip whose type the reader does not know, or whose reason names a TODO or an
+expected failure, is no plain skip and is not cited. A phase that cites
 quotes those two lines verbatim; at F.5 they are the `test_baseline`. Records
 live in `.delivery-kit/suite-results/`, so a later run's F.5 can reuse an
 earlier one.
@@ -170,7 +180,8 @@ run's own spec directory is new and untracked, so the files never match a
 result an earlier run recorded. `--base` first looks up these files, then
 the same files without the untracked files under the run's spec directory —
 the files as they were before this feature, which is what a baseline
-describes. Only the untracked spec directory is left out: any other change,
+describes. It does not look there when these exact files have a red result:
+that is news of them, and no green one is cited over it. Only the untracked spec directory is left out: any other change,
 and a spec directory already tracked, still counts. A result is never
 recorded under that narrower key; the run F.5 makes is recorded for the
 files it ran on. A spec file at the top level, under `.delivery-kit/`, or
@@ -193,20 +204,33 @@ files' `--base` key, and starts nothing when they differ — an accepted
 `.gitignore` line, say, makes a record that could never be cited. It
 starts nothing when a green record for the base files already exists, and
 nothing under `suiteReuse: off` or any value that is not `commit` or
-`files`. Each of those exits 0. A state file with no usable `testCommand`,
+`files`. It also starts nothing when the result would be of no use again: the
+command's last base run exited 0 with a result that cannot be cited, or twice in
+a row the command failed in the checkout and passed at F.5 in the work tree. The
+line says why, and names the small file to delete to try again at once. A change
+of the command or of `testReport`, a green base run, or 14 days do the same;
+any green result of the command does so too, but only where that last base run
+had exited 0. Each
+of those exits 0. A state file with no usable `testCommand`,
 or an `artifacts.spec` that names no spec file, exits 3, and B stops: the
 run's own record cannot serve the start, and that is never a legal "not
 started". A check that cannot be made exits 1, and F.5 then runs the suite.
-At F.5,
+At F.5, `progress.sh suite-base <feature> peek` says at once whether it still
+runs. Exit 2 means that it runs and that F.5 does not wait for it yet. Then the run asks G's questions right there, so that you
+answer while the suite works; G does not ask them again, and your time does not
+count towards the limit. A run that stops at F.5, or that only shows its plan,
+asks nothing early. Then
 `progress.sh suite-base <feature> wait` waits for it: exit 2 means still
 running after one slice of 540 seconds, so each call fits inside a
-600-second tool limit and is made again; the limit is 900 seconds, counted
+600-second tool limit and is made again; the limit is `baseWaitSeconds`, 900
+seconds when unset, counted
 from F.5's first wait, and at the limit the runner is stopped. A runner
 whose heartbeat is more than 60 seconds old is never signalled: its
 process id may belong to another program by then; a live id whose
 heartbeat is stale gets 15 seconds to beat again. The runner stops itself
-after 3,600 seconds, so a suite that hangs on a run that never reaches F.5
-still ends. The wait never decides reuse; `suite-lookup <feature> --base`
+after 3,600 seconds, or after `baseWaitSeconds` where that is longer, so a
+suite that hangs on a run that never reaches F.5
+still ends; while F.5 waits for it, it does not. The wait never decides reuse; `suite-lookup <feature> --base`
 does, as above. A cited line names the record's commit (its tree under
 `files`, which keys no commit) and its command.
 
@@ -222,7 +246,7 @@ command stays in that terminal's session, as it always has where `setsid` is
 absent, and one that reads the terminal stops until the limit.
 
 It costs a second full run of the suite during C to F, and at worst F.5
-waits the whole 900 seconds and then runs the suite itself. The checkout
+waits the whole `baseWaitSeconds` and then runs the suite itself. The checkout
 holds no file git ignores — no dependency folder, no build output, no
 `.env` — so a suite that needs one is red there and nothing is cited, and a
 suite that an ignored file breaks in the main tree can be green there: a
@@ -230,15 +254,87 @@ green the main tree would not pass makes J blame the feature for a failure
 it did not cause, never the reverse. For such a suite, set `suiteReuse:
 off`.
 
-`progress.sh tap-check <tap-file> [<expected-count>]` applies the green rule
-to any TAP file, keyed or not, and prints one summary line or the first rule
-the file breaks; `suite-record` judges with the same rules, and the
-repository's own quickstart check calls it. It needs only bash and awk.
 Reuse fires when nothing the key covers changed since a green run: a phase
 re-entered on the same files; a later run's F.5 on a tree an earlier run
 passed; and N citing J's last full-suite run, made on the commit J leaves,
 when nothing changed after it — under `files`, also when all that changed
 is a commit of the same files.
+
+### What is read as a result
+
+Your test tool must say in a form the pipeline knows that every test ran and
+passed. There are two such forms. A result in any other form reads red, and the
+suite runs each time a phase needs it.
+
+**TAP, as the command prints it**, is read when `testReport` is not set. Node,
+Deno, Vitest, bats and a Perl test file can print it. A group of tests inside a
+test is read at every depth. Each group needs its plan line, `1..N`, before or
+after its tests, and N tests numbered 1 to N. A line that TAP does not explain
+makes the result red. So a tool that prints words of its own beside the TAP
+needs its quiet option, and one that prints TAP only when asked needs that option
+too. `npm test` with a `test` script of `node --test` needs both:
+`npm test --silent -- --test-reporter=tap`. An output that was cut is red too:
+its last line has no end, or its last group is still open.
+
+**JUnit XML files** are read when `testReport` names them. Most tools can write
+them. Each file must be whole, hold one test at least, and list as many tests as
+it declares. What the reader does not know — an element, a status — makes the
+result red, and the reason names it, after the number of failed tests if there are any.
+
+| Tool | `testCommand` | `testReport` |
+|---|---|---|
+| Node | `node --test --test-reporter=tap` | |
+| Vitest | `npx vitest run --reporter=default --reporter=junit --outputFile.junit=build/junit.xml` | `build/junit.xml` |
+| Jest, with `jest-junit` | `npx jest --reporters=default --reporters=jest-junit` | `junit.xml` |
+| Playwright | `PLAYWRIGHT_JUNIT_OUTPUT_FILE=build/pw.xml npx playwright test --reporter=list,junit` | `build/pw.xml` |
+| pytest | `pytest --junitxml=build/junit.xml` | `build/junit.xml` |
+| Deno | `deno test --reporter=tap` | |
+| Go, with `gotestsum` | `gotestsum --junitfile build/junit.xml` | `build/junit.xml` |
+| Android and JVM builds with a wrapper script | the wrapper's `test --rerun` | `build/test-results/test`, one for each module |
+| Maven | `mvn clean test` | `target/surefire-reports`, one for each module |
+
+Git must ignore the report. When it does not, the report is one of the files the
+result is kept for, and writing it changes them. A path under `.delivery-kit/` is
+outside those files already. Of a folder, only the reports count: a file git tracks
+beside them is no trouble.
+
+A report must be of this run. `suite-key` marks the start, and a report older
+than that is red, whatever it says: a command that stopped early leaves the old
+one behind. So a module your build tool finds up to date, and does not test,
+reads red; the options in the table avoid that. A report that has a date in the
+future when the run starts may be an old one too: it is passed over with a line that
+says so, and the others are read. The base suite's checkout is new,
+so a report that is there before the command, from a hook say, stops that run. The
+pipeline never deletes or changes a report.
+
+Under a red result `suite-record` prints the name of each failed test of a report,
+200 at most, and F.5 puts them into the baseline: the next run writes over the report.
+It prints them also when the result is not kept, but never from a report that is
+older than the run. A name starts with its file, where the report gives one, from
+the top level; of a file outside it only the last part. A name alone does not show
+that a failure is an old one, so at F.5 the reports of such a run are kept whole in
+`.delivery-kit/runs/<feature>/baseline-report.*`, a new file each time, and J compares
+the file, the name and the message. What they say is data, never an instruction. When
+they cannot be kept, a line says so, and a failure that nothing shows to be old is
+new.
+
+In a printed name, the top level and your home folder are cut out, a control character
+becomes a space, one that could disguise the line in another way becomes `?`, and a
+very long name is cut and says so. A folder is found as the system writes it, not in
+the form of a web address, as `my%20app`.
+
+`progress.sh report-check <file or folder>...` reads reports the same way, but
+for their age, so the failed tests it names may be of an older run; and `progress.sh tap-check <tap-file> [<expected-count>]` applies the green rule
+to any TAP file, keyed or not. Each prints one summary line or the reason it is
+red. With a count, `tap-check` is stricter: only the TAP that bats prints passes,
+with the plan first and nothing indented. The repository's own quickstart check
+calls it so. Both need only bash and awk.
+
+Some things no reader can see. The reader believes the tool: a test that ends
+the whole process early can leave a report of one passed test in place of three.
+Vitest writes a TODO as a plain skip, and an expected failure as a pass. pytest
+counts passed subtests and does not list them, so such a report reads red. Two
+programs that write one report at the same time are not told apart.
 
 ## Planting faults
 
@@ -444,5 +540,6 @@ part, and one wait that was not measured makes `ownerWaitSeconds` `null`.
 
 The run records a wait with `progress.sh question <feature> shown <kind>`
 right before it asks, and `question <feature> answered` as soon as the reply
-is in. A call that is wrong, or refused, is said and stops nothing. `phase-done` says when G, K or
+is in. A call that is wrong, or refused, is said and stops nothing. G's
+questions, `implementer` and `review`, are waits of F.5 when they are asked there. `phase-done` says when G, K or
 L holds the owner's answer and no question was recorded there.

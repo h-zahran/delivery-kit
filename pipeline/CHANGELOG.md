@@ -15,15 +15,52 @@ All notable changes to the `pipeline` plugin.
   `go test -v` and TAP; for another runner you give it two patterns.
 - **`maxParallelFaults`**, 1 to 4, lowers how many faults run at once. Set it
   to 1 when your tests share a database or a fixed port.
+- **Results of any test tool.** A run cites a green result in place of a new
+  run of the suite, but it could read only the TAP that bats prints. So a
+  project with another tool ran its whole suite up to four times. Now it reads
+  the TAP of Node, Deno, Vitest and Perl, groups of tests included, and JUnit
+  XML files, which most tools can write. **`testReport`** names those files or
+  their folder. A report that is not whole, that is older than the run, or that
+  holds a thing the reader does not know is red.
+  [What is read as a result](docs/phases.md#what-is-read-as-a-result) has a line
+  for each common tool.
+- **`report-check`** reads a report from the command line, so you can try your
+  setting before a run.
+- **`suiteReuseSkips`**, off unless you set it, lets N cite J's result of the
+  same run when skipped tests are all that is wrong with it. The line says how
+  many were skipped.
+- **`baseWaitSeconds`** sets how long F.5 waits for the suite that B started,
+  from 1 second to a day. It was 900 seconds, with no way to change it.
 
 ### Changed
 
+- **The first run after this update may run the suite once more.** The rules that
+  judge a result changed, so no older result is cited.
+- **A red result says why.** It says whether the command failed, or passed with
+  a result that cannot be read. The record keeps the reason, and a later phase
+  says it again. For a report it names the failed tests,
+  200 at most, each with its file where the report gives one.
+- **F.5 keeps the reports of a run that is not green.** The next run writes over
+  them, and a name alone does not show that a failure of J is an old one. J now
+  compares the message too.
+- **B does not start a suite that is of no use.** When the last one passed and
+  could not be cited, or when it failed in the separate checkout and then passed
+  in your work tree, twice in a row, B says so, and how to try again.
+- **G's questions can come sooner.** While F.5 waits for the suite, the run asks
+  them there, and G does not ask again. Your time to answer does not count
+  towards the wait.
 - **A fault that hangs and names no failed test, or that no output explains, is
   not read as survived.** It is `INCONCLUSIVE`, and the review repairs it or
   reports it as not proven.
 - **Phase I groups findings that one change fixes** before its agents fix them.
   Each finding keeps its own line and its own outcome. Groups that touch the
   same file are fixed one after another.
+
+### Fixed
+
+- **F.5 no longer passes over a red result of the same files.** When the suite
+  had failed on these exact files, and an older result of the base files was
+  green, F.5 cited the green one.
 
 ## [1.14.0] - 2026-12-26
 

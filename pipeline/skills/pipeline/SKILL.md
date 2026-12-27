@@ -116,6 +116,9 @@ the layers" in `${CLAUDE_PLUGIN_ROOT}/docs/configuration.md`.
 | `implementer` | unset | Pre-answers G's implementer question: `claude` or `handoff`; `ask` restores the stop. It never pre-answers the review question |
 | `maxVerifyIters` | 5 | Phase J and N cap |
 | `suiteReuse` | `commit` | What a kept suite result must match: `commit` (files, HEAD's commit and index), `files`, or `off` |
+| `suiteReuseSkips` | `false` | N may cite J's result with skips |
+| `testReport` | unset: TAP output | The JUnit XML files or folders `testCommand` writes |
+| `baseWaitSeconds` | 900 | How long F.5 waits for the base suite |
 
 `null` means *work it out* — of the MERGED result, not of a layer, where
 `null` is silence as above: `projectType` from detection, commands and
@@ -347,9 +350,8 @@ is written into `gates.gitignore` the same way. Record `config` here if it
 is still empty, as Configuration says: `suite-base` reads it. THEN run
 `progress.sh branch-cut <feature>`: uncommitted work travels with it. Record `artifacts.spec`. Then run
 `progress.sh suite-base <feature> start` and print the one line it
-prints: on a fresh run whose base commit has no green suite result, it
-starts the full suite on that commit in the background, in a separate
-checkout, for F.5 to cite. An exit 1 is printed too and does not stop the
+prints: it starts the full suite on the base commit in the background, in a
+separate checkout, for F.5 to cite, or says why not. An exit 1 is printed too and does not stop the
 run: F.5 then runs the suite. An exit 3 stops it: read "No test command" in
 `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`.
 
@@ -389,21 +391,25 @@ full pass. A cap breach is a conditional stop. Log each iteration in
 follow "No test command" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`.
 Once H has begun, F.5 keeps the baseline it finds and runs nothing.
 Run `testCommand`. Record the result verbatim
-in `test_baseline` (`exit <status>, no output` where that is blank) — the failures that exist BEFORE this feature are not
-this feature's failures, and J classifies against this record.
+in `test_baseline` (`exit <status>, no output` where that is blank), with the failed
+tests and `reports kept` file `suite-record` names: J classifies
+against both.
 
 Every full `testCommand` run is bracketed: `progress.sh suite-key
 <feature>` before it, its stdout and stderr in one file in the run
-directory, `suite-record <feature> <key> <file> <rc>` after (no key, or a
-refusal, only means nothing is kept). F.5, J and N may cite, quoting its two
-lines verbatim, a `suite-lookup <feature>` that exits 0 — a GREEN result for these
+directory, `suite-record <feature> <key> <file> <rc>` after, with `-` for
+no key; print what it says (`-` or a refusal: no result kept). F.5, J and N may cite, quoting its two
+lines verbatim, a `suite-lookup <feature>` that exits 0 — a GREEN result (at N, also
+J's with only plain skips) for these
 identical files, git state as `suiteReuse` says, and command — instead of
 running; red or missing, run. F.5 adds `--base`, which also accepts one for these files
 without the run's untracked spec directory. F.5 first runs `progress.sh
-suite-base <feature> wait` again while it exits 2 — it waits for the run
+suite-base <feature> peek`: on exit 2, unless `--until F.5` or `--dry-run`
+holds, it does G's asking now (question kinds `implementer`, `review`).
+Then `suite-base <feature> wait`, again while it exits 2 — it waits for the run
 B started, and never decides reuse — then asks `suite-lookup <feature>
---base`; an exit 1 from the wait is printed too, and F.5 goes on to the
-lookup. F.5 records in the run's metrics whether it cited a result, as
+--base`; an exit 1 from the wait is printed too, and the lookup
+follows. F.5 records in the metrics whether it cited, as
 `f5Cited`, a JSON boolean, and the wait's last line as `baseSuite`.
 
 **G — implementer gate.** STOP AND ASK, unless `implementer` pre-answered
@@ -456,7 +462,7 @@ write it exactly as that page says: every part present by name, its
 redaction rule and its destructive-git rule included.
 
 A "handoff" answer parks the run at H: read "The handoff path" in
-`${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md` and follow it. A re-entered gate whose
+`${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md` and follow it. A gate whose
 answer is already recorded in `gates` never re-asks — the answer
 stands, on this path and every other, against the configuration; only a
 flag typed on the re-entry command line replaces it, and never quietly.
@@ -640,7 +646,8 @@ late commit (see H.5).
 
 **J — analyzer and full suite.** Run `analyzeCommand`, then
 `testCommand` (or cite the suite, as F.5 allows, without `--base`). Classify every failure against
-`test_baseline`:
+`test_baseline` and its kept reports, by file, name and message; one they
+do not show is new:
 pre-existing failures are reported, not owned; new failures are this
 run's to fix. Fixes for independent failures fan out. Loop until clean
 against baseline, at most `maxVerifyIters` iterations; a cap breach is a
@@ -1026,7 +1033,7 @@ If you notice one of these thoughts, stop: you are rationalising.
 | "Fix everything" is implied, I can skip the small ones | Every finding is fixed, or explicitly deferred with its reason recorded. Silent skips are the failure this pipeline exists to close. |
 | "The cap is close, I'll mark the rest resolved" | A cap breach is a conditional stop that shows the remainder. Marking unresolved work resolved is fabrication. |
 | "The baseline probably covers this failure" | Classify against the RECORDED baseline, not memory. Probably is not a classification. |
-| "The suite is slow, the focused test is enough" | J and N run the full commands, or cite a green `suite-lookup`, which needs the identical files, git state as `suiteReuse` says, and command. Focused runs are for iterating, not for verdicts. |
+| "The suite is slow, the focused test is enough" | J and N run the full commands, or cite a `suite-lookup` that exits 0 for the identical files. Focused runs are for iterating, not for verdicts. |
 | "The reviewer would accept this" | The reviewers decide that: I's lenses, then the people who comment in phase M. Pre-accepting on their behalf skips the review. |
 | "It works on the happy path, ship it" | N.5 exists because "it compiles" once shipped a broken build. Verify, or report that you could not. |
 | "The gate will obviously be answered yes" | Gates exist because the answer is not yours. Show the content, wait. |

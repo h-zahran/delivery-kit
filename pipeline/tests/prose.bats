@@ -1293,7 +1293,7 @@ assert_span() {
 
 span_redflags() {
   cat <<'SPAN'
-## Red flags — findings are fixed or surfaced, never waved through If you notice one of these thoughts, stop: you are rationalising. | Thought | Reality | |---|---| | "Fix everything" is implied, I can skip the small ones | Every finding is fixed, or explicitly deferred with its reason recorded. Silent skips are the failure this pipeline exists to close. | | "The cap is close, I'll mark the rest resolved" | A cap breach is a conditional stop that shows the remainder. Marking unresolved work resolved is fabrication. | | "The baseline probably covers this failure" | Classify against the RECORDED baseline, not memory. Probably is not a classification. | | "The suite is slow, the focused test is enough" | J and N run the full commands, or cite a green `suite-lookup`, which needs the identical files, git state as `suiteReuse` says, and command. Focused runs are for iterating, not for verdicts. | | "The reviewer would accept this" | The reviewers decide that: I's lenses, then the people who comment in phase M. Pre-accepting on their behalf skips the review. | | "It works on the happy path, ship it" | N.5 exists because "it compiles" once shipped a broken build. Verify, or report that you could not. | | "The gate will obviously be answered yes" | Gates exist because the answer is not yours. Show the content, wait. | | "Re-running this phase might duplicate work" | Phases are idempotent by design. If re-entry is unsafe, that is a bug to surface, not a reason to skip validation. | ## When a phase fails
+## Red flags — findings are fixed or surfaced, never waved through If you notice one of these thoughts, stop: you are rationalising. | Thought | Reality | |---|---| | "Fix everything" is implied, I can skip the small ones | Every finding is fixed, or explicitly deferred with its reason recorded. Silent skips are the failure this pipeline exists to close. | | "The cap is close, I'll mark the rest resolved" | A cap breach is a conditional stop that shows the remainder. Marking unresolved work resolved is fabrication. | | "The baseline probably covers this failure" | Classify against the RECORDED baseline, not memory. Probably is not a classification. | | "The suite is slow, the focused test is enough" | J and N run the full commands, or cite a `suite-lookup` that exits 0 for the identical files. Focused runs are for iterating, not for verdicts. | | "The reviewer would accept this" | The reviewers decide that: I's lenses, then the people who comment in phase M. Pre-accepting on their behalf skips the review. | | "It works on the happy path, ship it" | N.5 exists because "it compiles" once shipped a broken build. Verify, or report that you could not. | | "The gate will obviously be answered yes" | Gates exist because the answer is not yours. Show the content, wait. | | "Re-running this phase might duplicate work" | Phases are idempotent by design. If re-entry is unsafe, that is a bug to surface, not a reason to skip validation. | ## When a phase fails
 SPAN
 }
 
@@ -1317,7 +1317,7 @@ SPAN
 
 span_j() {
   cat <<'SPAN'
-**J — analyzer and full suite.** Run `analyzeCommand`, then `testCommand` (or cite the suite, as F.5 allows, without `--base`). Classify every failure against `test_baseline`: pre-existing failures are reported, not owned; new failures are this run's to fix. Fixes for independent failures fan out. Loop until clean against baseline, at most `maxVerifyIters` iterations; a cap breach is a conditional stop — show the failures that survived and ask whether to continue; a hard failure still stops the run outright. In the piece flow, J commits first, then runs its last full suite on that commit; a new failure there is fixed, committed and run again, within `maxVerifyIters` — one late commit (see H.5) per fixing iteration. J writes nothing after its last full-suite run but the record commit below, so N can cite that run. A breach the owner waves through carries a duty the other caps do not: record the surviving failures in the state file, and carry them into J's own commit message and the pull-request body. In the single-commit flow J makes no commit, and K's commit message carries them instead. In the piece flow, when a waved-through red must be carried and J changed no file since its last late commit, J makes one empty commit whose message is the record, follows `commitStyle` and carries `Late: J` on a line of its own — `progress.sh late-commit <feature> J <message file> --record`, with no path, so nothing staged rides along — and records it as kind `tests` and no files; hooks run, `--no-verify` is never used, and a re-entered J recovers it as any late commit is recovered. It follows a red run, which nothing cites, and is made once for each red waved through: while a record is still the newest commit, `--record` prints its id. J is the last full-suite check before code leaves the machine, and a red that reaches a reviewer as green is the one outcome this gate exists to prevent. The record lands under `gates.J`, beside the answer that waved it through — the same key every answered stop already writes. That answer covers the failures it names and no others: a later breach on a DIFFERENT set of failures is a new stop, asked afresh. The never-re-ask rule suppresses a repeat of the same question, never a first sight of a new one, and a run that inherits an answer for failures no human has seen has waved through exactly what this duty exists to surface. Where a degradation named at L leaves no pull request to carry — no remote, a non-GitHub remote, no `gh` — the commit message named above carries it alone and the duty is discharged there. The duty names three destinations because three usually exist; it never waits on one that cannot. Redaction binds that carry exactly as it binds the handoff package: where a surviving failure's output holds a credential, an endpoint, a token, a machine path or a user name, record the fact and its location, never the value. A commit message and a pull-request body leave the machine, and under `--auto` no gate stands between them and whoever can read the repository. **K — commit. STOPS AND ASKS.**
+**J — analyzer and full suite.** Run `analyzeCommand`, then `testCommand` (or cite the suite, as F.5 allows, without `--base`). Classify every failure against `test_baseline` and its kept reports, by file, name and message; one they do not show is new: pre-existing failures are reported, not owned; new failures are this run's to fix. Fixes for independent failures fan out. Loop until clean against baseline, at most `maxVerifyIters` iterations; a cap breach is a conditional stop — show the failures that survived and ask whether to continue; a hard failure still stops the run outright. In the piece flow, J commits first, then runs its last full suite on that commit; a new failure there is fixed, committed and run again, within `maxVerifyIters` — one late commit (see H.5) per fixing iteration. J writes nothing after its last full-suite run but the record commit below, so N can cite that run. A breach the owner waves through carries a duty the other caps do not: record the surviving failures in the state file, and carry them into J's own commit message and the pull-request body. In the single-commit flow J makes no commit, and K's commit message carries them instead. In the piece flow, when a waved-through red must be carried and J changed no file since its last late commit, J makes one empty commit whose message is the record, follows `commitStyle` and carries `Late: J` on a line of its own — `progress.sh late-commit <feature> J <message file> --record`, with no path, so nothing staged rides along — and records it as kind `tests` and no files; hooks run, `--no-verify` is never used, and a re-entered J recovers it as any late commit is recovered. It follows a red run, which nothing cites, and is made once for each red waved through: while a record is still the newest commit, `--record` prints its id. J is the last full-suite check before code leaves the machine, and a red that reaches a reviewer as green is the one outcome this gate exists to prevent. The record lands under `gates.J`, beside the answer that waved it through — the same key every answered stop already writes. That answer covers the failures it names and no others: a later breach on a DIFFERENT set of failures is a new stop, asked afresh. The never-re-ask rule suppresses a repeat of the same question, never a first sight of a new one, and a run that inherits an answer for failures no human has seen has waved through exactly what this duty exists to surface. Where a degradation named at L leaves no pull request to carry — no remote, a non-GitHub remote, no `gh` — the commit message named above carries it alone and the duty is discharged there. The duty names three destinations because three usually exist; it never waits on one that cannot. Redaction binds that carry exactly as it binds the handoff package: where a surviving failure's output holds a credential, an endpoint, a token, a machine path or a user name, record the fact and its location, never the value. A commit message and a pull-request body leave the machine, and under `--auto` no gate stands between them and whoever can read the repository. **K — commit. STOPS AND ASKS.**
 SPAN
 }
 
@@ -1454,7 +1454,7 @@ SPAN
   # The reuse rule, pinned through its two conditions. A green result alone is
   # not enough: it must be these files, byte for byte, under this command.
   # Dropping either half lets a result stand for code it never ran on.
-  grep -qF 'a `suite-lookup <feature>` that exits 0 — a GREEN result for these identical files, git state as `suiteReuse` says, and command — instead of running; red or missing, run.' <<<"$flat" \
+  grep -qF 'a `suite-lookup <feature>` that exits 0 — a GREEN result (at N, also J'\''s with only plain skips) for these identical files, git state as `suiteReuse` says, and command — instead of running; red or missing, run.' <<<"$flat" \
     || { echo 'the suite reuse rule altered — only a GREEN result for IDENTICAL files and command may stand in for a run'; false; }
   # --base is F.5's alone, and leaves out only the run's own untracked spec
   # directory: widened to J or N, or to any untracked file, it cites a result
@@ -1470,8 +1470,8 @@ SPAN
   # the base run is a minute from done; "never decides reuse" dropped, a
   # wait's "ended: green" could be read as leave to cite.
   pins_in "$flat" 'phase F.5' <<'PINS'
-F.5 first runs `progress.sh suite-base <feature> wait` again while it exits 2 — it waits for the run B started, and never decides reuse — then asks `suite-lookup <feature> --base`; an exit 1 from the wait is printed too, and F.5 goes on to the lookup.
-F.5 records in the run's metrics whether it cited a result, as `f5Cited`, a JSON boolean, and the wait's last line as `baseSuite`.
+F.5 first runs `progress.sh suite-base <feature> peek`: on exit 2, unless `--until F.5` or `--dry-run` holds, it does G's asking now (question kinds `implementer`, `review`). Then `suite-base <feature> wait`, again while it exits 2 — it waits for the run B started, and never decides reuse — then asks `suite-lookup <feature> --base`; an exit 1 from the wait is printed too, and the lookup follows.
+F.5 records in the metrics whether it cited, as `f5Cited`, a JSON boolean, and the wait's last line as `baseSuite`.
 PINS
   # INSERTION GUARD — see the block above. A clause anchor proves a rule is
   # still present; only this proves nothing was added beside it.
@@ -1480,7 +1480,7 @@ PINS
 
 span_f5() {
   cat <<'SPAN'
-**F.5 — test baseline.** With `gates.B.testCommand` recorded, F.5, J and N follow "No test command" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`. Once H has begun, F.5 keeps the baseline it finds and runs nothing. Run `testCommand`. Record the result verbatim in `test_baseline` (`exit <status>, no output` where that is blank) — the failures that exist BEFORE this feature are not this feature's failures, and J classifies against this record. Every full `testCommand` run is bracketed: `progress.sh suite-key <feature>` before it, its stdout and stderr in one file in the run directory, `suite-record <feature> <key> <file> <rc>` after (no key, or a refusal, only means nothing is kept). F.5, J and N may cite, quoting its two lines verbatim, a `suite-lookup <feature>` that exits 0 — a GREEN result for these identical files, git state as `suiteReuse` says, and command — instead of running; red or missing, run. F.5 adds `--base`, which also accepts one for these files without the run's untracked spec directory. F.5 first runs `progress.sh suite-base <feature> wait` again while it exits 2 — it waits for the run B started, and never decides reuse — then asks `suite-lookup <feature> --base`; an exit 1 from the wait is printed too, and F.5 goes on to the lookup. F.5 records in the run's metrics whether it cited a result, as `f5Cited`, a JSON boolean, and the wait's last line as `baseSuite`. **G — implementer gate.** STOP AND ASK, unless `implementer` pre-answered
+**F.5 — test baseline.** With `gates.B.testCommand` recorded, F.5, J and N follow "No test command" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`. Once H has begun, F.5 keeps the baseline it finds and runs nothing. Run `testCommand`. Record the result verbatim in `test_baseline` (`exit <status>, no output` where that is blank), with the failed tests and `reports kept` file `suite-record` names: J classifies against both. Every full `testCommand` run is bracketed: `progress.sh suite-key <feature>` before it, its stdout and stderr in one file in the run directory, `suite-record <feature> <key> <file> <rc>` after, with `-` for no key; print what it says (`-` or a refusal: no result kept). F.5, J and N may cite, quoting its two lines verbatim, a `suite-lookup <feature>` that exits 0 — a GREEN result (at N, also J's with only plain skips) for these identical files, git state as `suiteReuse` says, and command — instead of running; red or missing, run. F.5 adds `--base`, which also accepts one for these files without the run's untracked spec directory. F.5 first runs `progress.sh suite-base <feature> peek`: on exit 2, unless `--until F.5` or `--dry-run` holds, it does G's asking now (question kinds `implementer`, `review`). Then `suite-base <feature> wait`, again while it exits 2 — it waits for the run B started, and never decides reuse — then asks `suite-lookup <feature> --base`; an exit 1 from the wait is printed too, and the lookup follows. F.5 records in the metrics whether it cited, as `f5Cited`, a JSON boolean, and the wait's last line as `baseSuite`. **G — implementer gate.** STOP AND ASK, unless `implementer` pre-answered
 SPAN
 }
 
@@ -1509,7 +1509,7 @@ redflag_rows_pinned_here() {
   cat <<'ROWS'
 | "The cap is close, I'll mark the rest resolved" | A cap breach is a conditional stop that shows the remainder. Marking unresolved work resolved is fabrication. |
 | "The baseline probably covers this failure" | Classify against the RECORDED baseline, not memory. Probably is not a classification. |
-| "The suite is slow, the focused test is enough" | J and N run the full commands, or cite a green `suite-lookup`, which needs the identical files, git state as `suiteReuse` says, and command. Focused runs are for iterating, not for verdicts. |
+| "The suite is slow, the focused test is enough" | J and N run the full commands, or cite a `suite-lookup` that exits 0 for the identical files. Focused runs are for iterating, not for verdicts. |
 | "The reviewer would accept this" | The reviewers decide that: I's lenses, then the people who comment in phase M. Pre-accepting on their behalf skips the review. |
 | "It works on the happy path, ship it" | N.5 exists because "it compiles" once shipped a broken build. Verify, or report that you could not. |
 | "The gate will obviously be answered yes" | Gates exist because the answer is not yours. Show the content, wait. |
@@ -2444,7 +2444,7 @@ PINS
   local flat docs
   flat="$(prose_slice "$ORCH" '^\*\*B — specify\.\*\*' '^\*\*C — clarify' flat-inside 'phase B')" || return 1
   pins_in "$flat" 'phase B' <<'PINS'
-Record `artifacts.spec`. Then run `progress.sh suite-base <feature> start` and print the one line it prints: on a fresh run whose base commit has no green suite result, it starts the full suite on that commit in the background, in a separate checkout, for F.5 to cite.
+Record `artifacts.spec`. Then run `progress.sh suite-base <feature> start` and print the one line it prints: it starts the full suite on the base commit in the background, in a separate checkout, for F.5 to cite, or says why not.
 An exit 1 is printed too and does not stop the run: F.5 then runs the suite. An exit 3 stops it: read "No test command" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`.
 PINS
   docs="$(prose_flat < "$ROOT/pipeline/docs/phases.md")"
@@ -2506,7 +2506,20 @@ PINS
     'under `commit`, git'"'"'s state is identical too, as above;' \
     'and so is the `suiteReuse` mode: a result recorded under one mode is never reused under another;' \
     'there is no file hidden from `git status` by `assume-unchanged` or `skip-worktree`, no unmerged path, no submodule, and no untracked directory that holds a repository of its own;' \
-    'the result is **green**: exit code 0, a plan line `1..N` first, exactly N `ok` lines numbered 1 to N in any order, none of them a skip or a TODO, no `not ok`' \
+    'the result is **green**: exit code 0, and a result that is whole and says that every test ran and passed' \
+    'the `testReport` setting names the same reports' \
+    'Each group needs its plan line, `1..N`, before or after its tests, and N tests numbered 1 to N. A line that TAP does not explain makes the result red.' \
+    'Each file must be whole, hold one test at least, and list as many tests as it declares. What the reader does not know — an element, a status — makes the result red, and the reason names it, after the number of failed tests if there are any.' \
+    'Git must ignore the report. When it does not, the report is one of the files the result is kept for, and writing it changes them.' \
+    '`suite-key` marks the start, and a report older than that is red, whatever it says' \
+    'The pipeline never deletes or changes a report.' \
+    'Of a folder, only the reports count: a file git tracks beside them is no trouble.' \
+    'Under a red result `suite-record` prints the name of each failed test of a report, 200 at most, and F.5 puts them into the baseline: the next run writes over the report.' \
+    'with `suiteReuseSkips: true`, N cites the result J recorded in the same run when skips are all that is wrong with it, and the line says how many.' \
+    'It does not look there when these exact files have a red result: that is news of them, and no green one is cited over it.' \
+    'Then the run asks G'"'"'s questions right there, so that you answer while the suite works; G does not ask them again, and your time does not count towards the limit. A run that stops at F.5, or that only shows its plan, asks nothing early.' \
+    'the command'"'"'s last base run exited 0 with a result that cannot be cited, or twice in a row the command failed in the checkout and passed at F.5 in the work tree.' \
+    'any green result of the command does so too, but only where that last base run had exited 0.' \
     'a red result is never reused, because F.5 needs its failures verbatim, and J and N need to see them.' \
     'A skip is red too: a test that did not run has not passed.' \
     'The analyzer is never cited; it always runs.' \
@@ -2519,10 +2532,10 @@ PINS
     '`progress.sh tap-check <tap-file> [<expected-count>]` applies the green rule to any TAP file, keyed or not' \
     'on a detached `git worktree` of HEAD'"'"'s commit — the base commit, since the branch has no commit yet — in a temporary folder outside the working tree.' \
     'It starts nothing when a green record for the base files already exists, and nothing under `suiteReuse: off` or any value that is not `commit` or `files`.' \
-    'the limit is 900 seconds, counted from F.5'"'"'s first wait, and at the limit the runner is stopped.' \
+    'the limit is `baseWaitSeconds`, 900 seconds when unset, counted from F.5'"'"'s first wait, and at the limit the runner is stopped.' \
     'A runner whose heartbeat is more than 60 seconds old is never signalled: its process id may belong to another program by then; a live id whose heartbeat is stale gets 15 seconds to beat again.' \
     'The wait never decides reuse; `suite-lookup <feature> --base` does, as above.' \
-    'It costs a second full run of the suite during C to F, and at worst F.5 waits the whole 900 seconds and then runs the suite itself.' \
+    'It costs a second full run of the suite during C to F, and at worst F.5 waits the whole `baseWaitSeconds` and then runs the suite itself.' \
     'The checkout holds no file git ignores' \
     'Before it starts anything, it compares the checkout'"'"'s key with these files'"'"' `--base` key, and starts nothing when they differ' \
     'and N citing J'"'"'s last full-suite run, made on the commit J leaves, when nothing changed after it — under `files`, also when all that changed is a commit of the same files.'
@@ -2535,6 +2548,22 @@ PINS
   want='J commits before its last full-suite run, so N can cite that run when nothing came after it, but N cannot cite J'"'"'s run once K commits.'
   [[ "$(prose_flat < "$ROOT/pipeline/docs/configuration.md")" == *"$want"* ]] \
     || { echo "configuration.md's suiteReuse row no longer says: $want"; false; }
+  # Feature 063: the three settings, where the run and the reader meet them.
+  for want in \
+    '| `suiteReuseSkips` | `false` | N may cite J'"'"'s result with skips |' \
+    '| `testReport` | unset: TAP output | The JUnit XML files or folders `testCommand` writes |' \
+    '| `baseWaitSeconds` | 900 | How long F.5 waits for the base suite |'
+  do
+    grep -qxF -- "$want" "$ORCH" || { echo "SKILL.md's table no longer says: $want"; false; }
+  done
+  rows="$(tr -d '\r' < "$ROOT/pipeline/docs/configuration.md")"
+  for want in '    "suiteReuseSkips": false,' '    "testReport": null,' '    "baseWaitSeconds": 900' \
+    'a skip is not a pass, and N runs the suite again. No other phase cites such a result. A TODO, an expected failure, and a skip whose type or reason says more than that the test was left out are never cited. |' \
+    'any other is a folder, and each `.xml` file right inside it is read. Unset: the TAP the command prints is read.' \
+    'a whole number from 1 to 86400; 900 when unset.'
+  do
+    [[ "$rows" == *"$want"* ]] || { echo "configuration.md no longer says: $want"; false; }
+  done
   # The phase table: F.5, J and N reuse only a green result on identical files.
   rows="$(tr -d '\r' < "$doc")"
   for want in \
@@ -3214,7 +3243,7 @@ PINS
   s="$(prose_slice "$ORCH" '^\*\*G — implementer gate\.\*\*' '^\*\*H — implement\.\*\*' flat-inside 'phase G')" || return 1
   pins_in "$s" 'phase G' <<'PINS'
 `gates.G` is an object: `answer` holds the implementer answer and `reviewMode` the review answer. A `gates.G` that is a plain string comes from an older pipeline: read "A state file from an older pipeline" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`. On a re-entry into G — a `--resume`, or `--from G` — read "A re-entry into G" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md` first. Once the implementer answer is `claude`
-A "handoff" answer parks the run at H: read "The handoff path" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md` and follow it. A re-entered gate whose answer is already recorded in `gates` never re-asks
+A "handoff" answer parks the run at H: read "The handoff path" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md` and follow it. A gate whose answer is already recorded in `gates` never re-asks
 PINS
   s="$(prose_slice "$ORCH" '^\*\*H — implement\.\*\*' '^\*\*H\.5 — converge\.\*\*' flat-inside 'phase H')" || return 1
   pins_in "$s" 'phase H' <<'PINS'
