@@ -234,7 +234,8 @@ cmd_follow_up_start() {
   fi
   FU_NEW="$fresh" FU_ACCEPT=''
   if [ -n "$asks" ]; then
-    # What the files hold is in the word too, though only their names are shown.
+    # The word also holds what is not shown whole: the bytes of the files, and
+    # each address with its name, as two of them can read the same.
     word="$(printf '%s\n' "$HEAD_ID" "$FU_NOW" "$(files_now || true)" "$asks" | git hash-object --stdin)"
     if [ "$accept" != "$word" ]; then
       [ -z "$accept" ] || printf 'What is there is another now than the yes was for. '
