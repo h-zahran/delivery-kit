@@ -358,6 +358,25 @@ Not made sure of: the full suite, the analyzer, the review, the runtime check, C
   says 'CI: could not be read.' --ci
 }
 
+@test "CI is read where Windows has gh as gh.cmd alone" {
+  local t few="$BATS_TEST_TMPDIR/few"
+  begun
+  origin
+  p pull-request "$F" "$PR"
+  gh_says '{"check_runs":[{"name":"a","status":"completed","conclusion":"success"}]}' '{"statuses":[]}'
+  # A PATH with no gh on it, wherever this machine keeps its own.
+  mkdir -p "$few"
+  for t in bash cat git jq rm head awk mktemp mv cut date mkdir tr wc sed grep env sort uname; do
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v "$t")" > "$few/$t"
+    chmod +x "$few/$t"
+  done
+  run env PATH="$few" "$BASH" "$PROG" summary "$F" --ci
+  [[ "$output" == *$'\nCI: could not be read.\n'* ]] || { echo "$output"; false; }
+  cp "$BATS_TEST_TMPDIR/bin/gh" "$few/gh.cmd"
+  run env PATH="$few" "$BASH" "$PROG" summary "$F" --ci
+  [[ "$output" == *$'\nCI: passed for that commit: 1 check.\n'* ]] || { echo "$output"; false; }
+}
+
 @test "summary claims all when all is proved, and stops nothing when something cannot be read" {
   begun
   origin

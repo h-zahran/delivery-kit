@@ -2,6 +2,46 @@
 
 All notable changes to the `pipeline` plugin.
 
+## [Unreleased]
+
+### Added
+
+- **Every stop says what it waits for.** Three lines stand above each question:
+  what the run waits for, why, and what comes after your answer. Where Claude
+  Code can send a notification, one is sent. It holds fixed words and the name
+  of the run, never a path, a commit or the question.
+- **One line says where the run is**: which phase of the twenty, what is next,
+  and where it stops for you next. It shows at each phase, and
+  `progress.sh where <feature>` prints it at any time.
+- **`--review-mode commits` or `--review-mode pauses`** answers in advance how
+  you review a build here, for that run alone. No configuration file can.
+- **The end says what was made sure of, and what was not.** About ten lines:
+  time, commits, the full suite, the analyzer, the review, the runtime check,
+  what you accepted, the pull request and its checks. Where nothing was recorded
+  it says so. [What was made sure of](docs/phases.md#what-was-made-sure-of).
+- **`/pipeline:follow-up`** goes back to a pull request that a run opened. It
+  reads its comments and checks once, fixes, tests again, shows the commits, and
+  pushes once, after your yes. Only you can start it.
+  [Following up a pull request](docs/phases.md#following-up-a-pull-request).
+- **The run's card has `waiting`**: the question that is on your screen, and
+  since when.
+
+### Changed
+
+- **G asks one question, not two.** Its three choices are: build here with a
+  commit for each piece, build here with a pause before each, or a package for a
+  cheaper model.
+- **A fresh run can now reach the end without a stop**, but only when you typed
+  both `--auto` and `--review-mode`, `implementer` is `claude`, and nothing else
+  stops it. It then commits, pushes and opens the pull request without asking.
+  It still publishes nothing unless you typed `--auto-release` too. Before the
+  first phase it says so, on the line `Not asked`.
+- **The rules of a phase are read when the run gets there.** The skill was one
+  long page. Now it is a short one, and `progress.sh` prints the rules of each
+  phase as it starts, also after a long conversation was shortened.
+- **A run that an older release began goes on.** Its answers and its way of
+  building stay as they were.
+
 ## [1.15.0] - 2026-12-27
 
 ### Added

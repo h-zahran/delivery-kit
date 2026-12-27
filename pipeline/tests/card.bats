@@ -259,6 +259,8 @@ gate_of() { p board "$F" | jq -c .gate; }
   local doc="$ROOT/pipeline/docs/configuration.md" table row
   started
   p phase-start "$F" K
+  # A field that is only there while a question waits.
+  p question "$F" shown commit
   table="$(tr -d '\r' < "$doc" | awk '/^## The run.s card$/ { on = 1; next } on && /^## / { exit } on && /^[|] `/')"
   [ "$(printf '%s\n' "$table" | awk -F' [|] ' '{ print $1 }' | grep -o '`[a-z]*`' | tr -d '`' | sort | tr '\n' ' ')" \
     = "$(jq -r 'keys[]' "$CARD" | tr -d '\r' | sort | tr '\n' ' ')" ] \

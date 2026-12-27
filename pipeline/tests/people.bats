@@ -432,12 +432,13 @@ ENDS='stopped handoff failed done'
   [ "$(b)" = null ]
 }
 
-@test "the skill names every kind of stop the script knows, and no other" {
+@test "the two skills name every kind of stop the script knows, and no other" {
   local told known
   known="$(sed -n '/^notice_print()/,/^}/p' "$ROOT/pipeline/scripts/people.sh" | sed -n 's/^    \([a-z-]*\))$/\1/p' | sort)"
   [ "$(wc -l <<<"$known")" -ge 20 ] || { echo "read: $known"; false; }
-  told="$(sed -n '/^Kinds: /,/prints the same\.$/p' "$ROOT/pipeline/skills/pipeline/SKILL.md" | grep -o '`[a-z][a-z-]*`' | tr -d '`' | sort)"
-  diff <(printf '%s\n' "$known") <(printf '%s\n' "$told") || { echo 'the skill (right) and the script (left) name different kinds'; false; }
+  told="$({ sed -n '/^Kinds: /,/prints the same\.$/p' "$ROOT/pipeline/skills/pipeline/SKILL.md" | grep -o '`[a-z][a-z-]*`'
+    sed -n 's/^.*Kinds: \(.*\), and any other.*/\1/p' "$ROOT/pipeline/skills/follow-up/SKILL.md" | grep -o '`[a-z][a-z-]*`'; } | tr -d '`' | sort)"
+  diff <(printf '%s\n' "$known") <(printf '%s\n' "$told") || { echo 'the two skills (right) and the script (left) name different kinds'; false; }
 }
 
 @test "the skill says when the line and the notice are shown, and what is sent" {

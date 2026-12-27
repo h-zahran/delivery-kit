@@ -525,6 +525,37 @@ its path, mode and bytes, committed or not, and `suite-record` takes it again.
 When the two differ, or git can give none, the line says that it is not known.
 This works with `suiteReuse: off` too, and when no result is kept to be reused.
 
+## Following up a pull request
+
+A run ends with a pull request, and people and checks answer later.
+`/pipeline:follow-up [<number>]` reads those answers once, fixes, tests again,
+and pushes once, after you say yes. Only you can start it: Claude cannot load
+that skill by itself. It follows the rules of M and N, merges nothing and
+publishes nothing.
+
+It starts only where all is as the run left it: the pull request is open, you
+may push to it, this checkout is on its branch with nothing uncommitted, and
+the branch here, on `origin` and in the pull request is at the commit the run
+pushed. When there are commits the run does not know, it shows them and asks.
+
+The question before the push shows each commit with its files, where they go,
+and what was made sure of. Your yes is for that one commit. Right before the
+push the script looks at everything again. When something is another by then,
+the yes is used up and you are asked again. The push is never forced, and takes
+no tag along. After a no, the commits stay on your machine, and the next
+`/pipeline:follow-up` asks about them again.
+
+While a follow-up is open it holds the repository, as a live run does, and no
+phase of that run starts. When its session is gone,
+`progress.sh lock-release <feature> --other-session` lets go of the lock.
+`/pipeline:follow-up` then goes on where it was, and makes no second push when
+the first one landed. `progress.sh follow-up-finish <feature> --keep` ends it
+and leaves its commits. The run's own times, questions and results stay as they
+were; `progress.sh follow-up-show <feature>` prints what the last follow-up did.
+
+It needs `gh`, signed in, and the state file of the run, so it works in the
+checkout where the run was made.
+
 ## Reading a phase's seconds
 
 `phases.<phase>.seconds` in `pipeline-run.json` is the phase's end minus its

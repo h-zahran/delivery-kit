@@ -252,6 +252,16 @@ notice_print() {
       b='they changed nothing until here, and from here on they do.'
       c='each is recorded in your words, and the run goes on.'
       n='questions that were kept for you' ;;
+    follow-up-start)
+      a='your word on what you see: the run does not know who made it.'
+      b='it is on the branch now, so a follow-up would build on it and could push it.'
+      c='yes: the follow-up starts from there. No: it does not start, and nothing is changed.'
+      n='a change it does not know' ;;
+    follow-up-push)
+      a='your yes or no to the commits you see.'
+      b='a yes sends them to the pull request, where others can read them.'
+      c='yes: they are pushed to that branch, once. No: they stay on your machine, and you are asked again when you want it.'
+      n='fixes for the pull request to approve' ;;
     stopped)
       first='The run '; last='To go on: '
       a='stopped where you asked it to.'
@@ -304,7 +314,7 @@ cmd_notice() {
 # the analyzer or the runtime check came to, in the phase that ran it: the
 # script runs neither, so it holds what the run says. The words are why.
 cmd_evidence() {
-  local words="${4:-}"
+  local words="${4:-}" files=''
   feature="$1"
   case "$#:${2:-}:${3:-}" in
     [34]:analyzer:passed|[34]:analyzer:failed|[34]:analyzer:skipped|[34]:runtime:passed|[34]:runtime:failed|[34]:runtime:skipped) ;;
@@ -312,11 +322,15 @@ cmd_evidence() {
   esac
   [ -z "$words" ] || shown words "$words"
   sf="$(cmd_validate "$feature")"
+  # A follow-up keeps its own, with the files it is of. It has no phases to tell
+  # an older result by.
+  case "$(jqs "$RUN_END_JQ" "$sf")" in follow-up) files="$(need_git_top; files_now)" || files='' ;; esac
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
   state_write "$sf" '((try (.timing.attempts | last | .id | numbers) catch null) // null) as $a
-    | .evidence = ((.evidence | if type == "object" then . else {} end)
-        + {($k): ({outcome: $o, phase: .current_phase, attempt: $a, at: $t} + if $w == "" then {} else {why: $w} end)})' \
-    --arg k "$2" --arg o "$3" --arg w "$words" --arg t "$(now)"
+    | ({outcome: $o, at: $t} + if $w == "" then {} else {why: $w} end) as $e
+    | if ('"$RUN_END_JQ"') == "follow-up" then .followUps[-1].evidence[$k] = $e + {files: (if $f == "" then null else $f end)}
+      else .evidence = ((.evidence | if type == "object" then . else {} end) + {($k): ($e + {phase: .current_phase, attempt: $a})}) end' \
+    --arg k "$2" --arg o "$3" --arg w "$words" --arg t "$(now)" --arg f "$files"
 }
 
 # pull-request <feature> [<address>] — the run's pull request and the commit
@@ -326,7 +340,6 @@ cmd_evidence() {
 # for the follow-up to see that it is the same.
 cmd_pull_request() {
   local at="${2:-}" b head url there
-  local LC_ALL=C re='^https://github\.com/([A-Za-z0-9_-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]*)$'
   feature="$1"
   [ $# -le 2 ] || die "usage: pull-request <feature> [<address of the pull request>]"
   need_git_top
@@ -335,26 +348,36 @@ cmd_pull_request() {
     at="$(jqs '.pullRequest.address? | strings' "$sf")" || at=''
     [ -n "$at" ] || die "no pull request is recorded for this run: give its address"
   fi
-  { [[ "$at" =~ $re ]] && [ "${BASH_REMATCH[2]}" != . ] && [ "${BASH_REMATCH[2]}" != .. ]; } \
-    || die "the address of a pull request is https://github.com/<owner>/<repository>/pull/<number>, and nothing after it"
+  pr_parts "$at" || die "$FU_WHY"
   b="$(jqs '.branch? | strings' "$sf")" || b=''
   { [ -n "$b" ] && [ "$(git symbolic-ref -q HEAD || true)" = "refs/heads/$b" ]; } || die "this checkout is not on the run's branch, so what was pushed cannot be told"
   head="$(git rev-parse --verify --quiet HEAD)" || die "HEAD names no commit"
   url="$(push_address)" || die "there is no remote named origin"
-  there="$(remote_head "$url" "$b")" || die "origin could not be asked what its branch holds, so nothing is recorded"
+  there="$(remote_head "${url%%$'\n'*}" "$b")" || die "origin could not be asked what its branch holds, so nothing is recorded"
   [ "$there" = "$head" ] || die "origin's branch holds ${there:-no commit}, and this checkout $head: the push did not land, or a commit was made after it. Nothing is recorded"
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
   state_write "$sf" '.pr_url = $at | .pullRequest = {address: $at, number: ($n | tonumber), repository: $r, branch: $b, pushAddress: $u, head: $h, at: $t}' \
-    --arg at "$at" --arg n "${BASH_REMATCH[3]}" --arg r "${BASH_REMATCH[1]}/${BASH_REMATCH[2]}" --arg b "$b" \
+    --arg at "$at" --arg n "$PR_NUMBER" --arg r "$PR_REPO" --arg b "$b" \
     --arg u "$(address_id "$url")" --arg h "$head" --arg t "$(now)"
 }
 
-# push_address — where a push to origin goes. address_id <it> — a hash of it.
+# pr_parts <address> — sets PR_REPO and PR_NUMBER. It fails, with the reason in
+# FU_WHY, for an address of another form: its parts go to gh.
+pr_parts() {
+  local LC_ALL=C re='^https://github\.com/([A-Za-z0-9_-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]*)$'
+  FU_WHY='the address of a pull request is https://github.com/<owner>/<repository>/pull/<number>, and nothing after it'
+  [[ "$1" =~ $re ]] || return 1
+  case "${BASH_REMATCH[2]}" in .|..) return 1 ;; esac
+  PR_REPO="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}" PR_NUMBER="${BASH_REMATCH[3]}" FU_WHY=''
+}
+
+# push_address — every place a push to origin goes to, one a line: a remote can
+# have more than one. address_id <them> — a hash of them.
 # remote_head <it> <branch> — the commit its branch holds, or nothing where it
 # has none; fails where it gives no answer. It never waits for a password.
 push_address() {
   local u
-  u="$(git remote get-url --push origin 2>/dev/null)" && [ -n "$u" ] && printf '%s' "${u%%$'\n'*}"
+  u="$(git remote get-url --push --all origin 2>/dev/null)" && [ -n "$u" ] && printf '%s' "${u//$'\r'/}"
 }
 address_id() { printf '%s' "$1" | git hash-object --stdin; }
 remote_head() {
@@ -400,7 +423,7 @@ CI_JQ='
 ci_read() {
   local runs states
   CI_SAYS='could not be read.' CI_OK=false
-  command -v gh > /dev/null 2>&1 || return 0
+  gh_find || return 0
   runs="$(gh_get "repos/$1/commits/$2/check-runs?per_page=100")" || return 0
   states="$(gh_get "repos/$1/commits/$2/status?per_page=100")" || return 0
   runs="$(printf '%s\n%s\n' "$runs" "$states" | jqs -s "$CI_JQ" 2>/dev/null)" || return 0
@@ -408,10 +431,43 @@ ci_read() {
   CI_SAYS="$runs"
   case "$runs" in passed*) CI_OK=true ;; esac
 }
-# gh_get <path> — one question to GitHub's API, every page of the answer. It
+# gh_find — sets GH to the first of the names pre-flight looks for too: Windows
+# can have it as gh.cmd alone, which a bare gh does not reach.
+gh_find() {
+  for GH in gh gh.exe gh.cmd; do
+    if command -v "$GH" > /dev/null 2>&1; then return 0; fi
+  done
+  return 1
+}
+# gh_get <path> — after gh_find: one question to GitHub's API, every page of the answer. It
 # asks nobody anything, and what gh says of a failure is dropped: it can name a
 # folder or an account.
-gh_get() { GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 gh api --hostname github.com --paginate "$1" 2>/dev/null < /dev/null; }
+gh_get() { GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 "$GH" api --hostname github.com --paginate "$1" 2>/dev/null < /dev/null; }
+
+# SAYS_JQ — the words summary and follow-up-show have in common.
+# suite_says($suite; $files; $named): the last run of the suite, whether it is of
+# the files as they are now, and with $named the phase it is from.
+# shellcheck disable=SC2016 # a jq program: its $ names are jq's
+SAYS_JQ='
+  def clean($n): tostring | gsub("[\u0000-\u001f\u007f]"; "?") | .[:$n];
+  def phase_word: if type == "string" and test("\\A([A-Z](\\.[0-9])?|preflight|DONE)\\z") then . else "a phase" end;
+  def one_of($l): . as $x | any($l[]; . == $x);
+  def suite_says($suite; $files; $named):
+    (if $named then ", run in \($suite.phase | phase_word)" else "" end) as $in
+    | if (try .gates.B.testCommand catch null) == "none" then {ok: false, text: "none ran: this project has no test command."}
+      elif ($suite | type) != "object" or ($suite.status | one_of(["started", "done", "cited"]) | not) then {ok: false, text: "not recorded."}
+      elif $suite.status == "started" then {ok: false, text: "started\(if $named then " in \($suite.phase | phase_word)" else "" end), and its result is not recorded."}
+      else ($files != "" and $suite.files == $files) as $same
+        | {ok: ($suite.verdict == "green" and $same),
+           text: ((if $suite.verdict == "green" then "passed, \($suite.ok | clean(20)) of \($suite.plan | clean(20)) tests"
+                     + (if $suite.skipped == 0 then "" else ", \($suite.skipped | clean(20)) skipped" end)
+                     + (if $suite.status == "cited" then ", recorded \($suite.recordedAt | clean(40)) by run \($suite.feature | clean(80)) and cited"
+                          + (if $named then " in \($suite.phase | phase_word)." else "." end)
+                        else "\($in)." end)
+                   else "not passed\($in): \($suite.why | clean(300))." end)
+             + (if $same then " It is of the files as they are now."
+                elif $files == "" or $suite.files == null then " Whether it is of the files as they are now is not known."
+                else " The files are not the same now." end))} end;'
 
 # summary <feature> [--ci] — about ten lines on a run that ended, or on one that
 # still goes: each says what a record proves, and that there is none where there
@@ -420,10 +476,7 @@ gh_get() { GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 gh api --hostname github
 # With --ci it asks GitHub once about the commit that was pushed; it never waits.
 # shellcheck disable=SC2016 # a jq program: its $ names are jq's
 SUMMARY_JQ='
-  def clean($n): tostring | gsub("[\u0000-\u001f\u007f]"; "?") | .[:$n];
   def dur: if . < 60 then "\(.) s" elif . < 3600 then "\(. / 60 | floor) min" else "\(. / 3600 | floor) h \((. % 3600) / 60 | floor) min" end;
-  def phase_word: if type == "string" and test("\\A([A-Z](\\.[0-9])?|preflight|DONE)\\z") then . else "a phase" end;
-  def one_of($l): . as $x | any($l[]; . == $x);
   def last_of($p): [try (.timing.attempts[] | select(.phase == $p) | .id | numbers) catch empty] | last;
   def evidence($k; $p): last_of($p) as $n | (.evidence | if type == "object" then .[$k] else null end)
     | if type != "object" or (.outcome | one_of(["passed", "failed", "skipped"]) | not) then {ok: false, text: "not recorded."}
@@ -436,20 +489,7 @@ SUMMARY_JQ='
       | .so_far as $far | timing_of | {all: .elapsedSeconds, owner: .ownerWaitSeconds, far: $far}) catch {}) as $time
   | [.commits | if type == "array" then .[] else empty end | if type == "object" then (.kind // "unknown") else "old" end] as $commits
   | (.gates | if type == "object" then . else {} end) as $g
-  | ((try $g.B.testCommand catch null) == "none") as $nosuite
-  | (if $nosuite then {ok: false, text: "none ran: this project has no test command."}
-     elif ($suite | type) != "object" or ($suite.status | one_of(["started", "done", "cited"]) | not) then {ok: false, text: "not recorded."}
-     elif $suite.status == "started" then {ok: false, text: "started in \($suite.phase | phase_word), and its result is not recorded."}
-     else ($files != "" and $suite.files == $files) as $same
-       | {ok: ($suite.verdict == "green" and $same),
-          text: ((if $suite.verdict == "green" then "passed, \($suite.ok | clean(20)) of \($suite.plan | clean(20)) tests"
-                    + (if $suite.skipped == 0 then "" else ", \($suite.skipped | clean(20)) skipped" end)
-                    + (if $suite.status == "cited" then ", recorded \($suite.recordedAt | clean(40)) by run \($suite.feature | clean(80)) and cited in \($suite.phase | phase_word)."
-                       else ", run in \($suite.phase | phase_word)." end)
-                  else "not passed, run in \($suite.phase | phase_word): \($suite.why | clean(300))." end)
-            + (if $same then " It is of the files as they are now."
-               elif $files == "" or $suite.files == null then " Whether it is of the files as they are now is not known."
-               else " The files are not the same now." end))} end) as $tests
+  | suite_says($suite; $files; true) as $tests
   | evidence("analyzer"; "N") as $analyzer | evidence("runtime"; "N.5") as $runtime
   | (try phase_i(($iparts | split(" ")); ($ilenses | split(" "))) catch {status: "missing"}) as $i
   | (if $i.status != "measured" or $i.findings.status != "read" then {ok: false, text: "not recorded."}
@@ -482,6 +522,9 @@ SUMMARY_JQ='
       + (if $ahead == "" then " How the branch stands now is not known." elif $ahead == "0" then ""
          elif $ahead == "1" then " 1 commit after it is not pushed." else " \($ahead) commits after it are not pushed." end) end)),
     "CI: \($ci)",
+    (.followUps | if type == "array" and . != [] then "After the run: \(length) follow-up\(if length == 1 then "" else "s" end). "
+      + (.[-1] | if type != "object" then "The last one cannot be read." elif .ended == null then "The last one is open."
+          else "The last one ended: " + (if .outcome == "pushed" then "pushed." elif .outcome == "nothing" then "there was nothing to push." elif .outcome == "kept" then "kept on this machine." else "how is not known." end) end) else empty end),
     ("Not made sure of: " + ([(if $tests.ok then empty else "the full suite" end), (if $analyzer.ok then empty else "the analyzer" end),
         (if $review.ok then empty else "the review" end), (if $runtime.ok then empty else "the runtime check" end), (if $ciok then empty else "CI" end)]
       | if . == [] then "nothing on this list." else join(", ") + "." end))'
@@ -505,5 +548,5 @@ cmd_summary() {
   elif [ $# -eq 2 ]; then CI_SAYS='not read: no pull request is recorded.'
   fi
   jq ${JQB:+"$JQB"} -r --argjson suite "${suite:-null}" --arg files "$files" --arg ahead "$ahead" --arg ci "$CI_SAYS" --argjson ciok "$CI_OK" \
-    --arg now "$(now)" --arg kinds "$KINDS" --arg iparts "$I_PARTS" --arg ilenses "$I_LENSES" "$METRICS_DEFS $PR_JQ $SUMMARY_JQ" "$sf"
+    --arg now "$(now)" --arg kinds "$KINDS" --arg iparts "$I_PARTS" --arg ilenses "$I_LENSES" "$METRICS_DEFS $PR_JQ $SAYS_JQ $SUMMARY_JQ" "$sf"
 }

@@ -3129,7 +3129,7 @@ PINS
   flat="$(prose_flat < "$ROOT/pipeline/skills/status/SKILL.md")"
   pins_in "$flat" 'status skill' <<'PINS'
 A state file that records `abandoned` belongs to a run the owner ended with `progress.sh abandon`: it waits on nothing. Say so, with the phase and time `abandoned` records, and look no further. Otherwise, first, a failure entry
-(`/pipeline --resume`) for a live run; nothing for a state file whose phase is DONE, or that records `abandoned`.
+(`/pipeline --resume`) for a live run; `/pipeline:follow-up`, which only the owner types, for a run at DONE whose last `followUps` entry has no `ended`; nothing for any other state file whose phase is DONE, or that records `abandoned`.
 PINS
 }
 

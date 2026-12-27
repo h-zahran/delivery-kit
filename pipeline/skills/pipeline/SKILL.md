@@ -49,8 +49,8 @@ and every phase records itself, pre-flight included, which leaves
 
 - **You never self-invoke.** The /pipeline command is the only entry.
 - **Namespace:** when you name this plugin's helpers, say
-  `pipeline:status`, `pipeline:spec-review`, `pipeline:device-verify` —
-  the manifest name, a colon, the skill name. Nothing else resolves.
+  `pipeline:status`, `pipeline:spec-review`, `pipeline:device-verify`,
+  `pipeline:follow-up` — the manifest name, a colon, the skill name. Nothing else resolves.
 - **State reads:** `bash "${CLAUDE_PLUGIN_ROOT}/scripts/progress.sh"
   read <feature>` prints the state file. On this platform its output can
   carry CRLF line endings — parse it with `jq`, or capture through
