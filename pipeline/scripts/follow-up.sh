@@ -631,6 +631,10 @@ cmd_follow_up_push_check() {
     die "$FU_WHY. The yes is used up, and nothing may be pushed: put it right, show it, and ask again"
   fi
   [ "$rc" -eq 0 ] || die "$FU_WHY. Nothing may be pushed until it can be read. The yes stays"
+  # A no, or another session, may have come while the places and GitHub were
+  # asked. This write changes nothing, and is refused where the entry is another.
+  lock_ours "$feature" follow-up-push-check
+  fu_write '.'
   [ "$FU_OVER" -eq 0 ] || warn "one of the places holds a later commit on top of this one, so git refuses the push there: that is as it should be. pull-request says whether every place has it"
   printf "git push --no-follow-tags --recurse-submodules=check origin %s:'refs/heads/%s'\n" "$FU_YES" "$FU_BRANCH"
 }

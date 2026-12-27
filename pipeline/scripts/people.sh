@@ -372,9 +372,9 @@ cmd_pull_request() {
       die "the push of ${head:0:12} was done, but origin's branch holds $HEADS_SAID now, so the text of the pull request stays as it is. follow-up-finish $feature ends this follow-up. Nothing is recorded"
     elif [ "$FU_GOT" -eq 1 ]; then
       die "the push reached a part of the places only, $FU_HAVE: origin's branch holds $HEADS_SAID. $(fu_rest). Nothing is recorded"
-    elif [ "$LANDED:$FU_STEP" = none:approved ]; then
+    elif [ "$FU_STEP" = approved ]; then
       fu_used
-      die "the push of ${head:0:12} did not land: origin's branch holds $HEADS_SAID. The yes is used up: put right what stopped it, show it, and ask again"
+      die "the push of ${head:0:12} did not land: origin's branch holds $HEADS_SAID$([ "$LANDED" = none ] || printf ', which this follow-up did not leave there'). The yes is used up: put right what stopped it, show it, and ask again"
     else THERE=''; fi
   else heads_read "$url" "$b" || die "origin could not be asked what its branch holds, so nothing is recorded"; fi
   [ "$THERE" = "$head" ] || die "origin's branch holds $HEADS_SAID, and what was pushed is $head: the push did not land, or a commit was made after it. Nothing is recorded"
