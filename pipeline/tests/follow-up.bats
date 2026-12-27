@@ -50,6 +50,7 @@ github() {
   printf '{"permissions":{"push":%s}}\n' "$2" > "$BATS_TEST_TMPDIR/repo.json"
   cat > "$BATS_TEST_TMPDIR/bin/gh" <<G
 #!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$BATS_TEST_TMPDIR/gh-asked"
 case "\$*" in
   *repos/acme/app/pulls/12) cat "$BATS_TEST_TMPDIR/pull.json" ;;
   *repos/acme/app) cat "$BATS_TEST_TMPDIR/repo.json" ;;
@@ -536,7 +537,51 @@ asked() {
   rm left-by-a-test.txt
   no 'the analyzer has no result for this commit' follow-up-approve "$F" "$(git rev-parse HEAD)"
   p evidence "$F" analyzer passed
+  run bash "$PROG" follow-up-show "$F"
+  [[ "$output" == *$'\nFull suite: passed, 1 of 1 tests. It is of the files as they are now.\n'* ]] || { echo "$output"; false; }
   p follow-up-approve "$F" "$(git rev-parse HEAD)"
+}
+
+@test "a suite that changed a file of the project says so where its result is shown" {
+  local key
+  ended
+  p follow-up-start "$F" me
+  fix one
+  key="$(bash "$PROG" suite-key "$F" 2> /dev/null)"
+  printf 'rewritten by a test\n' >> a.txt
+  printf '1..1\nok 1 a\n' > "$RUN/suite.tap"
+  bash "$PROG" suite-record "$F" "$key" "$RUN/suite.tap" 0 > "$BATS_TEST_TMPDIR/said" 2>&1 || true
+  no 'a.txt' follow-up-approve "$F" "$(git rev-parse HEAD)"
+  git checkout -q a.txt
+  p evidence "$F" analyzer passed
+  run bash "$PROG" follow-up-show "$F"
+  [[ "$output" == *$'\nFull suite: '*'is not known. Files of the project changed while it ran, and it began on this commit.'$'\n'* ]] || { echo "$output"; false; }
+  [ "${lines[${#lines[@]}-1]}" = "A yes is for commit $(git rev-parse HEAD)." ] || { echo "$output"; false; }
+  # The next run, which changes nothing, says no such thing.
+  tested
+  run bash "$PROG" follow-up-show "$F"
+  [[ "$output" == *$'\nFull suite: '*'It is of the files as they are now.'$'\n'* ]] || { echo "$output"; false; }
+}
+
+@test "a submodule that moved here and in no commit is a change, whatever .gitmodules hides" {
+  ended
+  git init -q sub
+  git -C sub commit -q --allow-empty -m one
+  printf '[submodule "sub"]\n\tpath = sub\n\turl = ../sub\n\tignore = all\n' > .gitmodules
+  git add .gitmodules sub 2> /dev/null
+  git commit -q -m 'add a submodule'
+  git -C sub commit -q --allow-empty -m two
+  git push -q origin "$F"
+  p lock-take "$F" me
+  p record-branch "$F"
+  p pull-request "$F"
+  p lock-release "$F"
+  github open true
+  no '1 file: sub' follow-up-start "$F" me
+  git -C sub reset -q --hard HEAD~1
+  # What is loose inside it is the person's to hide.
+  printf 'built\n' > sub/built.o
+  p follow-up-start "$F" me
 }
 
 @test "a suite that began on files in no commit, or saw a commit come, is of no commit" {
@@ -734,7 +779,7 @@ lost() {
   run bash "$PROG" follow-up-start "$F" me
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [ "$output" = "Follow-up 1 of $F goes on: $PR, branch $F of acme/app. 1 commit is not pushed, and an earlier yes is not used again." ] || { echo "$output"; false; }
-  is '.followUps | map([.id, .step, .approved])' '[[1,"fixing",null]]'
+  is '.followUps | map([.id, .step, .ended])' '[[1,"fixing",null]]'
   no 'no yes is recorded' follow-up-push-check "$F"
 }
 
@@ -816,6 +861,39 @@ lost() {
   is '.followUps[1] | [.remoteHead, .accepted]' "[\"$head\",null]"
 }
 
+@test "the guide of a follow-up is of what was pushed, and of nothing where that is not known" {
+  local head late
+  ended
+  p follow-up-start "$F" me
+  no 'the guide of a follow-up comes after its push' guide "$F"
+  p lock-release "$F"
+  # A commit of the person's own, that the run did not record.
+  printf 'mine\n' >> a.txt
+  git commit -q -a -m mine
+  run bash "$PROG" follow-up-start "$F" me
+  p follow-up-start "$F" me --accept "$(word "$output")"
+  tested
+  head="$(git rev-parse HEAD)"
+  p follow-up-approve "$F" "$head"
+  no 'the guide of a follow-up comes after its push' guide "$F"
+  git push -q origin "$F"
+  p pull-request "$F"
+  # Rewritten here since, with a commit after it that the run could not record.
+  git commit -q --amend -m 'mine, said better'
+  late="$(git rev-parse HEAD)"
+  git commit -q --allow-empty -m empty
+  p record-branch "$F"
+  # One that recorded itself, as every commit of the kit does.
+  fix later
+  no 'is of another pull request' pull-request "$F" https://github.com/acme/app/pull/13
+  run --separate-stderr bash "$PROG" guide "$F"
+  [ "$status" -eq 0 ] || { echo "$stderr"; false; }
+  [[ "$output" == *"| ${head:0:7} |"* && "$output" != *"${late:0:7}"* && "$output" != *"$(git rev-parse --short=7 HEAD)"* ]] || { echo "$output"; false; }
+  run --separate-stderr bash "$PROG" guide "$F" --parts
+  [ "$status" -eq 0 ] || { echo "$stderr"; false; }
+  [[ "$output" == *"| ${head:0:7} |"* && "$output" != *"${late:0:7}"* ]] || { echo "$output"; false; }
+}
+
 @test "a push that reached one place of two is no push that is done, and goes on to the other" {
   local head said
   ended
@@ -881,6 +959,10 @@ lost() {
   [[ "$output" == *'The last one ended: pushed to a part of the places.'* ]] || { echo "$output"; false; }
   run bash "$PROG" follow-up-show "$F"
   [[ "$output" == *$'\nCommits: 1, pushed to a part of the places.\n'* ]] || { echo "$output"; false; }
+  # GitHub has it, so the checks are those of this commit, not of the one before.
+  rm "$BATS_TEST_TMPDIR/gh-asked"
+  run bash "$PROG" follow-up-show "$F" --ci
+  grep -q "commits/$head/check-runs" "$BATS_TEST_TMPDIR/gh-asked" || { cat "$BATS_TEST_TMPDIR/gh-asked"; false; }
 }
 
 @test "a push that landed stays one, whatever came on top of it or took the branch away" {
@@ -1021,7 +1103,61 @@ lost() {
   p follow-up-start "$F" me
   is '.followUps[0].step' '"pushed"'
   git push -q --force origin "$(git rev-parse HEAD~1):refs/heads/$F"
-  lost 'does not hold it any more'
+  run bash "$PROG" follow-up-push-check "$F"
+  [ "$status" -eq 0 ] && [ "$output" = 'The push is done already, and is not made again.' ] || { echo "$output"; false; }
+  p lock-release "$F"
+  p follow-up-start "$F" me
+  is '.followUps[0].step' '"pushed"'
+  no 'done already' follow-up-approve "$F" "$(git rev-parse HEAD)"
+  p follow-up-finish "$F"
+  is '.followUps[0].outcome' '"pushed"'
+}
+
+@test "one of two places that goes back after the push gets no second one" {
+  local head
+  ended
+  mirror
+  run bash "$PROG" follow-up-start "$F" me
+  p follow-up-start "$F" me --accept "$(word "$output")"
+  fix one
+  tested
+  head="$(git rev-parse HEAD)"
+  p follow-up-approve "$F" "$head"
+  git push -q origin "$F"
+  p pull-request "$F"
+  is '.followUps[0].step' '"pushed"'
+  git push -q --force "$MIRROR" "main:refs/heads/$F"
+  git --git-dir="$MIRROR" update-ref "refs/heads/$F" "$head~1"
+  run bash "$PROG" follow-up-push-check "$F"
+  [ "$status" -eq 0 ] && [ "$output" = 'The push is done already, and is not made again.' ] || { echo "$output"; false; }
+}
+
+# 1 and 6: a yes that is used up is no yes again, and is not forgotten.
+@test "a yes that was used up does not come back when its commit turns up at one place" {
+  local head
+  ended
+  mirror
+  run bash "$PROG" follow-up-start "$F" me
+  p follow-up-start "$F" me --accept "$(word "$output")"
+  fix one
+  tested
+  head="$(git rev-parse HEAD)"
+  p follow-up-approve "$F" "$head"
+  fix two
+  lost 'another commit than the yes was for'
+  p lock-release "$F"
+  p follow-up-start "$F" me
+  is '.followUps[0] | [.step, .approved.head]' "[\"fixing\",\"$head\"]"
+  git push -q "$ORIGIN" "$head:refs/heads/$F"
+  github open true "$head"
+  p lock-release "$F"
+  no 'the yes for it was used up' follow-up-start "$F" me
+  edit '.followUps[0].step = "fixing"'
+  p lock-take "$F" me
+  no 'the yes for it was used up' follow-up-finish "$F"
+  no 'no yes is recorded' follow-up-push-check "$F"
+  p follow-up-finish "$F" --keep
+  is '.followUps[0].outcome' '"partly"'
 }
 
 @test "ended with --keep, it does not say kept of a push that landed or cannot be asked about" {
@@ -1032,6 +1168,11 @@ lost() {
   no 'could not be asked' follow-up-finish "$F"
   p follow-up-finish "$F" --keep
   is '.followUps[0].outcome' '"unknown"'
+  run bash "$PROG" follow-up-show "$F"
+  [[ "$output" == *$'\nCommits: 1, and whether they were pushed is not known.\n'* ]] || { echo "$output"; false; }
+  rm "$BATS_TEST_TMPDIR/pull.json"
+  run bash "$PROG" follow-up-show "$F" --ci
+  [[ "$output" == *$'\nCI: not read: '* ]] || { echo "$output"; false; }
   mv "$ORIGIN.gone" "$ORIGIN"
   printf '%s\n' "$keep" > "$SF"
   git push -q origin "$F"
@@ -1115,6 +1256,14 @@ SAID
   run bash "$PROG" follow-up-start "$F" me --accept "$yes"
   [ "$status" -eq 3 ] || { echo "status $status: $output"; false; }
   [[ "$output" == *'x && the?-end"'* && "$(word "$output")" != "$yes" ]] || { echo "$output"; false; }
+  # A name that holds a dot is not two names, and none can move the screen.
+  yes="$(word "$output")"
+  edit '.gates["B.testCommand"] = .gates.B.testCommand | del(.gates.B) | .gates["a\u001b[2J\nCI: passed"] = "x"'
+  run bash "$PROG" follow-up-start "$F" me --accept "$yes"
+  [ "$status" -eq 3 ] || { echo "status $status: $output"; false; }
+  [[ "$output" == *'gates."B.testCommand": "none"'* && "$output" == *'gates."a\u001b[2J\nCI: passed": "x"'* ]] || { echo "$output"; false; }
+  edit '.gates.B.testCommand = "none"'
+  run bash "$PROG" follow-up-start "$F" me
   p follow-up-start "$F" me --accept "$(word "$output")"
   # What the run writes in that file is no change of what was tested.
   printf 'one\n' >> a.txt
