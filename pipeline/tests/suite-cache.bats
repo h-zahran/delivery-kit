@@ -1585,7 +1585,9 @@ end" ] || { cat "$mark"; false; }
   all="$(wc -c < "$BATS_TEST_TMPDIR/mark" | tr -d ' ')"
   # In the last line, before it, in the path, around the id, and at the start.
   for e in $((all - 1)) $((all - 4)) $((all - 5)) $((all - 9)) $((all - 18)) $((all - 19)) 2 0; do
-    head -c "$e" "$BATS_TEST_TMPDIR/mark" > "$mark"
+    # The head of macOS takes no count of 0.
+    : > "$mark"
+    [ "$e" -eq 0 ] || head -c "$e" "$BATS_TEST_TMPDIR/mark" > "$mark"
     touch -t "$START" "$mark"
     refuses "nothing recorded" suite-record "$F" - "$TAP" 1
     [ "$(wc -l < "$ERR" | tr -d ' ')" = 1 ] || { echo "cut at $e"; cat "$ERR"; false; }
