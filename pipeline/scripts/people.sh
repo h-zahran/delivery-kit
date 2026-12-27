@@ -374,7 +374,9 @@ cmd_pull_request() {
       die "the push reached a part of the places only, $FU_HAVE: origin's branch holds $HEADS_SAID. $(fu_rest). Nothing is recorded"
     elif [ "$FU_STEP" = approved ]; then
       fu_used
-      die "the push of ${head:0:12} did not land: origin's branch holds $HEADS_SAID$([ "$LANDED" = none ] || printf ', which this follow-up did not leave there'). The yes is used up: put right what stopped it, show it, and ask again"
+      if [ "$LANDED" = none ]; then FU_WHY="the push of ${head:0:12} did not land: origin's branch holds $HEADS_SAID"
+      else FU_WHY="whether the push of ${head:0:12} landed is not known: origin's branch holds $HEADS_SAID, which this follow-up did not leave there"; fi
+      die "$FU_WHY. The yes is used up: put right what stopped it, show it, and ask again"
     else THERE=''; fi
   else heads_read "$url" "$b" || die "origin could not be asked what its branch holds, so nothing is recorded"; fi
   [ "$THERE" = "$head" ] || die "origin's branch holds $HEADS_SAID, and what was pushed is $head: the push did not land, or a commit was made after it. Nothing is recorded"

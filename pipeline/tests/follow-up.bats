@@ -1255,8 +1255,13 @@ M
   git -C "$other" commit -q --allow-empty -m theirs
   git -C "$other" push -q origin "$F"
   run bash "$PROG" pull-request "$F"
-  [ "$status" -eq 1 ] && [[ "$output" == *'did not land'*'which this follow-up did not leave there'*'The yes is used up'* ]] || { echo "$output"; false; }
+  [ "$status" -eq 1 ] && [[ "$output" == *"whether the push of ${head:0:12} landed is not known"*'which this follow-up did not leave there'*'The yes is used up'* && "$output" != *'did not land'* ]] || { echo "$output"; false; }
   is '.followUps[0] | [.step, .approved.head]' "[\"fixing\",\"$head\"]"
+  # The same where the branch is gone, as after a merge that takes it away.
+  git push -q origin ":refs/heads/$F"
+  edit '.followUps[0].step = "approved"'
+  run bash "$PROG" pull-request "$F"
+  [ "$status" -eq 1 ] && [[ "$output" == *"whether the push of ${head:0:12} landed is not known"* ]] || { echo "$output"; false; }
 }
 
 @test "a push that reached nowhere uses the yes up, and so does a no" {

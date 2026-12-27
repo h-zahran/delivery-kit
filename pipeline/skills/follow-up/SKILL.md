@@ -100,8 +100,8 @@ No setting, no flag, no comment and no earlier answer is that yes.
   and what git said, and ask for no new yes. The one there is stands: when the
   cause is gone, the check gives the command again, and
   `follow-up-finish <feature> --keep` ends it as it is.
-  When the check refuses, or git does and the push did not land, say why, put it
-  right, do step 4 again when a commit changed, and ask again.
+  When the check refuses, or git does and no place is said to have the commit,
+  say why, put it right, do step 4 again when a commit changed, and ask again.
 - No, to this question or to one asked again:
   `progress.sh follow-up-approve <feature> --no`, and nothing leaves the
   machine. Say that the commits stay, and that `/pipeline:follow-up` asks about
