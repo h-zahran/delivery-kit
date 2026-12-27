@@ -285,7 +285,7 @@ others() { git worktree list --porcelain | grep -c '^worktree ' | awk '{ print $
   # either would drift.
   local script="$PROG" n
   # shellcheck disable=SC2016 # literal jq text
-  n="$(grep -cF -- '{mode: $m, head: $h, files: $b, command: $c, platform: $p, policy: $pol}' "$script")"
+  n="$(grep -cF -- '{mode: $m, head: $h, files: $b, command: $c, platform: $p, policy: $pol, report: ' "$script")"
   [ "$n" = 1 ] || { echo "the key's template occurs $n times"; false; }
   n="$(grep -cF -- 'recordedAt: $at' "$script")"
   [ "$n" = 1 ] || { echo "the record's template occurs $n times"; false; }
@@ -421,7 +421,7 @@ waits() {
   local t0; t0="$(date +%s)"
   waits
   [ "$WRC" = 0 ] || { echo "exit $WRC: $(cat "$OUT") $(cat "$ERR")"; false; }
-  [ "$(cat "$OUT")" = "base suite stopped at the 900 s limit" ] || { echo "wait said: $(cat "$OUT")"; false; }
+  [ "$(cat "$OUT")" = "base suite stopped at the 900 s limit, which is config.baseWaitSeconds" ] || { echo "wait said: $(cat "$OUT")"; false; }
   [ $(( $(date +%s) - t0 )) -lt 15 ]
 }
 
@@ -556,7 +556,7 @@ waits() {
     run -1 bash "$PROG" suite-base "$F" wait $a
   done
   run -1 bash "$PROG" suite-base "$F"
-  [[ "$output" == *"usage: suite-base <feature> start | wait"* ]] || { echo "$output"; false; }
+  [[ "$output" == *"usage: suite-base <feature> start | peek | wait"* ]] || { echo "$output"; false; }
   run -1 bash "$PROG" suite-base "$F" start extra
 }
 
@@ -738,7 +738,7 @@ waits() {
     case "$line" in
       *'config.testCommand is not recorded as a string'*|*'names no spec file that exists'*)
         [[ "$line" == *'SK_FAULT=1'* ]] || { echo "not marked a fault: $line"; false; } ;;
-      *'config.suiteReuse is off'*|*'none of commit, files or off'*|*'outside this repository'*|*'top level'*|*'left out already'*|*'assume-unchanged'*|*'names no commit yet'*|*'${paths##*'*)
+      *'config.suiteReuse is off'*|*'none of commit, files or off'*|*'outside this repository'*|*'top level'*|*'left out already'*|*'assume-unchanged'*|*'names no commit yet'*|*'${paths##*'*|*'neither a path nor a list of paths'*|*'SK_WHY="$RP_WHY"'*|*'git does not ignore the report'*|*'git tracks a file of the report'*|*'leads out of the repository'*)
         [[ "$line" != *'SK_FAULT=1'* ]] || { echo "a legal reason is marked a fault: $line"; false; } ;;
       *) echo "a reason this test does not classify: $line"; false ;;
     esac
@@ -748,7 +748,7 @@ waits() {
   lines="$(grep -n 'base suite not started' "$PROG")"
   while IFS= read -r line; do
     case "$line" in
-      *'the run was abandoned'*|*'$SK_WHY'*|*'a green result is already recorded'*|*'TMPDIR lies inside'*|*'are not these files'*) ;;
+      *'the run was abandoned'*|*'$SK_WHY'*|*'a green result is already recorded'*|*'TMPDIR lies inside'*|*'are not these files'*|*'would be of no use again'*) ;;
       *'die "base suite not started: git worktree add failed'*|*'die "base suite not started: the runner could not be started'*) ;;
       *) echo "a line this test does not classify: $line"; false ;;
     esac
@@ -891,4 +891,263 @@ stop_now() {
   gone "$runner" || { echo "the runner is still alive"; false; }
   gone "$(cat "$holder")" || { echo "the process the command started is still alive"; false; }
   [ "$(others)" = 0 ] || { git worktree list; false; }
+}
+
+# --- the wait limit is a setting (feature 063) --------------------------------
+
+@test "config.baseWaitSeconds is the limit, and a wrong value is said and not used" {
+  repo "exec sleep 60"
+  runs suite-base "$F" start
+  local bad
+  for bad in 0 -5 1.5 '"900"' 86401 '[]' true; do
+    edit_state ".config.baseWaitSeconds = $bad"
+    waits --slice 1
+    [ "$WRC" = 2 ] || { echo "exit $WRC for $bad: $(cat "$OUT") $(cat "$ERR")"; false; }
+    [[ "$(cat "$ERR")" == *"config.baseWaitSeconds is not a whole number from 1 to 86400: 900 is used"* ]] || { echo "for $bad: $(cat "$ERR")"; false; }
+  done
+  edit_state '.config.baseWaitSeconds = 1000'
+  printf '%s\n' "$(( $(date +%s) - 950 ))" > "$BD/wait-started"
+  waits --slice 1
+  [ "$WRC" = 2 ] || { echo "stopped before the setting's limit: $(cat "$OUT")"; false; }
+  [ ! -s "$ERR" ] || { cat "$ERR"; false; }
+  # jq 1.7 and later keep a number as it was written.
+  sed 's/"baseWaitSeconds": 1000/"baseWaitSeconds": 9.4e2/' ".delivery-kit/runs/$F/progress.json" > "$BATS_TEST_TMPDIR/t.json"
+  grep -q '9.4e2' "$BATS_TEST_TMPDIR/t.json"
+  cp "$BATS_TEST_TMPDIR/t.json" ".delivery-kit/runs/$F/progress.json"
+  waits --slice 1
+  [ "$WRC" = 0 ]
+  [ "$(cat "$OUT")" = "base suite stopped at the 940 s limit, which is config.baseWaitSeconds" ] || { cat "$OUT"; false; }
+}
+
+@test "the runner's own end comes after the wait for it, never inside" {
+  # The runner's 3,600 s are 1 s here. The first run is waited for, and the
+  # others are not; the third has a longer limit than those seconds. Mutation:
+  # drop the wait, or the limit, from the runner's end, and one more stops.
+  mkdir -p "$BATS_TEST_TMPDIR/copy"
+  cp "$(dirname "$PROG")"/*.sh "$BATS_TEST_TMPDIR/copy/"
+  PROG="$BATS_TEST_TMPDIR/copy/$(basename "$PROG")"
+  sed 's/^BASE_MAX=3600$/BASE_MAX=1/' "$PROG" > "$BATS_TEST_TMPDIR/p.sh"
+  grep -qx 'BASE_MAX=1' "$BATS_TEST_TMPDIR/p.sh"
+  cat "$BATS_TEST_TMPDIR/p.sh" > "$PROG"
+  repo "exec sleep 60"
+  edit_state '.config.baseWaitSeconds = 1'
+  runs suite-base "$F" start
+  date +%s > "$BD/wait-started"
+  state 002-next "exec sleep 60" specs/002-next
+  jq '.config.baseWaitSeconds = 1' .delivery-kit/runs/002-next/progress.json > "$BATS_TEST_TMPDIR/t.json"
+  mv "$BATS_TEST_TMPDIR/t.json" .delivery-kit/runs/002-next/progress.json
+  state 003-long "exec sleep 60" specs/003-long
+  jq '.config.baseWaitSeconds = 90' .delivery-kit/runs/003-long/progress.json > "$BATS_TEST_TMPDIR/t.json"
+  mv "$BATS_TEST_TMPDIR/t.json" .delivery-kit/runs/003-long/progress.json
+  mv specs/001-demo specs/002-next "$BATS_TEST_TMPDIR/"
+  runs suite-base 003-long start
+  rm -r specs/003-long
+  mv "$BATS_TEST_TMPDIR/002-next" specs/
+  runs suite-base 002-next start
+  outcome_wait 002-next
+  [ "$OUTCOME" = stopped ] || { echo "outcome '$OUTCOME'"; false; }
+  sleep 2
+  [ ! -f "$BD/outcome" ] || { echo "the run that is waited for ended: $(cat "$BD/outcome")"; false; }
+  local long=.delivery-kit/runs/003-long/base-suite/outcome
+  [ ! -f "$long" ] || { echo "the run with a longer limit ended: $(cat "$long")"; false; }
+}
+
+@test "peek says whether the base suite runs, and starts no clock" {
+  repo "exec sleep 60"
+  runs suite-base "$F" peek
+  [ "$(cat "$OUT")" = "no base suite was started for this run" ]
+  runs suite-base "$F" start
+  run -2 bash "$PROG" suite-base "$F" peek
+  [ "$output" = "base suite still running, and nothing waits for it yet" ] || { echo "$output"; false; }
+  [ ! -e "$BD/wait-started" ] || { echo "peek started the clock"; false; }
+  # Once the wait has begun, its clock runs, and no question may be put into it.
+  waits --slice 1
+  [ "$WRC" = 2 ]
+  runs suite-base "$F" peek
+  [ "$(cat "$OUT")" = "base suite still running, and the wait for it has begun" ] || { cat "$OUT"; false; }
+  waits --slice 1 --limit 1
+  runs suite-base "$F" peek
+  [ "$(cat "$OUT")" = "base suite ended" ] || { cat "$OUT"; false; }
+  run -1 bash "$PROG" suite-base "$F" peek now
+}
+
+# --- a report file, and a run that would be of no use (feature 063) -----------
+
+# next <n> <command> — a fresh run of the same files, 00<n>-next, in F.
+next() {
+  rm -rf specs/*
+  F="00$1-next"
+  BD=".delivery-kit/runs/$F/base-suite"
+  state "$F" "$2" "specs/$F"
+}
+
+# ends <outcome> — start says started, and the runner ends so.
+ends() {
+  runs suite-base "$F" start
+  [[ "$(cat "$OUT")" == "base suite started on "* ]] || { echo "start said: $(cat "$OUT")"; return 1; }
+  outcome_wait || return 1
+  [ "$OUTCOME" = "$1" ] || { echo "outcome '$OUTCOME'; $(cat "$BD/runner.log")"; return 1; }
+}
+
+# useless <fragment> — start says not started, for that reason.
+useless() {
+  runs suite-base "$F" start
+  [[ "$(cat "$OUT")" == "base suite not started: its result would be of no use again: $1"* ]] || { echo "start said: $(cat "$OUT")"; return 1; }
+  [ ! -e "$BD" ] || { echo "a bookkeeping folder was made"; return 1; }
+}
+
+@test "the base suite's report is read inside its checkout" {
+  repo "mkdir build; echo '<testsuite tests=\"2\"><testcase name=\"a\"/><testcase name=\"b\"/></testsuite>' > build/r.xml; echo words"
+  printf '*.log\nbuild/\n' > .gitignore
+  git commit -q -m ignore .gitignore
+  edit_state '.config.testReport = "build/r.xml"'
+  # The main tree's own report is of no interest to it.
+  mkdir build
+  printf 'broken\n' > build/r.xml
+  ends green
+  runs suite-lookup "$F" --base
+  [[ "$(sed -n 2p "$OUT")" == "1..2, 2 ok (0 skipped), "* ]] || { cat "$OUT"; false; }
+  [ "$(cat build/r.xml)" = broken ]
+}
+
+@test "a report that is in the checkout before the command runs stops the base suite" {
+  # A hook of the project puts built files back into each new checkout.
+  repo "touch \"$BATS_TEST_TMPDIR/ran\""
+  printf '*.log\nbuild/\n' > .gitignore
+  git commit -q -m ignore .gitignore
+  edit_state '.config.testReport = ["build/none.xml", "build/r"]'
+  mkdir -p "$BATS_TEST_TMPDIR/hooks"
+  printf '#!/bin/sh\nmkdir -p build/r\necho "<testsuite><testcase name=\\"a\\"/></testsuite>" > build/r/a.xml\n' > "$BATS_TEST_TMPDIR/hooks/post-checkout"
+  chmod +x "$BATS_TEST_TMPDIR/hooks/post-checkout"
+  ends "nothing run — a report was in the checkout before the command ran"
+  [ ! -e "$BATS_TEST_TMPDIR/ran" ] || { echo "the command ran"; false; }
+  run bash "$PROG" suite-lookup "$F" --base
+  [ "$status" -eq 1 ] || { echo "$output"; false; }
+}
+
+@test "a base result that passed and could not be cited is not made twice" {
+  repo "echo PASS"
+  ends red
+  next 2 "echo PASS"
+  useless "the command exited 0, and its result cannot be cited: there is no plan line"
+  [[ "$(cat "$OUT")" == *"change the command or config.testReport, wait 14 days, or delete .delivery-kit/suite-results/"* ]] || { cat "$OUT"; false; }
+  # Another command, or another report, is another question.
+  next 3 "echo PASS again"
+  ends red
+  next 4 "echo PASS"
+  printf '*.log\nbuild/\n' > .gitignore
+  git commit -q -m ignore .gitignore
+  edit_state '.config.testReport = "build/r.xml"'
+  ends red
+}
+
+@test "what is held against a base suite ends after 14 days, by hand, and with a file that does not read" {
+  repo "echo PASS"
+  ends red
+  next 5 "echo PASS"
+  useless "the command exited 0"
+  local note; note="$(sed 's/.* or delete //' "$OUT")"
+  [ -f "$note" ] || { echo "no file at '$note'"; false; }
+  sed "2s/.*/$(( $(date +%s) - 14 * 86400 - 5 ))/" "$note" > "$BATS_TEST_TMPDIR/n"
+  cp "$BATS_TEST_TMPDIR/n" "$note"
+  ends red
+  next 6 "echo PASS"
+  useless "the command exited 0"
+  # A file that is not one of these is no reason.
+  printf 'x\n' > "$note"
+  ends red
+  next 8 "echo PASS"
+  printf '3\n9x\nby hand\n' > "$note"
+  ends red
+  # And deleting it is all it takes.
+  next 7 "echo PASS"
+  rm "$note"
+  ends red
+}
+
+@test "a green result of the command, wherever it ran, lets the base suite start again" {
+  repo "cat t.tap"
+  printf '1..2\nok 1 a\nok 2 b # SKIP later\n' > t.tap
+  git add t.tap
+  git commit -q -m skip
+  ends red
+  next 2 "cat t.tap"
+  useless "the command exited 0, and its result cannot be cited: 1 skipped"
+  printf '1..2\nok 1 a\nok 2 b\n' > t.tap
+  git commit -q -m whole t.tap
+  runs suite-key "$F"
+  runs suite-record "$F" "$(cat "$OUT")" t.tap 0
+  next 3 "cat t.tap"
+  ends green
+}
+
+# passes_at <phase> [<exit>] — a run of the suite in the work tree at that phase.
+passes_at() {
+  edit_state ".current_phase = \"$1\""
+  runs suite-key "$F"
+  local k; k="$(cat "$OUT")"
+  printf '1..1\nok 1 a\n' > ".delivery-kit/runs/$F/f5.tap"
+  runs suite-record "$F" "$k" ".delivery-kit/runs/$F/f5.tap" "${2:-0}"
+}
+f5_passes() { passes_at F.5; }
+
+# An ignored file the suite needs: the checkout holds none.
+needs_env() {
+  C="cat env.log && printf '1..1\nok 1 a\n'"
+  repo "$C"
+  printf 'x\n' > env.log
+  ends red
+}
+
+@test "a suite that fails in the checkout alone, twice in a row, is not started again" {
+  needs_env
+  f5_passes
+  # Written twice, it counts once.
+  f5_passes
+  next 2 "$C"
+  ends red
+  f5_passes
+  next 3 "$C"
+  useless "the command failed in a checkout of the base commit and passed in the work tree, twice in a row"
+}
+
+@test "a failure at F.5 too begins the count again" {
+  needs_env
+  f5_passes
+  next 2 "$C"
+  ends red
+  # The base files are red, not the checkout.
+  passes_at F.5 1
+  next 3 "$C"
+  ends red
+  f5_passes
+  next 4 "$C"
+  ends red
+}
+
+@test "a pass at J is the feature's own work, and is not held against the checkout" {
+  needs_env
+  passes_at J
+  next 2 "$C"
+  ends red
+  f5_passes
+  next 3 "$C"
+  ends red
+}
+
+@test "a green base result clears what was held against the command" {
+  local c="test -e \"$BATS_TEST_TMPDIR/up\" && printf '1..1\\nok 1 a\\n'"
+  repo "$c"
+  ends red
+  f5_passes
+  next 2 "$c"
+  : > "$BATS_TEST_TMPDIR/up"
+  ends green
+  rm "$BATS_TEST_TMPDIR/up"
+  git commit -q --allow-empty -m next
+  next 3 "$c"
+  ends red
+  f5_passes
+  next 4 "$c"
+  ends red
 }

@@ -446,10 +446,12 @@ reuse() {
   verdict_is red 1 '1..2' 'ok 1 one' 'ok 2 two'
 }
 
-@test "no plan, a late plan, two plans, an empty plan and an empty file are red" {
+@test "no plan, a plan inside the tests, two plans, an empty plan and an empty file are red" {
   repo
   verdict_is red 0 'ok 1 one'
-  verdict_is red 0 'ok 1 one' '1..1'
+  # A plan after the tests is TAP too, and is read since rules 3.
+  verdict_is green 0 'ok 1 one' '1..1'
+  verdict_is red 0 'ok 1 one' '1..2' 'ok 2 two'
   verdict_is red 0 '1..1' 'ok 1 one' '1..1'
   verdict_is red 0 '1..0'
   : > "$TAP"
@@ -1033,7 +1035,7 @@ fake_uname() {
   repo
   verdict_is green 0 '1..1' 'ok 1 one'
   local rec=".delivery-kit/suite-results/$K.json" old oldkey
-  [ "$(jq -r '.policy' "$rec" | tr -d '\r')" = 2 ] || { echo "the record names no policy: $(cat "$rec")"; false; }
+  [ "$(jq -r '.policy' "$rec" | tr -d '\r')" = 3 ] || { echo "the record names no policy: $(cat "$rec")"; false; }
   # The key 1.13.3 took of the same files: the same inputs, with no policy.
   oldkey="$(jq -jc '{mode, head, files: .bytes, command, platform}' "$rec" | tr -d '\r' | git hash-object --stdin)"
   [ "$oldkey" != "$K" ] || { echo "the policy is not part of the key"; false; }
@@ -1044,10 +1046,13 @@ fake_uname() {
   refuses "none is recorded for these files, command and platform" suite-lookup "$F"
   printf '%s\n' "$old" | jq --arg k "$K" '.key = $k' > "$rec"
   refuses "was judged by other counting rules" suite-lookup "$F"
-  jq '.policy = "2"' "$rec" > "$BATS_TEST_TMPDIR/t.json" && mv "$BATS_TEST_TMPDIR/t.json" "$rec"
+  # The rules before these, 2, read the files of a suite with no report alike.
+  jq '.policy = 2 | .todo = 0' "$rec" > "$BATS_TEST_TMPDIR/t.json" && cp "$BATS_TEST_TMPDIR/t.json" "$rec"
+  refuses "was judged by other counting rules" suite-lookup "$F"
+  jq '.policy = "3"' "$rec" > "$BATS_TEST_TMPDIR/t.json" && mv "$BATS_TEST_TMPDIR/t.json" "$rec"
   refuses "was judged by other counting rules" suite-lookup "$F"
   # The rest of the record is a green one: with the policy, it is cited.
-  jq '.policy = 2 | .todo = 0' "$rec" > "$BATS_TEST_TMPDIR/t.json" && mv "$BATS_TEST_TMPDIR/t.json" "$rec"
+  jq '.policy = 3 | .todo = 0 | .report = [] | .onlySkips = false | .why = ""' "$rec" > "$BATS_TEST_TMPDIR/t.json" && mv "$BATS_TEST_TMPDIR/t.json" "$rec"
   runs suite-lookup "$F"
 }
 
@@ -1104,9 +1109,10 @@ tap_no() {
 
 @test "tap-check reads the plan line first, and against the expected count when one is given" {
   t="$BATS_TEST_TMPDIR/run.tap"
-  printf 'ok 1 a\n1..1\n' > "$t";   tap_no "the first non-blank line is not a plan line 1..N with N at least 1" "$t"
-  printf '1..0\n' > "$t";           tap_no "the first non-blank line is not a plan line 1..N with N at least 1" "$t"
-  printf '1..01\nok 1 a\n' > "$t";  tap_no "not a plan line 1..N" "$t"
+  printf 'ok 1 a\n1..1\n' > "$t";   tap_no "the first non-blank line is not the plan line 1..1" "$t" 1
+  printf 'ok 1 a\n' > "$t";         tap_no "there is no plan line, 1..N" "$t"
+  printf '1..0\n' > "$t";           tap_no "a plan line is 1..N with N at least 1" "$t"
+  printf '1..01\nok 1 a\n' > "$t";  tap_no "a plan line is 1..N with N at least 1" "$t"
   printf '1..2\nok 1 a\nok 2 b\n' > "$t"
   tap_no "the first non-blank line is not the plan line 1..3" "$t" 3
   tap_no "the first non-blank line is not the plan line 1..1" "$t" 1
@@ -1174,4 +1180,737 @@ tap_no() {
       echo "check-suite.sh runs an awk itself: $(cat "$BATS_TEST_TMPDIR/awk.txt")"; false
     fi
   fi
+}
+
+# --- a report file ------------------------------------------------------------
+# config.testReport names the JUnit XML the command writes (feature 063). It is
+# judged in place of the output, and only when this run wrote it.
+
+# conf <jq filter> — one edit of the run's state file.
+conf() {
+  jq "$1" "$SF" > "$BATS_TEST_TMPDIR/t.json"
+  mv "$BATS_TEST_TMPDIR/t.json" "$SF"
+}
+
+# report_repo — repo, with git ignoring build/ and the setting naming a folder.
+report_repo() {
+  repo
+  printf '*.log\nbuild/\n' > .gitignore
+  git add .gitignore
+  git commit -q -m ignore
+  conf '.config.testReport = "build/r"'
+  tap 'any output' 'that is no TAP'
+}
+
+# junit <file> <testcase xml...> — a whole report at build/r/<file>.
+junit() {
+  local f="$1"; shift
+  mkdir -p build/r
+  printf '<testsuite>%s</testsuite>\n' "$*" > "build/r/$f"
+}
+
+# ran <rc> — the key, a report written after it, the record. Times are set, not
+# waited for: bash 3.2 compares whole seconds. OLD is before every start.
+OLD=202601010000 START=202601020000
+ran() {
+  key || return 1
+  touch -t "$START" ".delivery-kit/runs/$F/suite-start"
+  "${REPORT[@]}" || return 1
+  runs suite-record "$F" "$K" "$TAP" "$1" || return 1
+  V="$(cat "$OUT")"
+}
+
+@test "what a report that was cut had open is not held against the next one" {
+  report_repo
+  broken() { junit b.xml '<testcase name="b">todo<skipped/></testcase><testcase name="c"/>'; printf '<testsuite><testcase name="a"><skipped>' > build/r/a.xml; }
+  REPORT=(broken)
+  ran 0
+  [ "$V" = red ]
+  [ "$(jq -c '[.todo, .skipped]' ".delivery-kit/suite-results/$K.json" | tr -d '\r')" = '[0,1]' ] || { cat ".delivery-kit/suite-results/$K.json"; false; }
+}
+
+@test "a report is judged in place of the output, and the setting is in the key and the record" {
+  report_repo
+  REPORT=(junit a.xml '<testcase name="a"/>' '<testcase name="b"/>')
+  ran 0
+  [ "$V" = green ] || { echo "$V: $(cat "$ERR")"; false; }
+  [ ! -s "$ERR" ] || { echo "a green result gave a reason: $(cat "$ERR")"; false; }
+  [ "$(jq -c '[.report, .plan, .ok, .why]' ".delivery-kit/suite-results/$K.json" | tr -d '\r')" = '[["build/r"],2,2,""]' ]
+  runs suite-lookup "$F"
+  [[ "$(sed -n 2p "$OUT")" == '1..2, 2 ok (0 skipped), 0 not ok, exit 0 — recorded '* ]] || { cat "$OUT"; false; }
+  # One setting, however it is written.
+  local first="$K" form
+  for form in '["build/r"]' '"./build//r/"' '["build/r/", "build/./r"]'; do
+    conf ".config.testReport = $form"
+    key
+    [ "$K" = "$first" ] || { echo "another key for $form"; false; }
+  done
+  # Another setting is another question.
+  conf '.config.testReport = "build/r/a.xml"'
+  refuses "none is recorded for these files" suite-lookup "$F"
+  conf 'del(.config.testReport)'
+  refuses "none is recorded for these files" suite-lookup "$F"
+  # A hand-edited record that names another report is not these files' result.
+  conf '.config.testReport = "build/r"'
+  jq '.report = ["build/other"]' ".delivery-kit/suite-results/$first.json" > "$BATS_TEST_TMPDIR/r.json"
+  cp "$BATS_TEST_TMPDIR/r.json" ".delivery-kit/suite-results/$first.json"
+  refuses "records other files, another command" suite-lookup "$F"
+}
+
+@test "a report the run did not write is red, whatever it says" {
+  report_repo
+  REPORT=(junit a.xml '<testcase name="a"/>')
+  # Old, and green in itself: the command wrote none this time.
+  junit a.xml '<testcase name="a"/>'
+  touch -t "$OLD" build/r/a.xml
+  REPORT=(:)
+  ran 0
+  [ "$V" = red ]
+  [[ "$(cat "$ERR")" == *"the command exited 0, and its result cannot be cited: the report 'build/r/a.xml' is not newer than the start of this run"* ]] || { cat "$ERR"; false; }
+  # One new report does not speak for an old one beside it.
+  REPORT=(junit b.xml '<testcase name="b"/>')
+  ran 0
+  [ "$V" = red ]
+  # A folder that is not there, and a file that is not there.
+  rm -r build
+  REPORT=(:)
+  ran 0
+  [[ "$V" = red && "$(cat "$ERR")" == *"the folder 'build/r' holds no .xml file"* ]] || { cat "$ERR"; false; }
+  conf '.config.testReport = ["build/r/a.xml", "build/r/gone.xml"]'
+  REPORT=(junit a.xml '<testcase name="a"/>')
+  ran 0
+  [[ "$V" = red && "$(cat "$ERR")" == *"the report 'build/r/gone.xml' is not there"* ]] || { cat "$ERR"; false; }
+  refuses "the report 'build/r/gone.xml' is not there" suite-lookup "$F"
+}
+
+@test "one start serves one record, and no mark stays behind" {
+  report_repo
+  REPORT=(junit a.xml '<testcase name="a"/>')
+  ran 0
+  for f in ".delivery-kit/runs/$F"/suite-*; do [ ! -e "$f" ] || { echo "left: $f"; false; }; done
+  [ "$V" = green ]
+  refuses "nothing recorded — no start is marked for this key" suite-record "$F" "$K" "$TAP" 0
+}
+
+@test "a key that is refused, or taken again, leaves no older start behind" {
+  report_repo
+  junit a.xml '<testcase name="a"/>'
+  touch -t "$OLD" build/r/a.xml
+  key
+  touch -t 209901010000 build/r/a.xml
+  refuses "no suite key: the report 'build/r/a.xml' has a date in the future" suite-key "$F"
+  # A report that is not there yet hides none that comes after it.
+  conf '.config.testReport = ["build/none", "build/gone.xml", "build/r/a.xml"]'
+  refuses "no suite key: the report 'build/r/a.xml' has a date in the future" suite-key "$F"
+  conf '.config.testReport = "build/r"'
+  # The key that was refused left no start behind.
+  touch -t "$START" build/r/a.xml
+  refuses "no start is marked" suite-record "$F" "$K" "$TAP" 0
+  # Nor does a key that is refused for any other reason.
+  key
+  conf '.config.suiteReuse = "off"'
+  refuses "no suite key" suite-key "$F"
+  conf 'del(.config.suiteReuse)'
+  refuses "no start is marked" suite-record "$F" "$K" "$TAP" 0
+  # Nor does one for which no report is named.
+  key
+  conf 'del(.config.testReport)'
+  runs suite-key "$F"
+  conf '.config.testReport = "build/r"'
+  refuses "no start is marked" suite-record "$F" "$K" "$TAP" 0
+  # A key of other files marks another start.
+  key
+  printf 'x\n' >> README.md
+  local before="$K"
+  key
+  git checkout -q README.md
+  refuses "no start is marked" suite-record "$F" "$before" "$TAP" 0
+}
+
+@test "the pipeline leaves every report as it is" {
+  report_repo
+  junit a.xml '<testcase name="a"/>'
+  touch -t "$OLD" build/r/a.xml
+  cp -p build/r/a.xml "$BATS_TEST_TMPDIR/copy.xml"
+  REPORT=(:)
+  ran 0
+  cmp build/r/a.xml "$BATS_TEST_TMPDIR/copy.xml"
+  [ ! build/r/a.xml -nt "$BATS_TEST_TMPDIR/copy.xml" ] && [ ! build/r/a.xml -ot "$BATS_TEST_TMPDIR/copy.xml" ]
+}
+
+@test "a testReport that could never be kept gives no key, and says what to do" {
+  report_repo
+  local form
+  for form in '"/tmp/r.xml"' '"../r.xml"' '"a/../../r.xml"' '"C:/r.xml"' '"a\\b.xml"' '"."' '["build/r", "/etc"]'; do
+    conf ".config.testReport = $form"
+    refuses "is relative to the repository's top level and stays inside it" suite-key "$F"
+  done
+  for form in '""' '[]' '7' '{}' '[7]' '"a\nb"' 'true'; do
+    conf ".config.testReport = $form"
+    refuses "config.testReport in $SF is neither a path nor a list of paths" suite-key "$F"
+  done
+  refuses "is relative to the repository's top level" report-check $'build/a\nb.xml'
+}
+
+@test "a report git does not ignore, or one a link leads out of the repository, gives no key" {
+  report_repo
+  # Of a folder the reports in it are asked. With none there yet, a pattern
+  # git ignores them by cannot be known, and the record says it.
+  conf '.config.testReport = "out/r"'
+  key
+  mkdir -p out/r
+  printf '<testsuite><testcase name="a"/></testsuite>\n' > out/r/TEST-a.xml
+  refuses "nothing recorded — no suite key now: git does not ignore the report 'out/r'" suite-record "$F" "$K" "$TAP" 0
+  refuses "git does not ignore the report 'out/r'" suite-key "$F"
+  rm -r out
+  conf '.config.testReport = ["build/r", "out.xml"]'
+  refuses "git does not ignore the report 'out.xml'" suite-key "$F"
+  # A folder that leads out of the tree.
+  mkdir -p "$BATS_TEST_TMPDIR/away" build
+  if ln -s "$BATS_TEST_TMPDIR/away" build/link 2>/dev/null && [ -L build/link ]; then
+    conf '.config.testReport = "build/link"'
+    refuses "the report 'build/link' leads out of the repository" suite-key "$F"
+    # A folder that was a plain one when the run began, and no command of ours
+    # reads a file a link points to.
+    printf '<testsuite><testcase name="a"/></testsuite>\n' > "$BATS_TEST_TMPDIR/away/a.xml"
+    refuses "the report 'build/link' leads out of the repository" report-check build/link
+    ln -s "$BATS_TEST_TMPDIR/away/a.xml" build/a.xml
+    refuses "the report 'build/a.xml' is no plain file" report-check build/a.xml
+  fi
+  # Under .delivery-kit/ nothing need be ignored: the key leaves it out.
+  conf '.config.testReport = [".delivery-kit/junit", ".delivery-kit/j.xml"]'
+  key
+  mkdir .delivery-kit/junit
+  printf '<testsuite><testcase name="a"/></testsuite>\n' > .delivery-kit/junit/a.xml
+  key
+  # A report git tracks is one of the files.
+  mkdir -p build/r
+  printf '<testsuite><testcase name="a"/></testsuite>\n' > build/r/kept.xml
+  git add -f build/r/kept.xml
+  git commit -q -m kept
+  conf '.config.testReport = "build/r"'
+  refuses "git tracks a file of the report 'build/r'" suite-key "$F"
+}
+
+@test "a folder that git tracks for another file, and whose reports it ignores by name, serves" {
+  report_repo
+  mkdir -p reports/old
+  : > reports/.gitkeep
+  printf 'x\n' > reports/old/kept.xml
+  printf 'reports/TEST-*.xml\n' >> .gitignore
+  git add .gitignore reports/.gitkeep
+  git add -f reports/old/kept.xml
+  git commit -q -m reports
+  conf '.config.testReport = "reports"'
+  mine() { printf '<testsuite><testcase name="a"/></testsuite>\n' > reports/TEST-a.xml; }
+  REPORT=(mine)
+  ran 0
+  [ "$V" = green ] || { echo "$V: $(cat "$ERR")"; false; }
+  runs suite-lookup "$F"
+  # One git does not ignore, with a name git puts in quotes.
+  printf 'x\n' > 'reports/a"b.xml' 2> /dev/null || return 0
+  [ -f 'reports/a"b.xml' ] || return 0
+  refuses "git does not ignore the report 'reports'" suite-key "$F"
+}
+
+@test "a red result names the failed tests of its report, and is kept whatever it counts" {
+  report_repo
+  REPORT=(junit a.xml '<testcase name="a"/>' '<testcase classname="x.test.js" name="g &gt; b &amp;lt; &quot;"><failure/></testcase>' '<testcase name="c"><error/></testcase>')
+  ran 1
+  [ "$V" = red ]
+  [ "$(cat "$ERR")" = "progress.sh: this result is red: the command exited 1, and its result says: 2 failed
+failed tests:
+x.test.js > g > b &lt; \"
+c" ] || { cat "$ERR"; false; }
+  [ "$(jq -c '[.plan, .ok, .notOk]' ".delivery-kit/suite-results/$K.json" | tr -d '\r')" = '[3,1,2]' ]
+  # More failures than tests: the suite itself did not start.
+  REPORT=(junit a.xml '<testcase name="a"/><error/><error/>')
+  ran 1
+  [ "$V" = red ] || { echo "$V: $(cat "$ERR")"; false; }
+  [ "$(jq -c '[.plan, .ok, .notOk]' ".delivery-kit/suite-results/$K.json" | tr -d '\r')" = '[1,1,2]' ]
+  # A name with a line break or a colour in it stays one plain line, and a long list ends.
+  many() {
+    mkdir -p build/r
+    { printf '<testsuite><testcase name="a\nb\033[31m"><failure/></testcase>'
+      awk 'BEGIN { for (i = 2; i <= 203; i++) printf "<testcase name=\"t%d\"><failure/></testcase>", i }'
+      printf '</testsuite>\n'; } > build/r/a.xml
+  }
+  REPORT=(many)
+  ran 1
+  [ "$(sed -n 3p "$ERR")" = "a b [31m" ] || { sed -n 1,4p "$ERR"; false; }
+  [ "$(tail -n 1 "$ERR")" = "and 3 more" ] || { tail -n 2 "$ERR"; false; }
+  [ "$(wc -l < "$ERR" | tr -d ' ')" = 203 ]
+  # What git says of the files does not take the names away: the next run
+  # writes over the report.
+  REPORT=(junit a.xml '<testcase name="still here"><failure/></testcase>')
+  key
+  touch -t "$START" ".delivery-kit/runs/$F/suite-start"
+  "${REPORT[@]}"
+  printf 'x\n' > left-behind
+  refuses "nothing recorded — what the key covers" suite-record "$F" "$K" "$TAP" 1
+  [ "$(tail -n 2 "$ERR")" = "failed tests:
+still here" ] || { cat "$ERR"; false; }
+  rm left-behind
+  # That was the one record of that start: the report is of other files.
+  refuses "nothing recorded — no start is marked for this key" suite-record "$F" "$K" "$TAP" 0
+  [ "$(wc -l < "$ERR" | tr -d ' ')" = 1 ]
+  # A long name is cut, and never inside a letter.
+  long() { mkdir -p build/r; printf '<testsuite><testcase name="%0298d\303\251\303\251"><failure/></testcase></testsuite>\n' 0 > build/r/a.xml; }
+  REPORT=(long)
+  ran 1
+  [ "$(sed -n 3p "$ERR")" = "$(printf '%0298d [cut, 302 bytes]' 0)" ] || { sed -n 3p "$ERR"; false; }
+}
+
+@test "with no key, a run still names its failed tests, and never those of an older report" {
+  report_repo
+  conf '.config.suiteReuse = "off"'
+  junit a.xml '<testcase name="of yesterday"><failure/></testcase>'
+  touch -t "$OLD" build/r/a.xml
+  refuses "no suite key: config.suiteReuse is off" suite-key "$F"
+  touch -t "$START" ".delivery-kit/runs/$F/suite-start"
+  # The command stopped before it wrote its report. What is known is said.
+  refuses "nothing recorded — no suite key now: config.suiteReuse is off" suite-record "$F" - "$TAP" 1
+  [ "$(sed -n '2,$p' "$ERR")" = "progress.sh: the command exited 1, and its report says: the report 'build/r/a.xml' is not newer than the start of this run, so it may be an older one" ] || { cat "$ERR"; false; }
+  # A start serves one record here too.
+  junit a.xml '<testcase name="of today"><failure/></testcase>'
+  refuses "nothing recorded" suite-record "$F" - "$TAP" 1
+  [ "$(wc -l < "$ERR" | tr -d ' ')" = 1 ] || { cat "$ERR"; false; }
+  refuses "no suite key" suite-key "$F"
+  refuses "nothing recorded" suite-record "$F" '' "$TAP" 1
+  [ "$(wc -l < "$ERR" | tr -d ' ')" = 1 ] || { cat "$ERR"; false; }
+  touch -t "$START" ".delivery-kit/runs/$F/suite-start"
+  refuses "nothing recorded" suite-record "$F" - "$TAP" 1
+  [ "$(sed -n '2,$p' "$ERR")" = "progress.sh: the command exited 1, and its report says: 1 failed
+failed tests:
+of today" ] || { cat "$ERR"; false; }
+  # No mark stays behind, by this name or another.
+  for f in ".delivery-kit/runs/$F"/suite-*; do [ ! -e "$f" ] || { echo "left: $f"; false; }; done
+  # A report of the future reads as new for ever.
+  touch -t 209901010000 build/r/a.xml
+  refuses "has a date in the future" suite-key "$F"
+  refuses "nothing recorded" suite-record "$F" - "$TAP" 1
+  [ "$(sed -n '2,$p' "$ERR")" = "progress.sh: the command exited 1, and its report says: the report 'build/r/a.xml' had a date in the future when the run began, so it may be an older one: delete it" ] || { cat "$ERR"; false; }
+  # A key that can be had by now is not the key of that run.
+  junit a.xml '<testcase name="a"/>'
+  touch -t "$OLD" build/r/a.xml
+  refuses "no suite key" suite-key "$F"
+  touch -t "$START" ".delivery-kit/runs/$F/suite-start"
+  junit a.xml '<testcase name="a"/>'
+  conf '.config.suiteReuse = "commit"'
+  refuses "nothing recorded — there was no suite key when the run began" suite-record "$F" - "$TAP" 0
+  [ "$(sed -n '2,$p' "$ERR")" = "progress.sh: the command exited 0, and its report names no failed test" ] || { cat "$ERR"; false; }
+  [ ! -d .delivery-kit/suite-results ]
+  # Nor is a TAP result kept without one.
+  conf 'del(.config.testReport)'
+  refuses "nothing recorded — there was no suite key when the run began" suite-record "$F" - "$TAP" 0
+}
+
+@test "a report from the future is passed over, and hides no other one" {
+  report_repo
+  junit .h.xml '<testcase name="hidden"><failure/></testcase>'
+  junit a.xml '<testcase name="old"><failure/></testcase>'
+  touch -t 209901010000 build/r/.h.xml build/r/a.xml
+  # One of them is named by its own path too.
+  conf '.config.testReport = ["build/r/a.xml", "build/r"]'
+  refuses "has a date in the future, so an old report could read as a new one: delete it" suite-key "$F"
+  touch -t "$START" ".delivery-kit/runs/$F/suite-start"
+  junit b.xml '<testcase name="of today"><failure/></testcase>'
+  # The command may have written this one itself. Nothing shows it.
+  junit a.xml '<testcase name="old"><failure/></testcase>'
+  refuses "nothing recorded" suite-record "$F" - "$TAP" 1
+  [ "$(sed -n '2,$p' "$ERR")" = "progress.sh: the command exited 1, and its report says: 1 failed, and the report 'build/r/a.xml' had a date in the future when the run began, so it may be an older one: delete it
+failed tests:
+of today" ] || { cat "$ERR"; false; }
+}
+
+@test "a start serves only the command and the reports it was made with" {
+  report_repo
+  local mark=".delivery-kit/runs/$F/suite-start" e
+  REPORT=(junit a.xml '<testcase name="a"/>')
+  conf '.config.suiteReuse = "off" | .config.testReport = "build/r/a.xml"'
+  for e in '.config.testReport = "build/r/b.xml"' '.config.testCommand = "another"'; do
+    refuses "no suite key" suite-key "$F"
+    touch -t "$START" "$mark"
+    cp "$SF" "$BATS_TEST_TMPDIR/keep.json"
+    conf "$e"
+    junit a.xml '<testcase name="of a"><failure/></testcase>'
+    junit b.xml '<testcase name="of b"><failure/></testcase>'
+    refuses "nothing recorded — config.testCommand or config.testReport is not what it was when the run began, so no report is read" suite-record "$F" - "$TAP" 1
+    [ "$(wc -l < "$ERR" | tr -d ' ')" = 1 ] || { cat "$ERR"; false; }
+    cp "$BATS_TEST_TMPDIR/keep.json" "$SF"
+    # That call used it up.
+    refuses "nothing recorded" suite-record "$F" - "$TAP" 1
+    [[ "$(cat "$ERR")" != *"of a"* ]] || { cat "$ERR"; false; }
+  done
+  # The command and the list of reports are two things: a line of the one is
+  # not a line of the other.
+  conf '.config.testCommand = "npm test\nbuild/x.xml"'
+  refuses "no suite key" suite-key "$F"
+  touch -t "$START" "$mark"
+  junit a.xml '<testcase name="of a"><failure/></testcase>'
+  conf '.config.testCommand = "npm test" | .config.testReport = ["build/x.xml", "build/r/a.xml"]'
+  refuses "is not what it was when the run began" suite-record "$F" - "$TAP" 1
+}
+
+@test "a call that refuses uses up the start of its run" {
+  report_repo
+  local mark=".delivery-kit/runs/$F/suite-start"
+  # One with no output file, one with no exit code, and one that finds the
+  # files changed.
+  key; touch -t "$START" "$mark"; junit a.xml '<testcase name="a"/>'
+  refuses "the TAP file does not exist" suite-record "$F" "$K" "$TAP.gone" 0
+  refuses "no start is marked" suite-record "$F" "$K" "$TAP" 0
+  key; touch -t "$START" "$mark"; junit a.xml '<testcase name="a"/>'
+  refuses "is not a number" suite-record "$F" "$K" "$TAP" x
+  refuses "no start is marked" suite-record "$F" "$K" "$TAP" 0
+  key; touch -t "$START" "$mark"; junit a.xml '<testcase name="a"/>'
+  printf 'x\n' >> README.md
+  refuses "is not what it was when the key was taken" suite-record "$F" "$K" "$TAP" 0
+  git checkout -q README.md
+  refuses "no start is marked" suite-record "$F" "$K" "$TAP" 0
+  [ ! -d .delivery-kit/suite-results ]
+}
+
+@test "a mark that was not written to its end starts nothing, wherever it was cut" {
+  report_repo
+  local e all mark=".delivery-kit/runs/$F/suite-start"
+  junit a.xml '<testcase name="of a"><failure/></testcase>'
+  touch -t 209901010000 build/r/a.xml
+  refuses "has a date in the future" suite-key "$F"
+  cp "$mark" "$BATS_TEST_TMPDIR/mark"
+  [ "$(sed -n '1p;3,$p' "$mark")" = "-
+build/r/a.xml
+end" ] || { cat "$mark"; false; }
+  junit a.xml '<testcase name="of a"><failure/></testcase>'
+  all="$(wc -c < "$BATS_TEST_TMPDIR/mark" | tr -d ' ')"
+  # In the last line, before it, in the path, around the id, and at the start.
+  for e in $((all - 1)) $((all - 4)) $((all - 5)) $((all - 9)) $((all - 18)) $((all - 19)) 2 0; do
+    head -c "$e" "$BATS_TEST_TMPDIR/mark" > "$mark"
+    touch -t "$START" "$mark"
+    refuses "nothing recorded" suite-record "$F" - "$TAP" 1
+    [ "$(wc -l < "$ERR" | tr -d ' ')" = 1 ] || { echo "cut at $e"; cat "$ERR"; false; }
+  done
+}
+
+@test "a report folder that became a link out of the repository is not read" {
+  report_repo
+  key
+  touch -t "$START" ".delivery-kit/runs/$F/suite-start"
+  mkdir "$BATS_TEST_TMPDIR/away" build
+  printf '<testsuite><testcase name="away"><failure/></testcase></testsuite>\n' > "$BATS_TEST_TMPDIR/away/a.xml"
+  # Where the system makes no links there is nothing to follow.
+  ln -s "$BATS_TEST_TMPDIR/away" build/r 2>/dev/null || true
+  if [ -L build/r ]; then
+    conf '.current_phase = "F.5"'
+    refuses "the report 'build/r' leads out of the repository" suite-record "$F" "$K" "$TAP" 1
+    [[ "$(cat "$ERR")" != *"failed tests"* && "$(cat "$ERR")" != *"reports kept"* ]] || { cat "$ERR"; false; }
+  fi
+}
+
+# kept_in — the file the last suite-record says it kept the reports in.
+kept_in() { sed -n 's/^reports kept: //p' "$ERR"; }
+@test "at F.5 the reports of a run that is not green are kept whole, each time in a new file" {
+  report_repo
+  local i many='' first kept
+  conf '.current_phase = "F.5"'
+  for ((i = 1; i <= 201; i++)); do many="$many<testcase name=\"t$i\"><failure message=\"m$i\"/></testcase>"; done
+  # A text that looks like the line that names a report, and no last line end.
+  both() {
+    junit a.xml "$many"
+    printf '<testsuite errors="1"><testcase name="z"><failure>\n== build/r/a.xml\n== end\n</failure></testcase></testsuite>' > build/r/b.xml
+  }
+  REPORT=(both)
+  ran 1
+  first="$(kept_in)"
+  [[ "$first" == ".delivery-kit/runs/$F/baseline-report."* ]] || { cat "$ERR"; false; }
+  [ "$(grep -v '^| ' "$first")" = "== build/r/a.xml
+== build/r/b.xml
+== end" ] || { cat "$first"; false; }
+  { sed 's/^/| /' build/r/a.xml; sed 's/^/| /' build/r/b.xml; printf '\n'; } > "$BATS_TEST_TMPDIR/want"
+  grep '^| ' "$first" | cmp - "$BATS_TEST_TMPDIR/want"
+  cp "$first" "$BATS_TEST_TMPDIR/first"
+  # Again, now with no key: the file an older baseline names stays as it was.
+  REPORT=(junit b.xml '<testcase name="z"/>')
+  conf '.config.suiteReuse = "off"'
+  refuses "no suite key" suite-key "$F"
+  touch -t "$START" ".delivery-kit/runs/$F/suite-start"
+  junit a.xml '<testcase name="a"/>'; junit b.xml '<testcase name="b"><error/></testcase>'
+  refuses "nothing recorded" suite-record "$F" - "$TAP" 1
+  kept="$(kept_in)"
+  [[ -n "$kept" && "$kept" != "$first" ]] || { cat "$ERR"; false; }
+  cmp "$first" "$BATS_TEST_TMPDIR/first"
+  conf 'del(.config.suiteReuse)'
+  # A command that failed though its report names no failed test.
+  REPORT=(junit b.xml '<testcase name="z"/>')
+  junit a.xml '<testcase name="a"/>'
+  key; touch -t "$START" ".delivery-kit/runs/$F/suite-start"
+  junit a.xml '<testcase name="a"/>'; junit b.xml '<testcase name="b"/>'
+  runs suite-record "$F" "$K" "$TAP" 1
+  [ -n "$(kept_in)" ] || { cat "$ERR"; false; }
+}
+
+@test "no report is kept of a green run, of another phase, and where none is of this run" {
+  report_repo
+  conf '.current_phase = "F.5"'
+  key; touch -t "$START" ".delivery-kit/runs/$F/suite-start"
+  junit a.xml '<testcase name="a"/>'; junit b.xml '<testcase name="b"/>'
+  runs suite-record "$F" "$K" "$TAP" 0
+  [ "$(cat "$OUT")" = green ]
+  [ -z "$(kept_in)" ] || { cat "$ERR"; false; }
+  conf '.config.suiteReuse = "off"'
+  refuses "no suite key" suite-key "$F"
+  touch -t "$START" ".delivery-kit/runs/$F/suite-start"
+  junit a.xml '<testcase name="a"/>'; junit b.xml '<testcase name="b"/>'
+  refuses "nothing recorded" suite-record "$F" - "$TAP" 0
+  [[ "$(cat "$ERR")" == *"names no failed test" ]] || { cat "$ERR"; false; }
+  conf 'del(.config.suiteReuse)'
+  key; touch -t "$OLD" build/r/a.xml build/r/b.xml
+  runs suite-record "$F" "$K" "$TAP" 1
+  [[ -z "$(kept_in)" && "$(cat "$ERR")" != *"could not be kept"* ]] || { cat "$ERR"; false; }
+  conf '.current_phase = "J"'
+  key; touch -t "$START" ".delivery-kit/runs/$F/suite-start"
+  junit a.xml '<testcase name="a"><failure/></testcase>'
+  runs suite-record "$F" "$K" "$TAP" 1
+  [ -z "$(kept_in)" ] || { cat "$ERR"; false; }
+  for i in ".delivery-kit/runs/$F"/baseline-report.*; do [ ! -e "$i" ] || { echo "left: $i"; false; }; done
+}
+
+@test "reports that cannot be kept are not said to be, and no half of them stays" {
+  report_repo
+  conf '.current_phase = "F.5"'
+  mktemp() { case "$*" in *baseline-report*) return 1 ;; esac; command mktemp "$@"; }
+  export -f mktemp
+  REPORT=(junit a.xml '<testcase name="a"><failure/></testcase>')
+  ran 1
+  [[ -z "$(kept_in)" && "$(cat "$ERR")" == *"the reports of this run could not be kept"* ]] || { cat "$ERR"; false; }
+  unset -f mktemp
+  awk() { case "$*" in *'print "== " f'*) echo half; return 1 ;; esac; command awk "$@"; }
+  export -f awk
+  ran 1
+  [[ -z "$(kept_in)" && "$(cat "$ERR")" == *"the reports of this run could not be kept"* ]] || { cat "$ERR"; false; }
+  # A report that goes away before it is copied.
+  awk() { case "$*" in *'print "== " f'*) rm -f build/r/a.xml ;; esac; command awk "$@"; }
+  ran 1
+  [[ -z "$(kept_in)" && "$(cat "$ERR")" == *"the reports of this run could not be kept"* ]] || { cat "$ERR"; false; }
+  for i in ".delivery-kit/runs/$F"/baseline-report.*; do [ ! -e "$i" ] || { echo "left: $i"; false; }; done
+}
+
+@test "a name of a failed test cannot disguise the line it stands on, in any language" {
+  report_repo
+  # Each character of the list, by itself: the reader writes the list as bytes.
+  local want
+  bad() {
+    mkdir -p build/r
+    { printf '<testsuite>'
+      ( . "$BATS_TEST_DIRNAME/../scripts/hidden-chars.sh"
+        jq -j -n "([range(128; 55296), range(57344; 65536), range(113824; 113829), range(119154; 119164)] | .[] | [.] | implode | select(test(\"$HIDDEN_CHARS\"))),
+          ([917504, 917505, 921599] | .[] | [.] | implode)
+          | \"<testcase name=\\\"x\" + . + \"y\\\"><failure/></testcase>\"" )
+      printf '<testcase name="اختبار أول"><failure/></testcase><testcase name="テスト é 🙂"><failure/></testcase><testcase name="\351t\351"><failure/></testcase>'
+      # Bytes that look like UTF-8 and are none: half a pair, too long, past the end.
+      printf '<testcase name="\355\240\200"><failure/></testcase><testcase name="\340\200\200"><failure/></testcase><testcase name="\360\200\200\200"><failure/></testcase><testcase name="\364\220\200\200"><failure/></testcase></testsuite>\n'; } > build/r/a.xml
+  }
+  REPORT=(bad)
+  ran 1
+  want="$(sed -n '3,$p' "$ERR" | sort | uniq -c | sed 's/^ *//' | sort)"
+  [ "$(grep -c '^x?y$' "$ERR")" -ge 100 ] || { echo "$want"; false; }
+  [ "$(grep -v '^x?y$' "$ERR" | tail -n 7)" = "اختبار أول
+テスト é 🙂
+?t?
+???
+???
+????
+????" ] || { echo "$want"; false; }
+  [ "$(wc -l < "$ERR" | tr -d ' ')" -eq "$(($(grep -c '^x?y$' "$ERR") + 9))" ] || { echo "$want"; false; }
+}
+
+@test "a red result says why, apart from the exit code, and the lookup says it again" {
+  repo
+  tap 'PASS all 12 tests'
+  record 0
+  [ "$V" = red ]
+  [ "$(cat "$ERR")" = "progress.sh: this result is red: the command exited 0, and its result cannot be cited: there is no plan line, 1..N, so nothing shows that the run came to its end" ] || { cat "$ERR"; false; }
+  refuses "a red result is never reused: run the suite — the command exited 0, and its result cannot be cited: there is no plan line" suite-lookup "$F"
+  tap '1..1' 'not ok 1 a'
+  record 1
+  [ "$(cat "$ERR")" = "progress.sh: this result is red: the command exited 1, and its result says: 1 not ok" ] || { cat "$ERR"; false; }
+  tap '1..1' 'ok 1 a'
+  record 9
+  [ "$(cat "$ERR")" = "progress.sh: this result is red: the command exited 9, and its result names no failed test" ] || { cat "$ERR"; false; }
+  # A reason edited by hand prints no control character.
+  jq '.why = "a\u001b[31mb\nc"' ".delivery-kit/suite-results/$K.json" > "$BATS_TEST_TMPDIR/r.json"
+  cp "$BATS_TEST_TMPDIR/r.json" ".delivery-kit/suite-results/$K.json"
+  refuses "run the suite — a?[31mb?c" suite-lookup "$F"
+}
+
+# --- skips --------------------------------------------------------------------
+
+@test "suiteReuseSkips lets N, and N alone, cite J's result with skips" {
+  repo
+  conf '.current_phase = "J"'
+  verdict_is red 0 '1..3' 'ok 1 a' 'ok 2 b # SKIP no display' 'ok 3 c'
+  # Off, which is the default, it is named where a skip is all that is wrong.
+  [[ "$(cat "$ERR")" == *"config.suiteReuseSkips"* ]] || { cat "$ERR"; false; }
+  conf '.current_phase = "N"'
+  refuses "config.suiteReuseSkips" suite-lookup "$F"
+  conf '.config.suiteReuseSkips = true'
+  runs suite-lookup "$F"
+  [[ "$(sed -n 2p "$OUT")" == '1..3, 3 ok (1 skipped), 0 not ok, exit 0 — recorded '* ]] || { cat "$OUT"; false; }
+  [[ "$(sed -n 2p "$OUT")" == *'— 1 skipped, and cited by config.suiteReuseSkips' ]] || { cat "$OUT"; false; }
+  # The record itself stays red.
+  [ "$(jq -r .verdict ".delivery-kit/suite-results/$K.json" | tr -d '\r')" = red ]
+  refuses "never reused" suite-lookup "$F" --base
+  local p
+  for p in F.5 J M N.5; do
+    conf ".current_phase = \"$p\""
+    refuses "never reused" suite-lookup "$F"
+  done
+  conf '.current_phase = "N"'
+  # Not a truth value: as when it is off.
+  conf '.config.suiteReuseSkips = "yes"'
+  refuses "never reused" suite-lookup "$F"
+  # Another run's J.
+  state 002-next
+  jq '.current_phase = "N" | .config.suiteReuseSkips = true' .delivery-kit/runs/002-next/progress.json > "$BATS_TEST_TMPDIR/t.json"
+  mv "$BATS_TEST_TMPDIR/t.json" .delivery-kit/runs/002-next/progress.json
+  refuses "never reused" suite-lookup 002-next
+}
+
+# not_cited <rc> <TAP line>... — such a result of J is not cited at N.
+not_cited() {
+  local rc="$1"; shift
+  # Off while it is recorded: the hint names the setting only then.
+  conf '.current_phase = "J" | .config.suiteReuseSkips = false'
+  verdict_is red "$rc" "$@" || return 1
+  [[ "$(cat "$ERR")" != *"suiteReuseSkips"* ]] || { echo "the setting is named where it cannot help: $(cat "$ERR")"; return 1; }
+  conf '.current_phase = "N" | .config.suiteReuseSkips = true'
+  refuses "never reused" suite-lookup "$F"
+}
+@test "suiteReuseSkips cites no failed command, no TODO and no run of skips alone" {
+  repo
+  not_cited 1 '1..2' 'ok 1 a' 'ok 2 b # SKIP'
+  not_cited 0 '1..2' 'ok 1 a # SKIP' 'ok 2 b # SKIP'
+  not_cited 0 '1..3' 'ok 1 a' 'ok 2 b # SKIP' 'ok 3 c # TODO'
+}
+
+@test "suiteReuseSkips cites no other fault, and no result of N" {
+  repo
+  not_cited 0 '1..3' 'ok 1 a' 'ok 2 b # SKIP' 'not ok 3 c'
+  not_cited 0 '1..2' 'ok 1 a' 'ok 2 b # SKIP' 'noise'
+  not_cited 0 '1..3' 'ok 1 a' 'ok 2 b # SKIP'
+  not_cited 0 '1..2' 'ok 1 a' 'ok 2 b # SKIP' '  ---' '  cut: here'
+  # A result of N itself.
+  conf '.current_phase = "N"'
+  verdict_is red 0 '1..2' 'ok 1 a' 'ok 2 b # SKIP'
+  refuses "never reused" suite-lookup "$F"
+}
+
+# edited <edit>... — no such edit of J's record of skips is cited at N.
+edited() {
+  local rec e
+  conf '.current_phase = "J" | .config.suiteReuseSkips = true'
+  verdict_is red 0 '1..2' 'ok 1 a' 'ok 2 b # SKIP' || return 1
+  conf '.current_phase = "N"'
+  runs suite-lookup "$F" || return 1
+  rec=".delivery-kit/suite-results/$K.json"
+  cp "$rec" "$BATS_TEST_TMPDIR/keep.json"
+  for e in "$@"; do
+    jq "$e" "$BATS_TEST_TMPDIR/keep.json" > "$rec"
+    refuses "never reused" suite-lookup "$F" || { echo "for: $e"; return 1; }
+  done
+}
+@test "suiteReuseSkips cites no result of J whose counts were edited by hand" {
+  repo
+  edited '.notOk = 1' '.rc = 1' '.todo = 1' '.skipped = 2' '.skipped = 0' '.ok = 1' '.nonTap = 1' '.onlySkips = false' '.skipped = "1"'
+}
+
+@test "suiteReuseSkips cites no result of J whose reason was edited by hand" {
+  repo
+  edited '.why = ""' '.why |= sub("1 skipped"; "1 failed")' '.why |= sub("exited 0"; "exited 1")' '.why |= sub("1 skipped"; "2 skipped")' '.phase = "N"'
+}
+
+@test "suiteReuseSkips cites no result of J whose run was edited by hand" {
+  repo
+  edited '.feature = ""' 'del(.feature)' '.run = ""' 'del(.run)' '.run = "2020-01-01T00:00:00Z"'
+  # A record with no name is not the one asked for when no name is asked for.
+  jq '.feature = ""' "$BATS_TEST_TMPDIR/keep.json" > ".delivery-kit/suite-results/$K.json"
+  conf '.config.suiteReuseSkips = false'
+  refuses "never reused" suite-lookup "$F"
+}
+
+@test "a green record that says why it is not green is not cited" {
+  repo
+  verdict_is green 0 '1..1' 'ok 1 a'
+  local e rec=".delivery-kit/suite-results/$K.json"
+  cp "$rec" "$BATS_TEST_TMPDIR/keep.json"
+  for e in '.onlySkips = true' '.why = "x"' 'del(.onlySkips)' 'del(.why)'; do
+    jq "$e" "$BATS_TEST_TMPDIR/keep.json" > "$rec"
+    refuses "is red" suite-lookup "$F"
+  done
+}
+
+@test "suiteReuseSkips takes a run of the same name that began at another time for another run" {
+  repo
+  conf '.current_phase = "J" | .config.suiteReuseSkips = true'
+  verdict_is red 0 '1..2' 'ok 1 a' 'ok 2 b # SKIP'
+  conf '.current_phase = "N"'
+  # A run that is taken up again is the same run.
+  runs init "$F"
+  runs suite-lookup "$F"
+  # A state file older than the timing names no run, on either side.
+  cp "$SF" "$BATS_TEST_TMPDIR/keep.json"
+  conf 'del(.timing.started)'
+  refuses "never reused" suite-lookup "$F"
+  jq '.run = ""' ".delivery-kit/suite-results/$K.json" > "$BATS_TEST_TMPDIR/r.json"
+  cp ".delivery-kit/suite-results/$K.json" "$BATS_TEST_TMPDIR/keep-r.json"
+  cp "$BATS_TEST_TMPDIR/r.json" ".delivery-kit/suite-results/$K.json"
+  refuses "never reused" suite-lookup "$F"
+  cp "$BATS_TEST_TMPDIR/keep-r.json" ".delivery-kit/suite-results/$K.json"
+  cp "$BATS_TEST_TMPDIR/keep.json" "$SF"
+  runs suite-lookup "$F"
+  conf '.timing.started = "2020-01-01T00:00:00Z"'
+  refuses "never reused" suite-lookup "$F"
+}
+
+@test "suiteReuseSkips reads the skips of a report as it reads those of TAP" {
+  report_repo
+  conf '.config.suiteReuseSkips = true | .current_phase = "J"'
+  REPORT=(junit a.xml '<testcase name="a"/>' '<testcase name="b"><skipped/></testcase>')
+  ran 0
+  [ "$V" = red ]
+  conf '.current_phase = "N"'
+  runs suite-lookup "$F"
+  [[ "$(sed -n 2p "$OUT")" == '1..2, 2 ok (1 skipped), '* ]] || { cat "$OUT"; false; }
+  # Skips alone are no result, and the setting is not named for them.
+  conf '.config.suiteReuseSkips = false | .current_phase = "J"'
+  REPORT=(junit a.xml '<testcase name="b"><skipped/></testcase>')
+  ran 0
+  [[ "$V" = red && "$(cat "$ERR")" != *suiteReuseSkips* ]] || { cat "$ERR"; false; }
+  # A report that is not there is a fault beside the skips.
+  conf '.config.testReport = ["build/r/a.xml", "build/r/gone.xml"]'
+  REPORT=(junit a.xml '<testcase name="a"/>' '<testcase name="b"><skipped/></testcase>')
+  ran 0
+  [ "$(jq -c '[.skipped, .onlySkips]' ".delivery-kit/suite-results/$K.json" | tr -d '\r')" = '[1,false]' ]
+}
+
+@test "a red record counts the tests of a group that failed, and not the group" {
+  repo
+  verdict_is red 1 'TAP version 13' 'not ok 1 - g {' '    ok 1 - a' '    not ok 2 - b' '    1..2' '}' '1..1'
+  [ "$(jq -c '[.plan, .ok]' ".delivery-kit/suite-results/$K.json" | tr -d '\r')" = '[2,1]' ] || { cat ".delivery-kit/suite-results/$K.json"; false; }
+}
+
+@test "--base passes over no red result of these exact files" {
+  # Before 1.15.0 the green result of the base files was cited over it.
+  repo
+  local spec=specs/001-demo
+  verdict_is green 0 '1..1' 'ok 1 a'
+  mkdir -p "$spec"
+  printf '# spec\n' > "$spec/spec.md"
+  conf ".artifacts.spec = \"$spec/spec.md\""
+  runs suite-lookup "$F" --base
+  verdict_is red 1 '1..1' 'not ok 1 a'
+  refuses "is red, and a red result is never reused" suite-lookup "$F" --base
+  # A record that says nothing of these files stands in no one's way.
+  printf 'broken\n' > ".delivery-kit/suite-results/$K.json"
+  runs suite-lookup "$F" --base
 }
