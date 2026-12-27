@@ -53,7 +53,9 @@ table or add markup to the body.
 Once the pull request is open, `progress.sh pull-request <feature>
 <address>` records it with the commit that was pushed, and after each
 later push `progress.sh pull-request <feature>` does. A refusal is said,
-and stops nothing.
+and stops nothing. Where it says that origin's branch holds another
+commit than the one here, the text of the pull request stays as it is until
+that is put right, as the guide is read from what is here.
 Whenever M or N pushes to the pull request, the guide table in its body
 is rebuilt as at L and swapped in, the rest of the body kept as it
 stands but for what the owner accepted at N, with `gh pr edit <number>
