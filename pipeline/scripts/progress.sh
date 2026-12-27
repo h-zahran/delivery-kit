@@ -54,6 +54,12 @@ die()  { printf 'progress.sh: %s\n' "$*" >&2; exit 1; }
 [ -r "$SCRIPT_DIR/names.sh" ] || die "names.sh is missing beside progress.sh"
 # shellcheck source-path=SCRIPTDIR source=names.sh
 . "$SCRIPT_DIR/names.sh"
+[ -r "$SCRIPT_DIR/phases.sh" ] || die "phases.sh is missing beside progress.sh"
+# Sourced by the folder this script was called by, which phases.sh prints.
+PHASES_SH="${BASH_SOURCE[0]%/*}/phases.sh"
+case "$PHASES_SH" in /*|[A-Za-z]:*) ;; *) PHASES_SH="$SCRIPT_DIR/phases.sh" ;; esac
+# shellcheck source-path=SCRIPTDIR source=phases.sh
+. "$PHASES_SH"
 
 # Every invocation removes what it made, on any exit: suite-key's scratch
 # file, the mark of a start it is writing or has taken, a text file's checked copy, with_trailers' message copy and its
@@ -64,7 +70,7 @@ die()  { printf 'progress.sh: %s\n' "$*" >&2; exit 1; }
 SK_SCRATCH='' SK_START='' TEXT_COPY='' TR_MSG='' TR_ERR='' SHOW_MSG='' STATE_VAL='' STATE_LOCK='' SOFT_EXIT=''
 # The card's (see card_write): its temporary file, whether this command
 # changed something the card reports, and the session a removed lock named.
-CARD_TMP='' CARD_DUE='' CARD_SESSION=''
+CARD_TMP='' CARD_DUE='' CARD_SESSION='' RULES_TEXT=''
 on_exit() {
   local rc=$?
   # Most commands made none of these, and a program started for nothing is
@@ -76,13 +82,13 @@ on_exit() {
   if [ "$SOFT_EXIT" = 1 ] && [ "$rc" -ne 0 ]; then warn "no question time is recorded, and the run goes on"; exit 0; fi
 }
 trap on_exit EXIT
-usage() { die "usage: progress.sh <init|branch-cut|read|validate|phase-start|phase-done|question|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|report-check|ask-later|pending|answer|pending-check|abandon|get|board> <feature> [args]"; }
+usage() { die "usage: progress.sh <init|branch-cut|read|validate|phase-start|phase-done|rules|question|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|report-check|ask-later|pending|answer|pending-check|abandon|get|board> <feature> [args]"; }
 
-# tap-check and report-check need no jq: they read with awk, and the
+# tap-check, report-check and rules need no jq: they read with awk, and the
 # repository's scripts/check-suite.sh calls the first, which needs only bash and
 # awk.
 case "${1:-}" in
-  tap-check|report-check) ;;
+  tap-check|report-check|rules) ;;
   *) command -v jq >/dev/null 2>&1 || die "jq is required and was not found on PATH" ;;
 esac
 
@@ -524,6 +530,8 @@ cmd_phase_start() {
   [ -n "$phase" ] || die "phase-start needs a phase"
   phase_known "$phase" || die "unknown phase '$phase' (legal:${PHASES% })"
   sf="$(cmd_validate "$feature")"
+  # Its rules first: a phase whose rules cannot be read is not started.
+  if ! word_in "$phase" "$RULES_FIRST"; then rules_read "$phase"; fi
   # Written at the START of the phase, so a crash still records which phase
   # to re-enter. Re-entering a completed phase is safe by design; this
   # write is an in-place update either way. Pre-flight is the exception: a
@@ -549,6 +557,8 @@ cmd_phase_start() {
   if [ "$phase" = DONE ]; then
     ( metrics_write "$feature" "$sf" ) > /dev/null || warn "the run file could not be made now; progress.sh metrics makes it"
   fi
+  [ -z "$RULES_TEXT" ] || printf '%s\n\n' "$RULES_TEXT"
+  rules_back "$phase"
 }
 
 cmd_phase_done() {
@@ -909,7 +919,7 @@ lock_holder_run() {
 # abandon and lock-release end that session's work. Those two take
 # --other-session, for when it is gone. A command on neither list is guarded,
 # so one added later is too.
-LOCK_FREE=" init lock-take read validate get board from-validate piece-next pending pending-check suite-key suite-record suite-lookup suite-base-run tap-check report-check metrics show-message "
+LOCK_FREE=" init lock-take read validate get board from-validate piece-next pending pending-check suite-key suite-record suite-lookup suite-base-run tap-check report-check rules metrics show-message "
 LOCK_OTHERS=" lock-release abandon guide commit-list suite-base "
 # last_word <feature> <command> [<phase>] — is this phase-done DONE on a
 # finished run? That run has let go of the lock, so the lock may be free, or
@@ -5194,6 +5204,8 @@ base_stop() {
 # feature name is checked. It makes no file, so the exit trap, whose rm is
 # one more tool than bash and awk, is dropped first.
 if [ "${1:-}" = tap-check ]; then trap - EXIT; shift; cmd_tap_check "$@"; exit 0; fi
+# The rules of a phase, before there is a run and after: no jq, no git, no file.
+if [ "${1:-}" = rules ]; then trap - EXIT; shift; cmd_rules "$@"; exit 0; fi
 if [ "${1:-}" = report-check ]; then trap - EXIT; shift; cmd_report_check "$@"; exit 0; fi
 cmd="${1:-}"
 [ "$cmd" != question ] || SOFT_EXIT=1

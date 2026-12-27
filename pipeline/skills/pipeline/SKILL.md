@@ -10,6 +10,36 @@ plan, tasks, implementation, review and release. Twenty phases, five
 human gates, one state file. You are the orchestrator; the shell scripts
 are your hands, and the state file is your memory.
 
+## The rules of a phase
+
+This page holds what binds every phase. The rules of one phase come from the
+script when you reach it, and they bind as this page does.
+
+1. Before anything else, run
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/progress.sh" rules preflight` and do
+   what it prints. Then `rules A B`: those act before they are recorded.
+2. From C on, `progress.sh phase-start <feature> <phase>` records the phase
+   and prints its rules. Read them to the end before you act.
+3. Before DONE, `progress.sh rules DONE`: DONE too acts before it is recorded.
+4. On a resume, after the conversation was shortened, or when you are not sure
+   what a phase asks, run `progress.sh rules <phase>` for the phase in
+   `current_phase` before your next act. Never go on from memory.
+
+Rules that cannot be read stop the run, as "When a phase fails" says. A rule
+that comes from another phase says so, and holds here too.
+
+## The twenty phases
+
+Start every phase with `progress.sh phase-start <feature> <phase>`; end
+it with `phase-done`. `current_phase` is written at the START so a crash
+still records which phase to re-enter. That instruction binds from the
+moment the state file exists: on a fresh run nothing can be recorded
+until the spec tool names the feature in B, so pre-flight and A run
+unrecorded, and B creates the state file (`progress.sh init`) as its
+first act after the naming. On a resume the state file already exists,
+and every phase records itself, pre-flight included, which leaves
+`current_phase` as it was, but for DONE.
+
 ## Ground rules
 
 - **You never self-invoke.** The /pipeline command is the only entry.
@@ -73,40 +103,36 @@ are your hands, and the state file is your memory.
   own. The install itself is the human's to run, as with the spec-tool
   commands at pre-flight.
 
-## Flags
+## The rules that never bend
 
-| Flag | Effect |
+These hold in every phase and on every path: under `--auto`, on a
+resume, in a failure.
+
+| Never | Because |
 |---|---|
-| `--config <path>` | Merge a JSON file over the resolved configuration. Beats both config files. |
-| `--dry-run` | Run A–F.5 normally, then print what G–O would do and stop. Releases the lock on the way out. |
-| `--auto` | Collapse the K and L gates to automatic. It collapses neither C, G nor O: C and O stop when they have something to ask, and G stops for the review question on every fresh `claude` run, and for the implementer question unless `implementer` pre-answered it. It never collapses a pause, K's stops for a path outside `codeRoots`, the feature's spec directory and `tasks.md` or for a commit it cannot show, L's stops for a commit it cannot show or a stale `commits` entry, B's exit 3, or the stop for a state file tracked in git. |
-| `--auto-release` | Collapse O as well. Typed on purpose, never implied by `--auto`. |
-| `--until <phase>` | Stop cleanly after the named phase: state file intact, lock released, resumable. |
-| `--from <phase>` | Offered by the resume prompt; validated by `progress.sh from-validate` against which artefacts exist. |
-| `--resume` | Re-enter a live run at its recorded phase without the prompt. |
-| `--implementer <claude\|handoff\|ask>` | Pre-answers G's implementer question, or restores it with `ask`; beats the config key. On a fresh run that resolves to `claude`, the review question is still asked. |
-| `--base-branch <name>` | The base branch; beats `baseBranchOverride` |
-| `--branch <name>` | The feature branch's name |
-| `--spec-dir <path>` | The spec folder; its last segment names the run |
-| `--trailer <token: value>` | One more trailer; adds to `commitTrailers` |
+| `git push --force`, in any spelling | It destroys history a collaborator may already hold. Nothing this pipeline does is worth that. |
+| `git reset --hard`, `git clean`, `git checkout --` on tracked files, `git stash` | Each silently discards or hides work the pipeline did not write and cannot restore. `git stash create` hides nothing. |
+| Delete a branch | The branch is the only handle on everything the run produced. |
+| `--no-verify`, or skipping a hook | The hooks are the project's own gate. A tool that routes around them is lying about what passed. |
+| `git add -A`, or staging by wildcard | Every commit names every path it stages, not only K's. A wildcard is how an unrelated file, a secret, or another session's work gets committed. |
+| Merge a pull request | The pipeline opens one and stops. Merging is a human decision about shared history. |
+| Push before the L gate is answered | Pushing is outward-facing and hard to undo. |
+| Amend or rewrite a commit that has been pushed | Same reason as force-push, arrived at by a different route. |
+| Continue past a hard failure "to be helpful" | The state file and a clear stop are worth more than partial progress nobody asked for. |
 
-`--auto` never collapses O. Publishing is the least reversible thing
-this tool does, and one flag must not mean both "commit for me" and
-"publish for me".
-
-## The twenty phases
-
-Start every phase with `progress.sh phase-start <feature> <phase>`; end
-it with `phase-done`. `current_phase` is written at the START so a crash
-still records which phase to re-enter. That instruction binds from the
-moment the state file exists: on a fresh run nothing can be recorded
-until the spec tool names the feature in B, so pre-flight and A run
-unrecorded, and B creates the state file (`progress.sh init`) as its
-first act after the naming. On a resume the state file already exists,
-and every phase records itself, pre-flight included, which leaves
-`current_phase` as it was, but for DONE.
-
-**Pre-flight** is above. Then:
+What the pipeline MAY do without asking, so the table above does not
+read as paralysis: create and check out the feature branch, make the
+local spec, piece and late commits the run makes once G's review
+question is
+answered, every path named and nothing pushed, write and rewrite files
+under the feature's spec directory and `codeRoots`, run the test and
+analyse commands, dispatch agents, and write under `.delivery-kit/`.
+Everything that leaves the machine, or that cannot be undone by editing
+a file, is behind a gate — the spec, piece and late commits included:
+the review question at G is their consent, and in pause mode each pause
+is the yes for its piece; the late commits are made without a pause, and
+K shows each of them before anything leaves, waiting for the answer
+unless `--auto` collapsed K.
 
 ## Gates
 
@@ -178,65 +204,6 @@ collapses that stop. See `${CLAUDE_PLUGIN_ROOT}/docs/phases.md`.
 A pause (H, pause mode) is a stop the developer chose, not a sixth gate,
 and `--auto` never collapses it.
 
-## Parallel agents
-
-Fan out wherever the work is independent, capped by
-`maxParallelAgents`. Units: F — one agent per finding, grouped by target
-artefact; H — independent tasks within one piece; fan-out never crosses
-a piece boundary; H.5 — independent gap
-tasks; I — the three reviewers in one message, with the `bugs` and
-`simplify` lenses beside them, uncapped because they only read; its
-fixes are capped; J — independent test failures; M — independent
-comment fixes. Two agents never edit the
-same file in the same batch; conflicting work is serialised. Agents run
-on `agentModel`.
-
-## The rules that never bend
-
-These hold in every phase and on every path: under `--auto`, on a
-resume, in a failure.
-
-| Never | Because |
-|---|---|
-| `git push --force`, in any spelling | It destroys history a collaborator may already hold. Nothing this pipeline does is worth that. |
-| `git reset --hard`, `git clean`, `git checkout --` on tracked files, `git stash` | Each silently discards or hides work the pipeline did not write and cannot restore. `git stash create` hides nothing. |
-| Delete a branch | The branch is the only handle on everything the run produced. |
-| `--no-verify`, or skipping a hook | The hooks are the project's own gate. A tool that routes around them is lying about what passed. |
-| `git add -A`, or staging by wildcard | Every commit names every path it stages, not only K's. A wildcard is how an unrelated file, a secret, or another session's work gets committed. |
-| Merge a pull request | The pipeline opens one and stops. Merging is a human decision about shared history. |
-| Push before the L gate is answered | Pushing is outward-facing and hard to undo. |
-| Amend or rewrite a commit that has been pushed | Same reason as force-push, arrived at by a different route. |
-| Continue past a hard failure "to be helpful" | The state file and a clear stop are worth more than partial progress nobody asked for. |
-
-What the pipeline MAY do without asking, so the table above does not
-read as paralysis: create and check out the feature branch, make the
-local spec, piece and late commits the run makes once G's review
-question is
-answered, every path named and nothing pushed, write and rewrite files
-under the feature's spec directory and `codeRoots`, run the test and
-analyse commands, dispatch agents, and write under `.delivery-kit/`.
-Everything that leaves the machine, or that cannot be undone by editing
-a file, is behind a gate — the spec, piece and late commits included:
-the review question at G is their consent, and in pause mode each pause
-is the yes for its piece; the late commits are made without a pause, and
-K shows each of them before anything leaves, waiting for the answer
-unless `--auto` collapsed K.
-
-## Red flags — findings are fixed or surfaced, never waved through
-
-If you notice one of these thoughts, stop: you are rationalising.
-
-| Thought | Reality |
-|---|---|
-| "Fix everything" is implied, I can skip the small ones | Every finding is fixed, or explicitly deferred with its reason recorded. Silent skips are the failure this pipeline exists to close. |
-| "The cap is close, I'll mark the rest resolved" | A cap breach is a conditional stop that shows the remainder. Marking unresolved work resolved is fabrication. |
-| "The baseline probably covers this failure" | Classify against the RECORDED baseline, not memory. Probably is not a classification. |
-| "The suite is slow, the focused test is enough" | J and N run the full commands, or cite a `suite-lookup` that exits 0 for the identical files. Focused runs are for iterating, not for verdicts. |
-| "The reviewer would accept this" | The reviewers decide that: I's lenses, then the people who comment in phase M. Pre-accepting on their behalf skips the review. |
-| "It works on the happy path, ship it" | N.5 exists because "it compiles" once shipped a broken build. Verify, or report that you could not. |
-| "The gate will obviously be answered yes" | Gates exist because the answer is not yours. Show the content, wait. |
-| "Re-running this phase might duplicate work" | Phases are idempotent by design. If re-entry is unsafe, that is a bug to surface, not a reason to skip validation. |
-
 ## When a phase fails
 
 1. Print the phase, the reason, and the working tree as it stands.
@@ -275,6 +242,55 @@ it.
 Re-entering H in the piece flow — `--resume` or `--from H` — enters the
 piece `piece-next` names, under H's rules: a recorded piece is never
 rebuilt, and a built piece not yet committed is handled first.
+
+## Flags
+
+| Flag | Effect |
+|---|---|
+| `--config <path>` | Merge a JSON file over the resolved configuration. Beats both config files. |
+| `--dry-run` | Run A–F.5 normally, then print what G–O would do and stop. Releases the lock on the way out. |
+| `--auto` | Collapse the K and L gates to automatic. It collapses neither C, G nor O: C and O stop when they have something to ask, and G stops for the review question on every fresh `claude` run, and for the implementer question unless `implementer` pre-answered it. It never collapses a pause, K's stops for a path outside `codeRoots`, the feature's spec directory and `tasks.md` or for a commit it cannot show, L's stops for a commit it cannot show or a stale `commits` entry, B's exit 3, or the stop for a state file tracked in git. |
+| `--auto-release` | Collapse O as well. Typed on purpose, never implied by `--auto`. |
+| `--until <phase>` | Stop cleanly after the named phase: state file intact, lock released, resumable. |
+| `--from <phase>` | Offered by the resume prompt; validated by `progress.sh from-validate` against which artefacts exist. |
+| `--resume` | Re-enter a live run at its recorded phase without the prompt. |
+| `--implementer <claude\|handoff\|ask>` | Pre-answers G's implementer question, or restores it with `ask`; beats the config key. On a fresh run that resolves to `claude`, the review question is still asked. |
+| `--base-branch <name>` | The base branch; beats `baseBranchOverride` |
+| `--branch <name>` | The feature branch's name |
+| `--spec-dir <path>` | The spec folder; its last segment names the run |
+| `--trailer <token: value>` | One more trailer; adds to `commitTrailers` |
+
+`--auto` never collapses O. Publishing is the least reversible thing
+this tool does, and one flag must not mean both "commit for me" and
+"publish for me".
+
+## Parallel agents
+
+Fan out wherever the work is independent, capped by
+`maxParallelAgents`. Units: F — one agent per finding, grouped by target
+artefact; H — independent tasks within one piece; fan-out never crosses
+a piece boundary; H.5 — independent gap
+tasks; I — the three reviewers in one message, with the `bugs` and
+`simplify` lenses beside them, uncapped because they only read; its
+fixes are capped; J — independent test failures; M — independent
+comment fixes. Two agents never edit the
+same file in the same batch; conflicting work is serialised. Agents run
+on `agentModel`.
+
+## Red flags — findings are fixed or surfaced, never waved through
+
+If you notice one of these thoughts, stop: you are rationalising.
+
+| Thought | Reality |
+|---|---|
+| "Fix everything" is implied, I can skip the small ones | Every finding is fixed, or explicitly deferred with its reason recorded. Silent skips are the failure this pipeline exists to close. |
+| "The cap is close, I'll mark the rest resolved" | A cap breach is a conditional stop that shows the remainder. Marking unresolved work resolved is fabrication. |
+| "The baseline probably covers this failure" | Classify against the RECORDED baseline, not memory. Probably is not a classification. |
+| "The suite is slow, the focused test is enough" | J and N run the full commands, or cite a `suite-lookup` that exits 0 for the identical files. Focused runs are for iterating, not for verdicts. |
+| "The reviewer would accept this" | The reviewers decide that: I's lenses, then the people who comment in phase M. Pre-accepting on their behalf skips the review. |
+| "It works on the happy path, ship it" | N.5 exists because "it compiles" once shipped a broken build. Verify, or report that you could not. |
+| "The gate will obviously be answered yes" | Gates exist because the answer is not yours. Show the content, wait. |
+| "Re-running this phase might duplicate work" | Phases are idempotent by design. If re-entry is unsafe, that is a bug to surface, not a reason to skip validation. |
 
 ## Not in v1
 

@@ -1,17 +1,24 @@
-**L — push and open a pull request. STOPS AND ASKS.** Show the branch
+**L — push and open a pull request. STOPS AND ASKS.**
+
+<!-- share show -->
+Show the branch
 name, the PR title and the full body before anything leaves the machine.
 The body carries the review guide, shown in full with the rest of the
 body. The title, the body and every rebuild of it follow the
 no-attribution ground rule, under `--auto` too.
-Degradations: no remote — stop after K and say so. Non-GitHub remote, or
-no `gh` — push, print the comparison URL, its branch percent-encoded, and skip M (there is no pull
-request to review). Ask any waiting questions before building the body;
+Ask any waiting questions before building the body;
 before the push, `progress.sh pending-check <feature>` must exit 0 (see
 Gates).
+<!-- /share -->
+
+Degradations: no remote — stop after K and say so. Non-GitHub remote, or
+no `gh` — push, print the comparison URL, its branch percent-encoded, and skip M (there is no pull
+request to review).
 
 After a joint yes (see K), L does not ask its push question again, but
 every stop L names still stops it.
 
+<!-- share guide -->
 Before anything else, a run whose `commits` holds an old-style string
 entry started on an older pipeline: it builds no guide, says so, and
 carries on as that pipeline did.
@@ -49,3 +56,5 @@ stands but for what the owner accepted at N, with `gh pr edit --body-file`, so t
 commits than the branch holds. When the body would pass GitHub's limit
 of 65,536 characters, read "A body over the GitHub limit" in
 `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`.
+<!-- /share -->
+<!-- end -->

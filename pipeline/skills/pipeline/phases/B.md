@@ -19,3 +19,4 @@ prints: it starts the full suite on the base commit in the background, in a
 separate checkout, for F.5 to cite, or says why not. An exit 1 is printed too and does not stop the
 run: F.5 then runs the suite. An exit 3 stops it: read "No test command" in
 `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`.
+<!-- end -->

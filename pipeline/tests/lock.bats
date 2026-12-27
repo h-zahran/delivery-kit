@@ -82,7 +82,7 @@ listed() { sed -n "s/^$1=\" \\(.*\\) \"\$/\\1/p" "$PROG"; }
 @test "the commands that need no lock are these, and no other" {
   # A command goes on this list only when it writes nothing, or writes nothing
   # that belongs to the session working on the run.
-  [ "$(listed LOCK_FREE)" = "init lock-take read validate get board from-validate piece-next pending pending-check suite-key suite-record suite-lookup suite-base-run tap-check report-check metrics show-message" ] \
+  [ "$(listed LOCK_FREE)" = "init lock-take read validate get board from-validate piece-next pending pending-check suite-key suite-record suite-lookup suite-base-run tap-check report-check rules metrics show-message" ] \
     || { echo "LOCK_FREE is: $(listed LOCK_FREE)"; false; }
   [ "$(listed LOCK_OTHERS)" = "lock-release abandon guide commit-list suite-base" ] \
     || { echo "LOCK_OTHERS is: $(listed LOCK_OTHERS)"; false; }

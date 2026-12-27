@@ -215,3 +215,4 @@ run's state file records one, read
    than stopping.
 3. Anything else — the feature description, verbatim, which is what the
    specify command takes natively.
+<!-- end -->

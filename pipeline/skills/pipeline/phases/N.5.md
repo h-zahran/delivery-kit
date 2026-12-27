@@ -13,3 +13,4 @@ Real verification beyond the configured strategy is welcome — report it
 as extra evidence, not the configured check.
 It never reports verification it did not do.
 Extra verification never invents a command, on any project type.
+<!-- end -->

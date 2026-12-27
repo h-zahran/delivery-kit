@@ -6,3 +6,4 @@ A re-entered O already listed in `completed_phases` goes straight to
 DONE and never runs its command again. O records `gates.O.ran: true`
 before the command; a re-entered O that finds it stops and asks, even
 under `--auto-release`: it may have published.
+<!-- end -->

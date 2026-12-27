@@ -35,3 +35,4 @@ untracked files the fixes added: <each path, or none>`, never `--fix` or
 `--comment`. Its findings are fixed or deferred with their reason; that
 is the last review pass, and J checks what it fixed. I ends with its
 late commit (see H.5).
+<!-- end -->

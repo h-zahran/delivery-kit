@@ -7,3 +7,4 @@ again. Then `phase-start <feature> DONE`, release the lock
 what shipped, what was skipped and why, where the artefacts are.
 The summary carries that guide, rebuilt as at L, so M's and N's
 commits are in it.
+<!-- end -->

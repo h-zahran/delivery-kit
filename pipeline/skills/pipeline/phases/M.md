@@ -21,3 +21,4 @@ ends the loop, and a cap breach is a conditional stop. Every fix agent
 runs on `agentModel`; M posts no comment and no review, a push of its
 fixes rebuilds the body as L describes, and what it commits follows the
 no-attribution ground rule.
+<!-- end -->
