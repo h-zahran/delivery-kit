@@ -22,8 +22,10 @@ script when you reach it, and they bind as this page does.
    and prints its rules. Read them to the end before you act.
    Give it, `rules` and `where` those of `--auto`, `--auto-release`,
    `--until <phase>` and `--dry-run` that this run's command has. The first
-   line it prints says where the run is: show it at once, in the person's
-   language, its numbers and phase letters as they are.
+   line it prints says where the run is, and the person does not see what a
+   command prints. Write it as text of your own before your next call, in the
+   person's language, its numbers and phase letters as they are. Where one call
+   started more than one phase, write the last line.
    `progress.sh where <feature>` prints it at any time.
 3. Before DONE, `progress.sh rules DONE`: DONE too acts before it is recorded.
 4. On a resume, after the conversation was shortened, or when you are not sure

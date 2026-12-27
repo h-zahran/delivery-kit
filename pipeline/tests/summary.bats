@@ -231,6 +231,13 @@ UNKNOWN='Whether it is of the files as they are now is not known.'
   at N
   says 'Analyzer: passed, in J. N recorded none.'
   says 'Not made sure of: the full suite, the analyzer, the review, the runtime check, CI.'
+  # J again after N: what the last J did counts, whatever N was.
+  at J
+  p evidence "$F" analyzer passed
+  says 'Analyzer: passed, in J.'
+  at J
+  says 'Analyzer: passed, in J. The last J recorded none.'
+  at N
   p evidence "$F" analyzer failed 'two warnings'
   says 'Analyzer: failed, in N: two warnings.'
   at N.5
