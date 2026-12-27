@@ -401,9 +401,20 @@ Not made sure of: the full suite, the analyzer, the review, the runtime check, C
   done
   run env PATH="$few" "$BASH" "$PROG" summary "$F" --ci
   [[ "$output" == *$'\nCI: could not be read.\n'* ]] || { echo "$output"; false; }
-  cp "$BATS_TEST_TMPDIR/bin/gh" "$few/gh.cmd"
+  case "$OSTYPE" in
+    # Windows gives a .cmd to cmd.exe, whatever its first line says.
+    msys*|cygwin*)
+      printf '@"%s" "%s" %%*\r\n' "$(cygpath -w "$BASH")" "$(cygpath -w "$BATS_TEST_TMPDIR/bin/gh")" > "$few/gh.cmd" ;;
+    *) cp "$BATS_TEST_TMPDIR/bin/gh" "$few/gh.cmd" ;;
+  esac
+  chmod +x "$few/gh.cmd"
   run env PATH="$few" "$BASH" "$PROG" summary "$F" --ci
-  [[ "$output" == *$'\nCI: passed for that commit: 1 check.\n'* ]] || { echo "$output"; false; }
+  [[ "$output" == *$'\nCI: passed for that commit: 1 check.\n'* ]] || {
+    echo "$output"
+    cat "$few/gh.cmd"
+    env PATH="$few" gh.cmd api 'repos/acme/app/commits/x/check-runs?per_page=100' || echo "gh.cmd: $?"
+    false
+  }
 }
 
 @test "summary claims all when all is proved, and stops nothing when something cannot be read" {
