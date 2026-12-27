@@ -319,7 +319,7 @@ cmd_notice() {
 # the analyzer or the runtime check came to, in the phase that ran it: the
 # script runs neither, so it holds what the run says. The words are why.
 cmd_evidence() {
-  local words="${4:-}" files='' head=''
+  local words="${4:-}" head=''
   feature="$1"
   case "$#:${2:-}:${3:-}" in
     [34]:analyzer:passed|[34]:analyzer:failed|[34]:analyzer:skipped|[34]:runtime:passed|[34]:runtime:failed|[34]:runtime:skipped) ;;
@@ -327,15 +327,15 @@ cmd_evidence() {
   esac
   [ -z "$words" ] || shown words "$words"
   sf="$(cmd_validate "$feature")"
-  # A follow-up keeps its own, with the files and the commit it is of. It has no
-  # phases to tell an older result by.
-  case "$(jqs "$RUN_END_JQ" "$sf")" in follow-up) need_git_top; files="$(files_now)" || files=''; head="$(fu_commit)" ;; esac
+  # A follow-up keeps its own, with the commit it is of. It has no phases to tell
+  # an older result by.
+  case "$(jqs "$RUN_END_JQ" "$sf")" in follow-up) need_git_top; head="$(fu_commit)" ;; esac
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
   state_write "$sf" '((try (.timing.attempts | last | .id | numbers) catch null) // null) as $a
     | ({outcome: $o, at: $t} + if $w == "" then {} else {why: $w} end) as $e
-    | if ('"$RUN_END_JQ"') == "follow-up" then .followUps[(.followUps | length) - 1].evidence[$k] = $e + {files: (if $f == "" then null else $f end), head: (if $h == "" then null else $h end)}
+    | if ('"$RUN_END_JQ"') == "follow-up" then .followUps[(.followUps | length) - 1].evidence[$k] = $e + {head: (if $h == "" then null else $h end)}
       else .evidence = ((.evidence | if type == "object" then . else {} end) + {($k): ($e + {phase: .current_phase, attempt: $a})}) end' \
-    --arg k "$2" --arg o "$3" --arg w "$words" --arg t "$(now)" --arg f "$files" --arg h "$head"
+    --arg k "$2" --arg o "$3" --arg w "$words" --arg t "$(now)" --arg h "$head"
 }
 
 # pull-request <feature> [<address>] — the run's pull request and the commit
@@ -364,6 +364,7 @@ cmd_pull_request() {
   if [ $# -eq 1 ] && [ "$FU_ID" != 0 ] && [ -n "$FU_YES" ]; then
     head="$FU_YES"
     fu_place || die "origin could not be asked what its branch holds, so nothing is recorded"
+    [ "$FU_NOW" = "$FU_PUSH" ] || die "origin pushes to another place than the yes was for, so what was pushed cannot be told. Nothing is recorded"
     if [ "$LANDED" = all ]; then THERE="$head"; else THERE=''; fi
   else heads_read "$url" "$b" || die "origin could not be asked what its branch holds, so nothing is recorded"; fi
   [ "$THERE" = "$head" ] || die "origin's branch holds $HEADS_SAID, and what was pushed is $head: the push did not land, or a commit was made after it. Nothing is recorded"
@@ -532,9 +533,10 @@ SAYS_JQ='
 SUMMARY_JQ='
   def dur: if . < 60 then "\(.) s" elif . < 3600 then "\(. / 60 | floor) min" else "\(. / 3600 | floor) h \((. % 3600) / 60 | floor) min" end;
   def last_of($p): [try (.timing.attempts[] | select(.phase == $p) | .id | numbers) catch empty] | last;
-  # Of the phase that asks for it, or, before that one began, of its own.
+  # Of the phase that asks for it or of its own, whichever began last.
   def evidence($k; $p): . as $s | (.evidence | if type == "object" then .[$k] else null end)
-    | (if ($s | last_of($p)) != null or type != "object" then $p else .phase end) as $w | ($s | last_of($w)) as $n
+    | (if type == "object" then .phase else $p end) as $q | ($s | last_of($p)) as $np | ($s | last_of($q)) as $nq
+    | (if $np != null and ($nq == null or $np >= $nq) then $p else $q end) as $w | ($s | last_of($w)) as $n
     | if type != "object" or (.outcome | one_of(["passed", "failed", "skipped"]) | not) then {ok: false, text: "not recorded."}
       else (if $n == null then false elif (.attempt | type) == "number" then .attempt < $n else .phase != $w end) as $old
         | {ok: (.outcome == "passed" and ($old | not)),

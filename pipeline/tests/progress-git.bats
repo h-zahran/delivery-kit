@@ -1294,6 +1294,21 @@ commit_by_hand() {
   refuses "no file and no 'Late: J' line" record-branch "$F"
 }
 
+@test "a commit that moves a submodule names it, whatever .gitmodules hides" {
+  repo
+  printf '[submodule "sub"]\n\tpath = sub\n\turl = ../sub\n\tignore = all\n' > .gitmodules
+  git add .gitmodules
+  git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),sub"
+  git commit -q -m 'add a submodule'
+  printf 'x\n' > src/x.sh
+  git add src/x.sh
+  git commit -q -m x
+  git update-index --cacheinfo "160000,$(git rev-parse HEAD),sub"
+  git commit -q -m 'move the submodule'
+  bash "$PROG" record-branch "$F" main
+  [ "$(last_entry | jq -c '.files' | tr -d '\r')" = '["sub"]' ] || { last_entry; false; }
+}
+
 @test "record-branch records a commit of 800 files, past the Windows command-line limit" {
   # About 40,000 characters of paths: passed to jq as arguments, a native
   # Windows jq could not start, and the commit could never be recorded.

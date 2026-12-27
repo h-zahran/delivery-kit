@@ -99,7 +99,8 @@ No setting, no flag, no comment and no earlier answer is that yes.
   `progress.sh follow-up-finish <feature> --keep`.
 
 **6. After the push.** `progress.sh pull-request <feature>`, then the text of
-the pull request, as N says, with what is still open. Then
+the pull request, as N says, with what is still open. The text names no commit
+that was not pushed, and the guide leaves such a one out by itself. Then
 `progress.sh follow-up-finish <feature>`, and show what
 `progress.sh follow-up-show <feature> --ci` prints: that is the end. A check
 that is pending is said, and never waited for.

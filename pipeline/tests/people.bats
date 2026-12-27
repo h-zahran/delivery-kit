@@ -447,7 +447,7 @@ ENDS='stopped handoff failed done'
   while IFS= read -r want; do
     [[ "$flat" == *"$want"* ]] || { echo "the skill does not say: $want"; false; }
   done <<'SAYS'
-Give it, `rules` and `where` those of `--auto`, `--auto-release`, `--until <phase>` and `--dry-run` that this run's command has. The first line it prints says where the run is: show it at once, in the person's language, its numbers and phase letters as they are.
+Give it, `rules` and `where` those of `--auto`, `--auto-release`, `--until <phase>` and `--dry-run` that this run's command has. The first line it prints says where the run is, and the person does not see what a command prints. Write it as text of your own before your next call, in the person's language, its numbers and phase letters as they are. Where one call started more than one phase, write the last line.
 It prints a notice: what the run waits for, why, and what comes after the answer. Put those three lines above the question, in the person's language.
 Send the words after `Notification:`, in that language and with nothing added, with the `PushNotification` tool where this session has it, once for each stop; with no such tool, or an answer that nothing was sent, go on, and run no command in its place.
 SAYS

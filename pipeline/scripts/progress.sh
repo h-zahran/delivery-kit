@@ -744,7 +744,7 @@ cmd_commit_add() {
   local empty_ok=0 esf
   if [ "$kind" = piece ] && { { [ -n "$ff" ] && [ -f "$ff" ] && [ ! -s "$ff" ]; } || { [ -z "$ff" ] && [ $# -eq 0 ]; }; }; then
     if git cat-file -e "$sha^{commit}" 2>/dev/null \
-      && [ -z "$(git diff-tree --no-commit-id --name-only -r --diff-merges=first-parent --root "$sha" 2>/dev/null)" ] \
+      && [ -z "$(git diff-tree --no-commit-id --name-only -r --ignore-submodules=none --diff-merges=first-parent --root "$sha" 2>/dev/null)" ] \
       && esf="$(cmd_validate "$feature" 2>/dev/null)" && empty_piece_ok "$esf" "$sha" "$piece"; then
       empty_ok=1
     fi
@@ -1440,10 +1440,10 @@ commits_ok() {
 
 # unrecorded <state file> <base> — the first-parent commits in <base>..HEAD,
 # oldest first, that no commits entry records by its full id.
-unrecorded() {
+unrecorded() { # <state file> <base> [<tip>]
   local rec list c out=''
   rec="$(jqs '[.commits[]? | objects | .sha | strings] | join(" ")' "$1")" || die "could not read the recorded commits from $1"
-  list="$(git rev-list --reverse --first-parent "$2..HEAD")" || die "git rev-list could not read $2..HEAD"
+  list="$(git rev-list --reverse --first-parent "$2..${3:-HEAD}")" || die "git rev-list could not read $2..${3:-HEAD}"
   for c in $list; do
     case " $rec " in *" $c "*) ;; *) out="$out $c" ;; esac
   done
@@ -1515,10 +1515,11 @@ status_to() {
   fi
 }
 
-# commit_files <sha> — CF: the files <sha> touched, read as K reads them.
+# commit_files <sha> — CF: the files <sha> touched, read as K reads them. A
+# submodule is one of them, whatever .gitmodules or a setting of git hides.
 commit_files() {
   local f tmp="$RD/diff-tree.nul"
-  git diff-tree --no-commit-id --name-only -r -z --diff-merges=first-parent --root "$1" > "$tmp" \
+  git diff-tree --no-commit-id --name-only -r -z --ignore-submodules=none --diff-merges=first-parent --root "$1" > "$tmp" \
     || die "git diff-tree could not read commit $1"
   CF=()
   while IFS= read -r -d '' f; do CF+=("$f"); done < "$tmp"
@@ -2591,9 +2592,11 @@ guide_rows() {
 # boundaries into parts of at most GUIDE_PART_MAX bytes each, to
 # guide-parts/guide-<n>.md in the run directory: one pull-request comment
 # each, in order. No row and no file is dropped.
+# While a follow-up is open the guide ends at the commit the pull request is
+# recorded to hold: what was committed after the push is nobody's to read there.
 cmd_guide() {
   feature="$1"; shift
-  local base_arg='' parts=0 stale u part size b row pdir block
+  local base_arg='' parts=0 stale u part size b row pdir block tip=HEAD
   while [ $# -gt 0 ]; do
     case "$1" in
       --parts) parts=1 ;;
@@ -2614,11 +2617,15 @@ cmd_guide() {
   fi
   base="$(base_of "$sf" "$base_arg")"
   git rev-list --reverse --first-parent "$base..HEAD" > "$RD/guide-ids.txt" || die "git rev-list could not read $base..HEAD"
+  tip="$(fu_guide_tip)"
   # shellcheck disable=SC2016 # a jq program: $b is jq's
   stale="$(jqs --rawfile b "$RD/guide-ids.txt" '[.commits[] | objects | .sha | strings] - ($b | split("\n") | map(rtrimstr("\r"))) | join(" ")' "$sf")"
   [ -z "$stale" ] || die "commits records $stale, which is not in $base..HEAD: the guide never shows a row for a commit that is not on the branch — this stops the run"
-  u="$(unrecorded "$sf" "$base")"
-  [ -z "$u" ] || die "commit(s) $u in $base..HEAD are not recorded: run record-branch first"
+  if [ "$tip" != HEAD ]; then
+    git rev-list --reverse --first-parent "$base..$tip" > "$RD/guide-ids.txt" || die "git rev-list could not read $base..$tip"
+  fi
+  u="$(unrecorded "$sf" "$base" "$tip")"
+  [ -z "$u" ] || die "commit(s) $u in $base..$tip are not recorded: run record-branch first"
   if [ "$parts" -eq 0 ]; then
     guide_rows full
     printf '%s\n\n%s\n' "$GUIDE_HEAD" "$GUIDE_COLS"
@@ -3904,12 +3911,12 @@ files_now() {
 last_suite() {
   local tmp='' verdict=null head=''
   [ -n "$LS_FILE" ] || return 0
-  # In a follow-up, the commit too, where nothing stood beside it from the start
-  # to the end: a yes is taken for one that was tested.
-  case "$LS_FILE" in
-    */follow-up-*) head="$(feature="${LS_FILE%/*}"; feature="${feature##*/}"; fu_commit)" ;;
-  esac
-  if [ "$1" = "done" ] && [ "$head" != "$LS_HEAD" ]; then head=''; fi
+  # In a follow-up, the commit too: a yes is taken for one that was tested. It is
+  # the one it began on with nothing beside it, and that is still here at the end.
+  # A file the suite left behind takes nothing away: the next clean start of the
+  # same suite would leave it again.
+  if [ "$1" = "done" ]; then head="$(git rev-parse --verify --quiet HEAD)" || head=''; [ "$head" = "$LS_HEAD" ] || head=''
+  else head="$(last_suite_commit)"; fi
   case "$1" in done) verdict="\"$SW_VERDICT\"" ;; esac
   if tmp="$(mktemp "$LS_FILE.XXXXXX")" \
     && jq ${JQB:+"$JQB"} -n --arg s "$1" --arg phase "${SK_PHASE#$'\t'}" --arg a "${SK_ATTEMPT#$'\t'}" --arg files "$SK_FILES" --arg at "$(now)" --arg head "$head" \
@@ -3921,6 +3928,12 @@ last_suite() {
     && mv -f "$tmp" "$LS_FILE"; then return 0; fi
   rm -f "$tmp" "$LS_FILE"
   warn "what the suite said could not be written down for the summary at the end"
+}
+# last_suite_commit — in a follow-up, the commit that is here with nothing beside.
+last_suite_commit() {
+  case "$LS_FILE" in */follow-up-*) ;; *) return 0 ;; esac
+  feature="${LS_FILE%/*}"; feature="${feature##*/}"
+  fu_commit
 }
 # last_suite_began — sets LS_FILES, the files the started run began on, and
 # LS_HEAD, the commit; both are empty, and the record is taken away, where the
@@ -4836,9 +4849,10 @@ suite_cited() {
   local tmp=''
   [ -n "$1" ] || return 0
   if tmp="$(mktemp "$LS_FILE.XXXXXX")" \
-    && jq ${JQB:+"$JQB"} --arg phase "${SK_PHASE#$'\t'}" --arg a "${SK_ATTEMPT#$'\t'}" --arg files "$SK_FILES" --arg at "$(now)" \
+    && jq ${JQB:+"$JQB"} --arg phase "${SK_PHASE#$'\t'}" --arg a "${SK_ATTEMPT#$'\t'}" --arg files "$SK_FILES" --arg at "$(now)" --arg head "$(last_suite_commit)" \
          '{v: 1, status: "cited", phase: $phase, attempt: (if $a == "" then null else ($a | tonumber) end), at: $at, files: (if $files == "" then null else $files end),
-           verdict: "green", why: "", plan, ok, skipped, rc, recordedAt, feature}' "$SUITE_DIR/$SK_KEY.json" > "$tmp" \
+           verdict: "green", why: "", plan, ok, skipped, rc, recordedAt, feature}
+           + (if $head == "" then {} else {head: $head} end)' "$SUITE_DIR/$SK_KEY.json" > "$tmp" \
     && mv -f "$tmp" "$LS_FILE"; then return 0; fi
   rm -f "$tmp" "$LS_FILE"
   warn "the citation could not be written down for the summary at the end"

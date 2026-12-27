@@ -11,18 +11,21 @@
 # the repository as a live run does (RUN_END_JQ says follow-up), and no phase of
 # it starts. The one push needs a yes for one commit, over one head of the
 # remote branch. The script never pushes: it checks, and prints the command.
-# approved outlives the push: it says which commit landed, whatever came after.
+# approved outlives the push, and a yes that is used up: it says which commit may
+# have landed, whatever came after. A yes counts only while step is approved.
 
 # fu_load <state file> [last] — the open follow-up, or with last the newest one.
-# FU_ID is 0 where there is none, and the parts of the pull request are then the
-# run's own. Every value goes to git, to gh or into a command, so one of
+# FU_ID is 0 where there is none, and the parts of the pull request are then those
+# of the last one, as follow-ups shows it, or the run's own, which knows what was
+# pushed since where it is the same. Every value goes to git, to gh or into a command, so one of
 # another shape reads as empty.
 # shellcheck disable=SC2016 # a jq program: its $ names are jq's
 FU_JQ='def hex: if type == "string" and test("\\A[0-9a-f]{40}([0-9a-f]{24})?\\z") then . else "" end;
   def line: if type == "string" and (test("[\u0000-\u001f\u007f]|'"$HIDDEN_CHARS"'") | not) then . else "" end;
   (.followUps | if type == "array" then . else [] end) as $all
   | ($all[-1] | if type == "object" and ($last or .ended == null) then . else null end) as $f
-  | (if $f == null then pr else ($f | pr) end) as $pr
+  | (try ($all[-1] | pr) catch null) as $before | pr as $own
+  | (if $f != null then ($f | pr) elif $before == null or ($own != null and $own.address == $before.address) then $own else $before end) as $pr
   | ($all | length), ($f.id | if type == "number" then . else 0 end), ($f.step | line), ($f.remoteHead | hex), ($f.accepted | hex),
     (try $f.approved.head catch null | hex), ($f.outcome | line), ($f.endHead | hex),
     ($pr.address | line), ($pr.head | hex), ($pr.home | line), ($pr.pushAddress | hex), (.branch | line), "."'
@@ -70,9 +73,21 @@ fu_dirty() {
   if [ "${#FU_DIRTY[@]}" -eq 1 ]; then FU_FILES="1 file: $FU_FILES"; else FU_FILES="${#FU_DIRTY[@]} files: $FU_FILES"; fi
 }
 # fu_commit — prints the commit that is here, or nothing where a file is in none:
-# what a result is of, where git cannot tell the files themselves apart.
+# what a result of a follow-up is of. The files themselves would not do: the run's
+# own file can be one of them, and two commits can hold the same.
 fu_commit() { if ! fu_dirty; then git rev-parse --verify --quiet HEAD || true; fi; }
 
+# fu_guide_tip — where the guide ends: the commit the open follow-up's pull request
+# is recorded to hold, or HEAD where none is open. pull-request records it.
+# shellcheck disable=SC2016 # a jq program: its $ names are jq's
+fu_guide_tip() {
+  local FU_HEAD='' FU_COUNT FU_ID FU_STEP FU_REMOTE FU_ACCEPTED FU_YES FU_OUTCOME FU_END FU_AT FU_HOME FU_PUSH FU_BRANCH own
+  fu_load "$sf"
+  if [ "$FU_ID" = 0 ]; then printf 'HEAD'; return 0; fi
+  own="$(jqs --arg at "$FU_AT" "$PR_JQ"' pr | if . != null and .address == $at then .head else "" end' "$sf")" || own=''
+  own="${own:-$FU_REMOTE}"
+  if [ -n "$own" ] && git merge-base --is-ancestor "$own" HEAD 2>/dev/null; then printf '%s' "$own"; else printf 'HEAD'; fi
+}
 # fu_places — sets FU_URLS, every place a push to origin goes to, FU_NOW, a hash
 # of them, and FU_SAID, the same as words. fu_plain <repository>: whether each of
 # them is that repository on GitHub, as far as its text says. An ssh host of the
@@ -103,51 +118,57 @@ EOF
 # it sets. Fails where one gives no answer. LANDED then says where the commit is
 # that the yes was for: at all of them, at a part, at none, or `other` where one
 # holds what this follow-up did not leave there. A push landed too where someone
-# has pushed on top of it since.
+# has pushed on top of it since: FU_OVER is 1 where there is such a place. FU_GOT
+# is 1 where the commit is at one of them, whatever the others hold.
 fu_place() {
-  local id u yes=0 no=0
-  LANDED=other
+  local id u yes=0 no=0 odd=0
+  LANDED=other FU_GOT=0 FU_OVER=0
   fu_places || return 1
   heads_read "$FU_URLS" "$FU_BRANCH" || return 1
   while IFS= read -r u <&3 && read -r id <&4; do
     if [ "$id" = "$FU_REMOTE" ]; then no=1
-    elif [ -n "$FU_YES" ] && { [ "$id" = "$FU_YES" ] || fu_on_top "$id" "$u"; }; then yes=1
-    else return 0; fi
+    elif [ -n "$FU_YES" ] && [ "$id" = "$FU_YES" ]; then yes=1
+    elif [ -n "$FU_YES" ] && fu_on_top "$id" "$u"; then yes=1 FU_OVER=1
+    else odd=1; fi
   done 3<<URLS 4<<HEADS
 $FU_URLS
 URLS
 $HEADS
 HEADS
-  case "$yes$no" in 10) LANDED=all ;; 11) LANDED=part ;; 01) LANDED=none ;; esac
+  FU_GOT="$yes"
+  case "$yes$no$odd" in 100) LANDED=all ;; 110) LANDED=part ;; 010) LANDED=none ;; esac
 }
 # fu_on_top <commit> [<place>] — whether that commit has the approved one below
 # it. It may not be in this checkout: then it is fetched from the place, which
-# changes no branch here.
+# changes no branch here, and not what the person fetched last.
 fu_on_top() {
   case "$1" in ''|-) return 1 ;; esac
   if ! git cat-file -e "$1^{commit}" 2>/dev/null; then
     [ -n "${2:-}" ] || return 1
-    GIT_TERMINAL_PROMPT=0 git -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --no-recurse-submodules -- "$2" "refs/heads/$FU_BRANCH" > /dev/null 2>&1 < /dev/null || return 1
+    GIT_TERMINAL_PROMPT=0 git -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --no-write-fetch-head --no-recurse-submodules -- "$2" "refs/heads/$FU_BRANCH" > /dev/null 2>&1 < /dev/null || return 1
   fi
   git merge-base --is-ancestor "$FU_YES" "$1" 2>/dev/null
 }
-# fu_tracked — where git tracks the files of this run, prints what its state file
-# says, for the person to read: someone else could have written it. git folds the
-# case of ASCII letters alone, so for another name it is asked about every run.
+# fu_tracked — where git tracks the files of this run, FU_TRACKED is what its state
+# file says, for the person to read: someone else could have written it. Each
+# value is shown to its end, as a command can hide what it does there. FU_KNOWN is
+# a hash of it all, before a sign that is not seen became a ?. git folds the case
+# of ASCII letters alone, so for another name it is asked about every run.
 fu_tracked() {
-  local LC_ALL=C at="${sf%/*}" got l l_s
+  local LC_ALL=C at="${sf%/*}" got
+  FU_TRACKED='' FU_KNOWN=''
   case "$feature" in *[!\ -~]*) at="$STATE_ROOT/runs" ;; esac
   got="$(git --no-literal-pathspecs ls-files -- ":(literal,icase)$at")" || die "git could not say whether it tracks $at. Nothing is changed"
   [ -n "$got" ] || return 0
-  printf 'git tracks the file of this run, so someone else could have written what it holds:\n'
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
   got="$(jqs '{gates, config, pullRequest: (.pullRequest | if type == "object" then .address else . end),
       followUp: (.followUps | if type == "array" then .[-1] else null end | if type == "object" and .ended == null then {accepted, approved} else null end)} | . as $all
     | paths(type != "object" and type != "array") as $p | ($all | getpath($p)) as $v | select($v != null) | ($p | map(tostring) | join(".")) + ": " + ($v | tojson)' "$sf")" \
     || die "$sf could not be read"
-  while IFS= read -r l; do shown l_s "$l"; printf '  %s\n' "$l_s"; done <<EOF
-$got
-EOF
+  FU_KNOWN="$(printf '%s' "$got" | git hash-object --stdin)"
+  # tojson leaves no control character of ASCII in it, a line feed included.
+  got="$(printf '%s' "$got" | jqs -R '"  " + gsub("[\u007f]|'"$HIDDEN_CHARS"'"; "?")')" || die "$sf could not be read"
+  FU_TRACKED="git tracks the file of this run, so someone else could have written what it holds:"$'\n'"$got"$'\n'
 }
 # fu_ask <address> — asks GitHub whether the pull request is open, of this
 # branch, and whether the person may push to it. Sets PR_HOME, the repository
@@ -207,7 +228,7 @@ fu_many() { if [ "$1" = 1 ]; then printf '1 %s' "$2"; else printf '%s %s' "$1" "
 # covers what came after it. Where the push of a broken-off one has landed, only
 # its end is left, whatever was committed since: that is of another follow-up.
 cmd_follow_up_start() {
-  local session="${2:-}" at='' accept='' end asks='' known rc=0 range said name fresh=1 word files='' tracked nl=$'\n'
+  local session="${2:-}" at='' accept='' end asks='' known rc=0 range said name fresh=1 word files='' nl=$'\n'
   feature="$1"
   local use='usage: follow-up-start <feature> <session> [--pull-request <address>] [--accept <word>]'
   [ -n "$session" ] || die "follow-up-start needs a session id"
@@ -245,7 +266,7 @@ cmd_follow_up_start() {
   fu_ask "$FU_AT" || rc=$?
   [ "$rc" -eq 0 ] || die "$FU_WHY. Nothing is changed$([ "$rc" -ne 1 ] || [ "$fresh" -eq 1 ] || printf '. follow-up-finish %s ends the follow-up that is open' "$feature")"
   fu_place || die "origin could not be asked what its branch holds. Nothing is changed"
-  tracked="$(fu_tracked)" || exit 1
+  fu_tracked
   known="$(jqs '[.commits[]? | objects | .sha | strings] | join(" ")' "$sf")" || die "$sf could not be read"
   if [ -n "$FU_PUSH" ] && [ "$FU_PUSH" != "$FU_NOW" ]; then
     asks="origin pushes to another place than the one the run pushed to: $FU_SAID"$'\n'
@@ -270,11 +291,16 @@ cmd_follow_up_start() {
     fi
     FU_REMOTE="$HEAD_ID" FU_STEP=fixing
   else
-    # The yes for a push to a part of the places was a yes for those places.
-    if [ "$LANDED" = part ] && [ "$FU_PUSH" != "$FU_NOW" ]; then LANDED=other; fi
+    # A yes was for the places of then: at others, nothing can be told of it.
+    { [ -z "$FU_YES" ] || [ "$FU_PUSH" = "$FU_NOW" ]; } \
+      || die "origin pushes to another place than when the yes was given for ${FU_YES:0:12}: $FU_SAID. Set it back, or end this one with follow-up-finish $feature --keep. Nothing is changed"
     # GitHub can be behind a push for a moment, so either is right in the midst
     # of one. After it, nothing more is pushed, and what came on top is no matter.
-    case "$LANDED:$PR_HEAD" in all:*|"none:$FU_REMOTE"|"part:$FU_REMOTE"|"part:$FU_YES") ;; *) LANDED=other ;; esac
+    case "$LANDED:$PR_HEAD" in
+      all:*|"none:$FU_REMOTE"|"part:$FU_REMOTE") ;;
+      part:*) fu_on_top "$PR_HEAD" || LANDED=other ;;
+      *) LANDED=other ;;
+    esac
     case "$LANDED" in
       all) FU_STEP=pushed ;;
       part) FU_STEP=approved ;;
@@ -294,12 +320,12 @@ cmd_follow_up_start() {
       *) die "someone else pushed to the branch while this follow-up was open: origin's is at $HEADS_SAID, the pull request at ${PR_HEAD:0:12}, and it began at ${FU_REMOTE:0:12}. End it with follow-up-finish $feature --keep, bring the branches together, and start again. Nothing is changed" ;;
     esac
   fi
-  asks="${tracked:+$tracked$nl}$asks"
+  asks="$FU_TRACKED$asks"
   FU_NEW="$fresh" FU_ACCEPT=''
   if [ -n "$asks" ]; then
     # The word also holds what is not shown whole: the bytes of the files, and
     # each address with its name, as two of them can read the same.
-    word="$(printf '%s\n' "$HEAD_ID" "$FU_NOW" "$files" "$asks" | git hash-object --stdin)"
+    word="$(printf '%s\n' "$HEAD_ID" "$FU_NOW" "$FU_KNOWN" "$files" "$asks" | git hash-object --stdin)"
     if [ "$accept" != "$word" ]; then
       [ -z "$accept" ] || printf 'What is there is another now than the yes was for. '
       printf '%sShow this to the person. With their yes, run follow-up-start again with --accept %s\n' "$asks" "$word"
@@ -367,19 +393,18 @@ $(git -c core.quotePath=false -c log.showSignature=false log --reverse --diff-me
 EOF
 }
 
-# fu_tested <last suite, JSON> <identity of the files, or nothing> — whether the
-# suite and the analyzer have a result for the commit that is here, whatever it
-# is: N pushes a commit so checked alone, and a yes to anything else would be a
-# yes to what nobody tested. FU_WHY says which has none. A result is of these
-# files, or, where they cannot be told apart, of this commit with nothing beside.
+# fu_tested <last suite, JSON> — whether the suite and the analyzer have a result
+# for the commit that is here, whatever it is: N pushes a commit so checked
+# alone, and a yes to anything else would be a yes to what nobody tested. FU_WHY
+# says which has none.
 # shellcheck disable=SC2016 # a jq program: its $ names are jq's
 FU_TESTED_JQ='
-  def here: type == "object" and (if .files != null and $files != "" then .files == $files else .head != null and .head == $head end);
+  def here: type == "object" and .head == $head;
   (if (try .gates.B.testCommand catch null) == "none" then true else ($suite | here and (.status == "done" or .status == "cited")) end) as $s
   | (try .followUps[-1].evidence.analyzer catch null | here) as $a
   | if $s and $a then "" elif $s then "the analyzer has" elif $a then "the full suite has" else "the full suite and the analyzer have" end'
 fu_tested() {
-  FU_WHY="$(jqs --argjson suite "$1" --arg files "$2" --arg head "$HEAD_ID" "$FU_TESTED_JQ" "$sf")" || die "$sf could not be read"
+  FU_WHY="$(jqs --argjson suite "$1" --arg head "$HEAD_ID" "$FU_TESTED_JQ" "$sf")" || die "$sf could not be read"
   [ -n "$FU_WHY" ] || return 0
   case "$FU_WHY" in *have) FU_WHY="$FU_WHY no result for this commit. Do both for it, and record them" ;; *) FU_WHY="$FU_WHY no result for this commit. Do it, and record it" ;; esac
   return 1
@@ -397,12 +422,12 @@ fu_suite() {
 # git quotes them.
 # shellcheck disable=SC2016 # a jq program: its $ names are jq's
 FU_SHOW_JQ='
-  def of_files: if $files == "" or .files == null then " Whether it is of the files as they are now is not known."
-    elif .files == $files then " It is of the files as they are now." else " The files are not the same now." end;
+  def of_files: if .head == null then " Whether it is of the files as they are now is not known."
+    elif .head == $files then " It is of the files as they are now." else " The files are not the same now." end;
   def ran($k): (try .followUps[-1].evidence[$k] catch null)
     | if type != "object" or (.outcome | one_of(["passed", "failed", "skipped"]) | not) then "not recorded."
       else "\(.outcome)" + (if .why == null then "." else ": \(.why | clean(200))." end) + of_files end;
-  "Full suite: \(suite_says($suite; $files; false).text)", "Analyzer: \(ran("analyzer"))", "Runtime check: \(ran("runtime"))"'
+  "Full suite: \(suite_says($suite | if type == "object" then .files = .head else . end; $files; false).text)", "Analyzer: \(ran("analyzer"))", "Runtime check: \(ran("runtime"))"'
 cmd_follow_up_show() {
   local suite files range state line tip n=0 word more=0 where='' FU_SEEN=''
   feature="$1"
@@ -443,8 +468,9 @@ cmd_follow_up_show() {
   esac
   if [ "$FU_STEP" != ended ] && fu_dirty; then printf 'Not committed: %s\n' "$FU_FILES"; else FU_FILES=''; fi
   suite="$(fu_suite)"
-  files="$(files_now)" || files=''
-  jq ${JQB:+"$JQB"} -r --argjson suite "$suite" --arg files "$files" "$SAYS_JQ $FU_SHOW_JQ" "$sf"
+  # What a result has to be of: this commit, with nothing beside it.
+  files="$(fu_commit)"
+  jq ${JQB:+"$JQB"} -r --argjson suite "$suite" --arg files "${files:-changed}" "$SAYS_JQ $FU_SHOW_JQ" "$sf"
   if [ $# -eq 2 ]; then
     pr_parts "$FU_AT" || die "$FU_WHY"
     # The commit the pull request is at: the last one that was pushed.
@@ -458,7 +484,7 @@ cmd_follow_up_show() {
   if ! fu_here; then :
   elif [ -n "$FU_FILES" ]; then FU_WHY='files here are in no commit'
   elif [ "$FU_NOW" != "$FU_PUSH" ]; then FU_WHY='origin pushes to another place than when this follow-up began'
-  elif fu_tested "$suite" "$files"; then printf 'A yes is for commit %s.\n' "$HEAD_ID"; return 0; fi
+  elif fu_tested "$suite"; then printf 'A yes is for commit %s.\n' "$HEAD_ID"; return 0; fi
   printf 'No yes is taken yet: %s.\n' "$FU_WHY"
 }
 fu_outcome() {
@@ -483,7 +509,6 @@ fu_clean() {
 # the head origin holds now. The whole id, as follow-up-show prints it: a yes
 # for what was seen, never for whatever is there by now.
 cmd_follow_up_approve() {
-  local files
   feature="$1"
   { [ $# -eq 2 ] && [ -n "$2" ]; } || die "usage: follow-up-approve <feature> <commit>"
   need_git_top
@@ -498,8 +523,7 @@ cmd_follow_up_approve() {
   [ "$2" = "$HEAD_ID" ] || die "that is not the commit this checkout is at, $HEAD_ID: show it, and ask again. No yes is recorded"
   [ "$HEAD_ID" != "$THERE" ] || die "there is nothing to push: origin holds this commit already"
   git merge-base --is-ancestor "$THERE" HEAD 2>/dev/null || die "the branch here does not hold origin's head, so a push would have to be forced: none is. No yes is recorded"
-  files="$(files_now)" || files=''
-  fu_tested "$(fu_suite)" "$files" || die "$FU_WHY, then show it and ask again. No yes is recorded"
+  fu_tested "$(fu_suite)" || die "$FU_WHY, then show it and ask again. No yes is recorded"
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
   state_write "$sf" '.followUps[(.followUps | length) - 1] |= (.step = "approved" | .approved = {head: $h, remoteHead: $r, at: $t})' \
     --arg h "$HEAD_ID" --arg r "$THERE" --arg t "$(now)"
@@ -509,9 +533,10 @@ cmd_follow_up_approve() {
 # GitHub too, and then the one command that is allowed. It names the commit and
 # the branch, so nothing committed meanwhile goes with it, and no tag: a tag can
 # start a release. git refuses it where a submodule's commit it names is nowhere
-# but here, and pushes no submodule by itself. Where something is another, the yes is used up. Where it could
-# not be read, the push waits and the yes stays. It stays too where the push has
-# reached a part of the places: the same command brings it to the rest.
+# but here, and pushes no submodule by itself. Where something is another, the
+# yes is used up, and the commit it was for stays known. Where it could not be
+# read, the push waits and the yes stays. It stays too where the push has reached
+# a part of the places: the same command brings it to the rest.
 cmd_follow_up_push_check() {
   local rc=0
   feature="$1"
@@ -519,13 +544,14 @@ cmd_follow_up_push_check() {
   need_git_top
   sf="$(cmd_validate "$feature")"
   fu_open
-  [ -n "$FU_YES" ] || die "no yes is recorded for a push: show the commits, ask, and record it with follow-up-approve"
+  case "$FU_STEP:$FU_YES" in approved:?*|pushed:?*) ;; *) die "no yes is recorded for a push: show the commits, ask, and record it with follow-up-approve" ;; esac
   fu_where || rc=$?
   if [ "$rc" -eq 0 ]; then
     case "$LANDED" in
       all) printf 'The push is done already, and is not made again.\n'; return 0 ;;
       none)
-        if ! fu_clean; then rc=1
+        if [ "$FU_STEP" = pushed ]; then FU_WHY="the push was done, and origin's branch does not hold it any more"; rc=1
+        elif ! fu_clean; then rc=1
         elif [ "$HEAD_ID" != "$FU_YES" ]; then FU_WHY="this checkout is at another commit than the yes was for: test it, then ask again"; rc=1; fi ;;
     esac
   fi
@@ -533,16 +559,17 @@ cmd_follow_up_push_check() {
     fu_ask "$FU_AT" || rc=$?
     if [ "$rc" -ne 0 ]; then :
     elif [ "$PR_HOME" != "$FU_HOME" ]; then FU_WHY="the pull request comes from another repository now"; rc=1
-    elif [ "$PR_HEAD" != "$FU_REMOTE" ] && [ "$PR_HEAD" != "$FU_YES" ]; then FU_WHY="the pull request is at another commit than origin's branch, ${PR_HEAD:0:12}"; rc=1; fi
+    elif [ "$PR_HEAD" != "$FU_REMOTE" ] && ! fu_on_top "$PR_HEAD"; then FU_WHY="the pull request is at another commit than origin's branch, ${PR_HEAD:0:12}"; rc=1; fi
   fi
-  if [ "$rc" -eq 1 ] && [ "$LANDED" = part ]; then
+  if [ "$rc" -eq 1 ] && [ "$FU_GOT" -eq 1 ]; then
     die "$FU_WHY. The push reached a part of the places already: $HEADS_SAID. Nothing more may be pushed until this is put right, and follow-up-finish $feature --keep ends it as it is"
   fi
   if [ "$rc" -eq 1 ]; then
-    state_write "$sf" '.followUps[(.followUps | length) - 1] |= (.step = "fixing" | .approved = null)'
+    state_write "$sf" '.followUps[(.followUps | length) - 1] |= (.step = "fixing")'
     die "$FU_WHY. The yes is used up, and nothing may be pushed: put it right, show it, and ask again"
   fi
   [ "$rc" -eq 0 ] || die "$FU_WHY. Nothing may be pushed until it can be read. The yes stays"
+  [ "$FU_OVER" -eq 0 ] || warn "one of the places holds a later commit on top of this one, so git refuses the push there: that is as it should be. pull-request says whether every place has it"
   printf "git push --no-follow-tags --recurse-submodules=check origin %s:'refs/heads/%s'\n" "$FU_YES" "$FU_BRANCH"
 }
 
@@ -550,7 +577,8 @@ cmd_follow_up_push_check() {
 # step. It ends as pushed when every place holds the approved commit, whatever
 # was committed after it, and as nothing when there is nothing to push. Commits
 # or changes that are left stop it, unless --keep says that they stay on this
-# machine. --keep ends it whatever the state is, and says what is known of it.
+# machine. --keep ends it whatever the state is, and says what is known of it. Of
+# other places than the yes was for, nothing is known.
 cmd_follow_up_finish() {
   local how='' n=0 keep=0 tip end
   feature="$1"
@@ -561,14 +589,17 @@ cmd_follow_up_finish() {
   tip="$(git rev-parse --verify --quiet "refs/heads/$FU_BRANCH")" || tip=''
   LANDED=none end="$tip"
   # A yes may have become a push that nobody wrote down. Where the branch was
-  # deleted since, the pull request still says what it held.
+  # deleted since, the pull request still says what it held: of one place, and
+  # never of a second.
   if [ -n "$FU_YES" ]; then
     if ! fu_place; then LANDED=unknown HEADS_SAID=''
-    elif [ "$LANDED$HEADS_ONE" = other1 ]; then
+    elif [ "$FU_NOW" != "$FU_PUSH" ]; then LANDED=unknown HEADS_SAID="origin pushes to another place than the yes was for"
+    elif [ "$LANDED$HEADS" = "other-"$'\n' ]; then
       fu_ask "$FU_AT" || true
-      if [ "$PR_HEAD" = "$FU_YES" ] || fu_on_top "$PR_HEAD"; then LANDED=all; fi
+      if fu_on_top "$PR_HEAD"; then LANDED=all; fi
     fi
-    if [ "$LANDED" = other ]; then LANDED=unknown HEADS_SAID="origin's branch holds $HEADS_SAID"; fi
+    if [ "$LANDED$FU_GOT" = other1 ]; then LANDED=part
+    elif [ "$LANDED" = other ]; then LANDED=unknown HEADS_SAID="origin's branch holds $HEADS_SAID"; fi
   fi
   case "$LANDED:$keep" in
     all:*) how=pushed end="$FU_YES" ;;
