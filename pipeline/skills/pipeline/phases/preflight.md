@@ -38,7 +38,7 @@ the layers" in `${CLAUDE_PLUGIN_ROOT}/docs/configuration.md`.
 | `verifyCommand` | unset | N.5's fallback strategy |
 | `releaseCommand` | unset | Phase O's exact command |
 | `devCommand` | unset | N.5 web strategy's server |
-| `implementer` | unset | Pre-answers G's implementer question: `claude` or `handoff`; `ask` restores the stop. It never pre-answers the review question |
+| `implementer` | unset | Pre-answers G's implementer question: `claude` or `handoff`; `ask` restores the stop. It never answers commits or pauses |
 | `maxVerifyIters` | 5 | Phase J and N cap |
 | `suiteReuse` | `commit` | What a kept suite result must match: `commit` (files, HEAD's commit and index), `files`, or `off` |
 | `suiteReuseSkips` | `false` | N may cite J's result with skips |
@@ -60,7 +60,8 @@ before this call — the `--base-branch` flag goes as
 `--base-branch-override`, never as `--base-branch`),
 parse its stdout as JSON, and render the probe block — the Implementer
 line only when the key resolves to a value, per **Implementer:** below,
-and the Branch, Spec folder and Trailers lines only when set or recorded.
+the Branch, Spec folder, Trailers and Review mode lines only when set or
+recorded, and Not asked only with a flag it names, per **Not asked:** below.
 On every re-entry (`--resume`, `--from`, or a resume chosen at decision
 item 8's prompt), render the block from the state file, again if it was
 already shown, once decision item 7's lock is held and the tracked-state
@@ -78,6 +79,8 @@ Branch       : <featureBranch>  (from --branch)
 Spec folder  : <specDir>  (from --spec-dir)
 Trailers     : <each trailer>  (from <its layer>)
 Implementer  : <claude|handoff|ask>  (from <implementerSource>)
+Review mode  : <commits|pauses>  (from --review-mode)
+Not asked    : <what this command line does without a question>
 Remote       : <remote.kind>  (gh <present/absent>)
 Available    : <capabilities that are true — git only when gitUsable is true too, and gitUsable itself is no tool — plus the handoff and code-review skills and the browser tools, probed here>
 Missing      : <the rest>
@@ -167,9 +170,7 @@ through 10 keep the numbers they have always had.
    on, so a session that dies before it may ask once more. On a
    resume, read "The constitution offer on a resume" in
    `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md` first. The offer is a conditional stop that `--auto` does not
-   collapse — like C, and like G, which asks its review question on
-   every fresh `claude` run and its implementer question whenever
-   `implementer` is unset or `ask`,
+   collapse — like C, and like G where no one answered it in advance,
    it needs an answer only the owner can give,
    and no answer is ever invented for it. An accepted write is staged
    by K as its own separate commit, named like every other path — a
@@ -180,7 +181,8 @@ through 10 keep the numbers they have always had.
     that is none of `claude`, `handoff` or `ask` — unset is not a value
     and never stops anything): stop and name the value — never coerced,
     never treated as unset. Before naming it, read "An illegal
-    implementer value" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`.
+    implementer value" in `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`. A
+    `--review-mode` that is neither `commits` nor `pauses` stops the same way.
 11. **git absent or unusable** (`capabilities.gitUsable` false): stop. This item FIRES
     FIRST — before item 1 and before every other decision on this list.
     It is numbered eleventh only so items 1 to 10 keep their numbers,
@@ -203,6 +205,11 @@ run's state file records one, read
 
 **Implementer:** render this line as "The Implementer line" in
 `${CLAUDE_PLUGIN_ROOT}/docs/configuration.md` says, and Test command as "The Test command line" there.
+
+**Not asked:** name each, with its flag: the local commits as each piece is
+built (`--review-mode commits`), K's commit and L's push and pull request
+(`--auto`), and the release (`--auto-release`). A person must see, before
+anything is spent, that a run may reach its end with no question.
 
 **Seed forms.** The seed is interpreted three ways, in order:
 

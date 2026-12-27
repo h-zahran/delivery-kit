@@ -132,7 +132,9 @@ string holds the implementer answer alone and has no review answer; read
 it that way, never as an error.
 On a resume into an unfinished G whose `gates.G` is a plain string, G
 records the review answer by turning `gates.G` into an object: `answer`
-takes the string it held, and `reviewMode` the review answer.
+takes the string it held, and `reviewMode` the review answer. With
+`--review-mode` typed on the re-entry, `progress.sh review-mode` writes that
+same object, and G asks nothing.
 
 ## A re-entry into G
 
@@ -149,7 +151,9 @@ the G rule below before going on.
 
 A re-entry that finds
 `gates.G.reviewMode` recorded never asks it again, and no flag replaces
-it. If a `--implementer handoff` typed on a re-entry replaces a recorded
+it, `--review-mode` included: `progress.sh review-mode` says which answer
+stands. Keep `reviewMode`, and `reviewModeFrom` where it is there, in every
+write of `gates.G`; the script refuses one that drops them. If a `--implementer handoff` typed on a re-entry replaces a recorded
 `claude`, the recorded review answer stays in the state file unused,
 commits already made stand, and the rest of the run follows the
 single-commit flow, saying so in that one line. A re-entry into G whose

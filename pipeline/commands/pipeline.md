@@ -15,4 +15,6 @@ error to raise, not this command's.
 The skill splits the arguments: each flag its Flags table names, with the
 value it takes, is a flag wherever it stands, and everything else, in its
 order, is the seed. So `/pipeline --auto Phase 3: Login` runs the seed
-`Phase 3: Login` with `--auto`.
+`Phase 3: Login` with `--auto`. A `--` that stands alone ends the flags: all
+after it is the seed, so a feature whose words name a flag can be described
+without giving that flag.

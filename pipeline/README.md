@@ -115,7 +115,7 @@ stop a run are listed under the table.
 | Gate | Phase | You see | Skippable by |
 |---|---|---|---|
 | Clarify | C | Every question, one at a time | nothing — only you know the answers |
-| Implementer | G | Who builds it: here, or a package for a cheaper model. Then, for a build here, how you review it: commits or pauses | the `implementer` setting answers who builds; nothing answers commits or pauses |
+| Implementer | G | One question, three choices: build here with a commit per piece, build here with a pause before each piece's commit, or a package for a cheaper model | the `implementer` setting answers who builds; only `--review-mode`, typed in the command, answers commits or pauses |
 | Commit | K | The commit list (a merged-in branch shows only as its merge), each commit with its message and files; then what is left and the exact commit message | `--auto`, unless a path lies outside the feature or there is a commit it cannot show |
 | Push & PR | L | Branch name, PR title, the full body with its review guide | `--auto`, except for the stops L names itself, such as a commit it cannot show |
 | Release | O | The exact command, and where it publishes | `--auto-release` only |
@@ -139,11 +139,14 @@ page](docs/configuration.md#the-implementer-key) has the whole range. In pause
 mode the run also stops before each piece's commit; that is a stop you chose,
 not a gate.
 
-> **Worth knowing before you automate.** No fresh run reaches the end without
-> stopping: a run that builds here stops at G to ask how you want to review, and
-> a handoff run parks at H. A run re-entered past G is different — with `--auto`
-> and no release command, it can reach the end without a gate asking anything (a
-> pause, in pause mode, still stops it). The `implementer` setting can come from
+> **Worth knowing before you automate.** A fresh run can reach the end without
+> asking you anything, but only when you typed both `--auto` and
+> `--review-mode commits` and the `implementer` setting is `claude`. It then
+> commits, pushes and opens the pull request by itself; publishing still needs
+> `--auto-release`. Without `--review-mode`, a run that builds here stops at G,
+> and a handoff run parks at H. A run re-entered past G is different — with
+> `--auto` and no release command, it can reach the end without a gate asking
+> anything (a pause, in pause mode, still stops it). The `implementer` setting can come from
 > a config file you did not write; that is why pre-flight prints an
 > `Implementer` line naming which file or flag the value came from. Set
 > `implementer` to `ask` to take the implementer question back on a fresh run.
@@ -221,7 +224,8 @@ the lock, and never advances a phase.
 | `--until <phase>` | Stop cleanly after that phase — state intact, lock released, resumable. |
 | `--from <phase>` | Re-enter earlier. Refused unless the artefact that phase consumes exists. |
 | `--dry-run` | Leaves a branch, a spec folder and a state file behind (see below the table). Runs the spec phases for real, then prints what the rest would do and stops. |
-| `--implementer <claude\|handoff\|ask>` | Pre-answer the implementer question, or restore it. |
+| `--implementer <claude\|handoff\|ask>` | Pre-answer who builds, or restore the question. |
+| `--review-mode <commits\|pauses>` | Pre-answer how you review a build here, for this run alone. No configuration file can. |
 | `--base-branch <name>` | Cut the feature branch from this branch. Beats the remote's default. |
 | `--branch <name>` | Name the feature branch. Default: the run's name. |
 | `--spec-dir <path>` | Name the spec folder. Its last segment is the run's name. |
@@ -316,7 +320,7 @@ write. Declining is fine: the run works the same, without the card.
 | "this session does not hold the repository lock", or "is held by another session" | Every command that writes to a run needs the lock, so two sessions cannot write one run | Resume with `/pipeline --resume`: it takes the lock. If the other session still works, leave the run to it. If it is gone, run `progress.sh lock-release <feature> --other-session`, then resume. |
 | "needs the test baseline" or "needs G's answer" | `--from H` or later skipped the phase that records it | Use the `--from` the message names. |
 | "…is locked by another write (.delivery-kit/lock.lock)" | Another `lock-take` or `lock-release` was claiming the lock at that moment | Wait about a minute and rerun: a claim takes a second, and a guard left by a process that died is broken after a minute. |
-| A run reached the end without asking you anything | A re-entry past G — `--resume` into a run already past G, or `--from` a later phase — with `--auto`, and no release command (or `--auto-release`). A fresh run always stops: at G, or parked at H for a handoff. | Re-enter without `--auto`: the commit and push gates then ask wherever they have no answer yet, and a commit gate that `--auto` collapsed asks again. Check the `Implementer` line in the pre-flight block: it names the layer the implementer answer came from. |
+| A run reached the end without asking you anything | A re-entry past G — `--resume` into a run already past G, or `--from` a later phase — with `--auto`, and no release command (or `--auto-release`). Or a fresh run with `--auto`, `--review-mode commits` and `implementer` set to `claude`: pre-flight's `Not asked` line said so. | Re-enter without `--auto`: the commit and push gates then ask wherever they have no answer yet, and a commit gate that `--auto` collapsed asks again. Check the `Implementer` line in the pre-flight block: it names the layer the implementer answer came from. |
 | A phase was skipped | A capability is missing | Pre-flight named it, and the reason, before work started. Scroll back to the `Will skip` lines. |
 
 On Windows, also read [the Windows notes](../README.md#windows).

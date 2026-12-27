@@ -61,8 +61,9 @@ and never advances a phase — it reports.
    `gates.J` also holds, is not such an entry. Otherwise read `gate` in
    step 3's object, which the script judges from this same file, older
    shapes included: never judge `gates` yourself. It names the question the
-   run is parked at: `clarify` at C; `implementer`, then `review` (commits
-   or pauses), at G; `commit` at K; `push` at L; `release` at O. It says
+   run is parked at: `clarify` at C; `implementer`, the whole
+   question, or `review`, when only commits or pauses is left, at G;
+   `commit` at K; `push` at L; `release` at O. It says
    that no answer is recorded, not that the question is on a screen now. A
    `gate` of null names no question. Then match `current_phase` to one
    bullet, for what `gate` cannot say.

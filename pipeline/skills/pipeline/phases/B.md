@@ -7,7 +7,8 @@ run `progress.sh init <feature> <branch> <base> <projectType> --started
 branch to cut, named `--branch`, else the feature's name; `init` is
 idempotent, so a resume finds the run rather than clobbering it). Then take the lock (`progress.sh lock-take <feature>
 <session>`). A state file `init` finds already there is checked
-next, as Resume says, before anything in it is used. Move A's seed into the run directory, and start phase
+next, as Resume says, before anything in it is used. With `--review-mode`, run
+`progress.sh review-mode <feature> <mode>` now, and print its line. Move A's seed into the run directory, and start phase
 tracking with `phase-start <feature> B`. A constitution answer held
 aside at pre-flight is written into `gates.constitution` here, in the
 same breath as the seed. A `.gitignore` answer held aside at pre-flight

@@ -721,7 +721,7 @@ no_start() {
   # suite-base (feature 053; its internal suite-base-run, started by
   # suite-base alone, is not listed), and to thirty-four with question, edited here rather than pinned by a
   # second, weaker test beside this one.
-  [[ "$output" == *"<init|branch-cut|read|validate|phase-start|phase-done|rules|question|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|report-check|ask-later|pending|answer|pending-check|abandon|get|board>"* ]]
+  [[ "$output" == *"<init|branch-cut|read|validate|phase-start|phase-done|rules|review-mode|question|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|report-check|ask-later|pending|answer|pending-check|abandon|get|board>"* ]]
 }
 
 @test "validate names the file and the key when completed_phases is not a list" {

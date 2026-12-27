@@ -82,7 +82,7 @@ on_exit() {
   if [ "$SOFT_EXIT" = 1 ] && [ "$rc" -ne 0 ]; then warn "no question time is recorded, and the run goes on"; exit 0; fi
 }
 trap on_exit EXIT
-usage() { die "usage: progress.sh <init|branch-cut|read|validate|phase-start|phase-done|rules|question|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|report-check|ask-later|pending|answer|pending-check|abandon|get|board> <feature> [args]"; }
+usage() { die "usage: progress.sh <init|branch-cut|read|validate|phase-start|phase-done|rules|review-mode|question|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|report-check|ask-later|pending|answer|pending-check|abandon|get|board> <feature> [args]"; }
 
 # tap-check, report-check and rules need no jq: they read with awk, and the
 # repository's scripts/check-suite.sh calls the first, which needs only bash and
@@ -293,7 +293,7 @@ state_root_untracked() {
 # once. question records a wait. Every stamp is UTC, in whole seconds.
 # unasked($p) is true for a gate that holds the owner's answer with no wait:
 # G's questions, implementer and review, are waits of F.5 when they are put
-# while the base suite runs.
+# while the base suite runs. A review mode typed in advance was no question.
 # A measure stops nothing: a `timing` that does not read is replaced by one
 # that says its start is unknown, as is one a release before this never made.
 # shellcheck disable=SC2016 # a jq program: its $ names are jq's
@@ -306,7 +306,7 @@ TIMING_DEFS='
   def shut($was; $now): map(if .outcome == $was then .outcome = $now else . end);
   def unasked($p): (try .gates[$p] catch null) as $g
     | ($g | type) == "object"
-      and (if $p == "G" then ($g.reviewMode | type) == "string"
+      and (if $p == "G" then ($g.reviewMode | type) == "string" and $g.reviewModeFrom == null
            elif $p == "K" or $p == "L" then ($g.answer | type == "string" and (test("^auto") | not))
              and ($p == "K" or $g.joint != true)
            else false end)
@@ -474,6 +474,38 @@ cmd_branch_cut() {
     die "git could not switch to branch '$b', and nothing changed: $err_s"
   fi
   printf 'switched to branch %s\n' "$b"
+}
+
+# review-mode <feature> <commits|pauses> — --review-mode, as the person typed it
+# in this run's command: how they review the pieces, answered before G asks. It
+# is recorded with where it came from, which no other command writes, and an
+# answer that is there is never replaced (see state-set). One line says what
+# holds from here on; where the run has no pieces to review, nothing is written.
+cmd_review_mode() {
+  local mode="${2:-}" how
+  feature="$1"
+  [ $# -eq 2 ] || die "usage: review-mode <feature> <commits|pauses>"
+  case "$mode" in commits|pauses) ;; *) die "--review-mode takes commits or pauses, and nothing else" ;; esac
+  sf="$(cmd_validate "$feature")"
+  state_lock "$sf"
+  # shellcheck disable=SC2016 # a jq program: its $ names are jq's
+  how="$(jqs '.gates.G as $g | ($g | type) as $t
+    | (if $t == "object" then $g.answer else $g end) as $a | (if $t == "object" then $g.reviewMode else null end) as $m
+    | if $m == "commits" or $m == "pauses" then "kept " + $m
+      elif ($a | tostring | test("^handoff"; "i")) or (.completed_phases | index("G")) != null then "none"
+      elif $t == "object" or $t == "string" or $t == "null" then "new" else "odd" end' "$sf")" || die "$sf could not be read"
+  # shellcheck disable=SC2016 # a jq program: its $ names are jq's
+  case "$how" in
+    new)
+      state_write "$sf" '.gates.G |= ((if type == "object" then . elif type == "string" then {answer: .} else {} end)
+        + {reviewMode: $m, reviewModeFrom: "--review-mode"})' --arg m "$mode"
+      printf 'review mode: %s, from --review-mode\n' "$mode" ;;
+    "kept $mode") printf 'review mode: %s, as this run recorded it\n' "$mode" ;;
+    kept*) printf 'review mode: %s, as this run recorded it; --review-mode %s changes nothing\n' "${how#kept }" "$mode" ;;
+    none) printf 'review mode: not used: this run builds from a package, or its G ended without one, and it keeps its single commit\n' ;;
+    *) die "$sf: gates.G is none of the shapes a run records" ;;
+  esac
+  state_unlock
 }
 
 # RUN_NEEDS_JQ — what the phases from H on stand on, in one word: "ok";
@@ -3260,6 +3292,15 @@ cmd_state_set() {
       jq -e "${VARGS[@]}" "$VPRE"'((.gates | has("pending")) == ($v | has("pending"))) and (.gates.pending == $v.pending)' "$sf" > /dev/null \
         || die "a whole-gates write must keep gates.pending as it is: it is written only by ask-later and answer"
     fi
+    # How the owner reviews the pieces is consent to commits: once there, no
+    # write drops or changes it, and only review-mode says that it was typed.
+    if [ -z "$sub" ] || [ "$sub" = G ]; then
+      # shellcheck disable=SC2016 # a jq program: its $ names are jq's
+      jq -e --arg s "$sub" "${VARGS[@]}" "$VPRE"'def m: if type == "object" then [.reviewMode, .reviewModeFrom] else [null, null] end;
+          (.gates.G | m) as $o | ((if $s == "" then $v.G else $v end) | m) as $n
+          | $o[1] == $n[1] and (($o[0] != "commits" and $o[0] != "pauses") or $o[0] == $n[0])' "$sf" > /dev/null \
+        || die "this write would drop or change gates.G.reviewMode, or where it came from: keep both as they are recorded. Only the owner's answer at G or --review-mode sets them, once"
+    fi
   fi
   # measurements.i belongs to i-measure: a write here could forge a passing record
   # past phase-done I, or drop a recorded number in silence.
@@ -5226,6 +5267,7 @@ case "$cmd" in
   validate)      cmd_validate "$feature_arg" >/dev/null ;;
   phase-start)   cmd_phase_start "$feature_arg" "${3:-}" ;;
   phase-done)    cmd_phase_done "$feature_arg" "${3:-}" ;;
+  review-mode)   shift 2; cmd_review_mode "$feature_arg" "$@" ;;
   question)      shift 2; cmd_question "$feature_arg" "$@" ;;
   from-validate) cmd_from_validate "$feature_arg" "${3:-}" ;;
   lock-take)     cmd_lock_take "$feature_arg" "${3:-}" ;;
