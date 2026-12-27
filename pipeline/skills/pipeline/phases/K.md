@@ -73,3 +73,4 @@ and records it as kind `constitution`.
 When `<base>..HEAD` holds a commit and K has nothing left to commit,
 follow "K and L as one stop" in
 `${CLAUDE_PLUGIN_ROOT}/docs/rare-paths.md`.
+<!-- end -->

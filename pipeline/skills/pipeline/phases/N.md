@@ -24,3 +24,4 @@ re-own it. Report it as accepted, carry it exactly as J's duty carries it, and
 never re-enter a fix loop the owner already ended — an answer given at a stop
 binds the phases downstream of it, and re-fixing what was accepted overrides
 the human as surely as marking it resolved would.
+<!-- end -->

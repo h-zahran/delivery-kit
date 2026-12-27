@@ -5,3 +5,4 @@ each task is independently verifiable when done; tasks are ordered so
 nothing consumes what a later task produces; no task mixes
 implementation with a deploy, migration or release verb. Rewrite tasks
 that fail the audit. Record `artifacts.tasks`.
+<!-- end -->

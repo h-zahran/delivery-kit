@@ -76,3 +76,4 @@ conflicting work is serialised. One board item per task, updated live.
 Record `last_task` after each completion so resume re-enters mid-phase.
 In the piece flow, fan-out stays within one piece: it never crosses a
 piece boundary.
+<!-- end -->

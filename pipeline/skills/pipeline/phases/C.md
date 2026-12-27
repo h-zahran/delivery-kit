@@ -5,3 +5,4 @@ is the gate that needs knowledge only the owner has; `--auto` never
 collapses it. Loop until the tool has no questions or `maxClarifyPasses`
 is reached; a cap breach is a conditional stop: show what is still
 unclear and ask whether to proceed anyway.
+<!-- end -->

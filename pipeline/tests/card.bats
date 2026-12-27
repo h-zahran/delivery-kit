@@ -401,22 +401,26 @@ gates_are() {
   card_untouched
 }
 
+# rules_end <phase> — the last line phase-start prints for a phase.
+rules_end() { bash "$PROG" rules "$1" | tail -1; }
+
 @test "no card outside a git repository, and the run's commands work" {
   mkdir "$BATS_TEST_TMPDIR/plain"
   cd "$BATS_TEST_TMPDIR/plain"
   export GIT_CEILING_DIRECTORIES="$BATS_TEST_TMPDIR"
   started
-  run --separate-stderr bash "$PROG" phase-start "$F" H
-  [ "$status" -eq 0 ] && [ -z "$output$stderr" ] || { echo "$status: $output$stderr"; false; }
+  quiet '' phase-start "$F" H
   [ ! -e .delivery-kit/cards ] || { echo "a card folder was made"; false; }
 }
 
 # quiet <want> <args...> — the command succeeds, prints <want> on stdout and
-# nothing on stderr.
+# nothing on stderr. phase-start answers with the rules of its phase: there it
+# is asked that nothing follows them, so the card added no word.
 quiet() {
   local want="$1"
   shift
   run --separate-stderr bash "$PROG" "$@"
+  if [ "$1" = phase-start ]; then want="$(rules_end "$3")"; output="${output##*$'\n'}"; fi
   [ "$status" -eq 0 ] || { echo "$* failed: $stderr"; return 1; }
   [ "$output" = "$want" ] || { echo "$* printed: $output"; return 1; }
   [ -z "$stderr" ] || { echo "$* said: $stderr"; return 1; }
@@ -451,7 +455,7 @@ quiet() {
   # One writer that comes and goes frees the reader, so none outlives the test.
   [ "$n" -lt 100 ] || { : > .delivery-kit/lock; echo "it waits for the pipe"; false; }
   wait "$pid"
-  [ ! -s out.txt ] || { cat out.txt; false; }
+  [ "$(tail -1 out.txt)" = "$(rules_end B)" ] || { cat out.txt; false; }
   card_untouched
   no_leftovers
 }

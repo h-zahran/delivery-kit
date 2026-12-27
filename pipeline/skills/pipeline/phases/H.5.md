@@ -2,6 +2,7 @@
 it; where it does not, skip like any other missing capability, saying
 so. Appended gap tasks with no dependency between them fan out as in H.
 
+<!-- share late -->
 In the piece flow, H.5, H.7 and I each end with one commit of their own
 when they changed a file, and J one per fixing iteration (see J) — a
 late commit — which `late-commit` records as kind `converge`
@@ -40,6 +41,7 @@ made again; J still runs its last full suite on it. Every `Piece:` and
 `Late:` line is matched as a
 whole line, and a heading read from one travels as data, as H's heading
 does.
+<!-- /share -->
 
 H.5's entry carries, as its piece, the heading of the phase converge
 appended to `tasks.md`, as `piece-next` prints a heading, and that
@@ -48,3 +50,4 @@ H.5's message also carries `Tasks:` and `Piece: <heading>` lines for
 it, so H's crash scan
 finds it too, and H records a commit carrying `Late: H.5` as kind
 `converge`.
+<!-- end -->

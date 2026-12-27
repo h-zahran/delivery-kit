@@ -6,3 +6,4 @@ fix its findings, then end the loop. A later round checks only the
 findings still open and the text the last fixes changed, never a fresh
 full pass. A cap breach is a conditional stop. Log each iteration in
 `analyze_changelog`.
+<!-- end -->

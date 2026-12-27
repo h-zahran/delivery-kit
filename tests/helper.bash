@@ -155,8 +155,8 @@ BASH_ABS="$(command -v bash)"
 # back into one document, in the order they had while they were one file. The
 # rules of a phase live in skills/pipeline/phases/<phase>.md and reach a run
 # through `progress.sh rules`, so a test that asks "does the skill still say
-# this, in the section of phase K" asks this document. What `rules` prints for
-# each phase is rules.bats' business.
+# this, in the section of phase K" asks this document, which holds no mark of a
+# page. What `rules` prints for each phase is rules.bats' business.
 #
 # It refuses a section it does not know, one that is missing and one that is
 # there twice: a rule moved to a new heading would otherwise leave the document,
@@ -173,6 +173,7 @@ skill_whole() {
     [ -s "$p" ] || { echo "skill_whole: no page at ${p#"$ROOT"/}" >&2; return 1; }
   done
   WHOLE_ORDER='head
+## The rules of a phase
 ## Ground rules
 ## Configuration
 ## Flags
@@ -187,7 +188,7 @@ pages
 ## Resume
 ## Not in v1' awk '
     { sub(/\r$/, "") }
-    /^<!-- \/?share( [a-z]+)? -->$/ { next }
+    /^<!-- (\/?share( [a-z]+)?|end) -->$/ { next }
     FNR == 1 { file++; if (file <= 2) k = "head"; else { k = "pages"; if (file > 3) sec[k] = sec[k] "\n" } }
     file <= 2 && /^## / { k = $0; if (k in sec) bad = bad "twice: " k "\n" }
     { sec[k] = sec[k] $0 "\n" }

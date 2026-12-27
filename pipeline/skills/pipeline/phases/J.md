@@ -1,9 +1,15 @@
 **J — analyzer and full suite.** Run `analyzeCommand`, then
-`testCommand` (or cite the suite, as F.5 allows, without `--base`). Classify every failure against
+`testCommand` (or cite the suite, as F.5 allows, without `--base`).
+
+<!-- share classify -->
+Classify every failure against
 `test_baseline` and its kept reports, by file, name and message; one they
 do not show is new:
 pre-existing failures are reported, not owned; new failures are this
-run's to fix. Fixes for independent failures fan out. Loop until clean
+run's to fix.
+<!-- /share -->
+
+Fixes for independent failures fan out. Loop until clean
 against baseline, at most `maxVerifyIters` iterations; a cap breach is a
 conditional stop — show the failures that survived and ask whether to
 continue; a hard failure still stops the run outright.
@@ -13,6 +19,7 @@ commit; a new failure there is fixed, committed and run again, within
 writes nothing after its last full-suite run but the record commit below,
 so N can cite that run.
 
+<!-- share carry -->
 A breach the owner waves through carries a duty the other caps do not:
 record the surviving failures in the state file, and carry them into J's
 own commit message and the pull-request body. In the single-commit flow
@@ -49,3 +56,5 @@ machine path or a user name,
 record the fact and its location, never the value. A commit message and a
 pull-request body leave the machine, and under `--auto` no gate stands
 between them and whoever can read the repository.
+<!-- /share -->
+<!-- end -->

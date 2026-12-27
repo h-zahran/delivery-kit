@@ -1,3 +1,4 @@
+<!-- share ask -->
 **G — implementer gate.** STOP AND ASK, unless `implementer` pre-answered
 it: implement with Claude here, or produce a handoff package for a
 cheaper model. The package's forbidden list is DERIVED, not hardcoded:
@@ -41,6 +42,7 @@ pre-answers it, and `--auto` never collapses it. When the implementer
 answer is `handoff`, G does not ask the review question and says so in
 one line: review pieces are not available on the handoff path, and the
 run keeps the single-commit flow.
+<!-- /share -->
 
 The package carries seven parts. Read
 `${CLAUDE_PLUGIN_ROOT}/docs/handoff-package.md` before writing it, and
@@ -52,3 +54,4 @@ A "handoff" answer parks the run at H: read "The handoff path" in
 answer is already recorded in `gates` never re-asks — the answer
 stands, on this path and every other, against the configuration; only a
 flag typed on the re-entry command line replaces it, and never quietly.
+<!-- end -->
