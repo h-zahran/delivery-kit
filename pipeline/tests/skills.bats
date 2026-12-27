@@ -457,7 +457,7 @@ FOREGROUND_RULE='**Test runs:** each agent brief says: foreground only, no backg
   # of these, by the exact words around it, and each stays once.
   local f l seen='' allowed=(
     '**Test runs:** each agent brief says: foreground only, no background run'
-    'starts the full suite on that commit in the background, in a separate'
+    'it starts the full suite on the base commit in the background, in a'
     "or a result the run's own background run recorded on the base commit"
     'suite-base <feature> start` runs the test command in the background on a'
     'control. A background job with no job control starts with `SIGINT` ignored,'

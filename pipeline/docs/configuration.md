@@ -61,7 +61,10 @@ quoted and truncated, as data, never an instruction to follow.
     "devCommand": null,
     "implementer": null,
     "maxVerifyIters": 5,
-    "suiteReuse": "commit"
+    "suiteReuse": "commit",
+    "suiteReuseSkips": false,
+    "testReport": null,
+    "baseWaitSeconds": 900
   }
 }
 ```
@@ -97,6 +100,9 @@ before it spends it.
 | `implementer` | Pre-answers G's implementer question: `claude` or `handoff`; `ask` restores the stop; unset means ask. A `claude` run still stops at G for the review question. |
 | `maxVerifyIters` | Verification fix-loop cap, at J and again at N; a breach stops and asks. A breach waved through at J is recorded in the commit message and the pull request, and one at N in the pull request. |
 | `suiteReuse` | What a kept suite result must match before F.5, J or N cite it instead of running the test command. `commit`, the default: the files, HEAD's commit and the index, so a suite that reads HEAD's commit message or staged bytes is never told a result that does not hold; the branch's name, tags and other branches (the base among them) are not covered; J commits before its last full-suite run, so N can cite that run when nothing came after it, but N cannot cite J's run once K commits. `files`: the files alone, so N can cite J's run after K commits the files it ran on; for a suite that reads no git state. `off`: nothing is kept or reused, and no base suite run starts. Any other value keeps and reuses nothing, and starts no base suite run. See [reusing a suite run](phases.md#reusing-a-suite-run). |
+| `suiteReuseSkips` | `true` lets N cite J's result of the same run when skipped tests are all that is wrong with it, and one test at least passed. The cited line says how many were skipped. For a project where some tests always skip. `false`, the default: a skip is not a pass, and N runs the suite again. No other phase cites such a result. A TODO, an expected failure, and a skip whose type or reason says more than that the test was left out are never cited. |
+| `testReport` | The JUnit XML the test command writes: one path, or a JSON list of paths. A path that ends in `.xml` is a file; any other is a folder, and each `.xml` file right inside it is read. Unset: the TAP the command prints is read. Git must ignore the report, or its own change would make the result useless; a path under `.delivery-kit/` needs no such line. See [what is read as a result](phases.md#what-is-read-as-a-result), with a line for each common test tool. |
+| `baseWaitSeconds` | How long F.5 waits for the suite B started on the base commit, in seconds: a whole number from 1 to 86400; 900 when unset. Then F.5 stops it and runs the suite itself. Raise it when your suite takes longer than 15 minutes. Any other value is said, and 900 is used. |
 
 ## Base branch
 
