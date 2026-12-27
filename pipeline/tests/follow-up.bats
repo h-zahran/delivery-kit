@@ -338,27 +338,32 @@ SHOWN
 }
 
 @test "the places a push goes to are shown, with no password in them" {
-  local at shows
+  local is at shows
   ended
   p follow-up-start "$F" me
-  while IFS=' ' read -r at shows; do
+  while IFS=' ' read -r is at shows; do
     [ -n "$at" ] || continue
     git remote set-url --push origin "$at"
     run bash "$PROG" follow-up-show "$F"
     [[ "$output" == *$'\n'"Goes to: branch $F of acme/app, where origin pushes to: $shows"$'\n'* ]] || { echo "$at"; echo "$output"; false; }
     [[ "$output" != *hidden* ]] || { echo 'a password is shown'; echo "$output"; false; }
-    case "$shows" in
-      github.com/acme/app.git|GitHub.com:Acme/App|github.com:acme/app.git) [[ "$output" != *'not plainly'* ]] || { echo "$at"; echo "$output"; false; } ;;
+    case "$is" in
+      plain) [[ "$output" != *'not plainly'* ]] || { echo "$at"; echo "$output"; false; } ;;
       *) [[ "$output" == *'not plainly acme/app on GitHub'* ]] || { echo "$at"; echo "$output"; false; } ;;
     esac
   done <<'PLACES'
-https://me:hidden@github.com/acme/app.git github.com/acme/app.git
-https://hi@hidden@github.com/acme/app.git?t=hidden github.com/acme/app.git
-git@GitHub.com:Acme/App GitHub.com:Acme/App
-git@github.com:acme/app.git github.com:acme/app.git
-ssh://git@github.com:22/other/app.git github.com:22/other/app.git
-https://example.invalid/github.com/acme/app.git example.invalid/github.com/acme/app.git
-https://me:hid/den@hidden@github.com/acme/app an address with an @ in its path, which is not shown
+plain https://me:hidden@github.com/acme/app.git github.com/acme/app.git
+plain https://hi@hidden@github.com/acme/app.git github.com/acme/app.git
+plain git@GitHub.com:Acme/App GitHub.com:Acme/App
+plain git@github.com:acme/app.git github.com:acme/app.git
+other https://github.com/acme/app.git?t=hidden github.com/acme/app.git
+other ssh://git@github.com:22/other/app.git github.com:22/other/app.git
+other https://example.invalid/github.com/acme/app.git example.invalid/github.com/acme/app.git
+other http://github.com/acme/app.git http://github.com/acme/app.git
+other x::https://me:hidden@github.com/acme/app.git x::https://github.com/acme/app.git
+other https://example.invalid#@github.com/acme/app.git an address with an @ in its path, which is not shown
+other https://example.invalid?t=hidden/acme/app.git example.invalid
+other https://me:hid/den@hidden@github.com/acme/app an address with an @ in its path, which is not shown
 PLACES
   # A second place is named beside the first.
   git remote set-url --push origin https://github.com/acme/app.git
@@ -382,6 +387,14 @@ PLACES
   run bash "$PROG" follow-up-show "$F"
   [[ "$output" == *$'\nCommits: 1, not pushed, and 2 that came in with a merge.\n'* ]] || { echo "$output"; false; }
   [[ "$output" == *"$(git rev-parse HEAD | cut -c1-12) bring the side in (a merge)"$'\n    A side-one.txt\n    A side-two.txt\n'* ]] || { echo "$output"; false; }
+  # The push takes them along too: a file one of them adds and another takes
+  # away again is in no list of the merge.
+  [[ "$output" == *$'\nCame in with a merge, and on no branch that origin is known to have:\n'"  $(git rev-parse side~1 | cut -c1-12) from the side"$'\n    A side-one.txt\n'"  $(git rev-parse side | cut -c1-12) more from the side"$'\n    A side-two.txt\n'* ]] || { echo "$output"; false; }
+  [ "$(printf '%s\n' "$output" | grep -c 'bring the side in')" -eq 1 ] || { echo "$output"; false; }
+  # Those that origin has already are counted, and not listed.
+  git push -q origin side
+  run bash "$PROG" follow-up-show "$F"
+  [[ "$output" == *'and 2 that came in with a merge.'* && "$output" != *'more from the side'* ]] || { echo "$output"; false; }
 }
 
 @test "a yes is for one commit, on a clean tree, over the head it was asked about" {
