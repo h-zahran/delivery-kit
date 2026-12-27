@@ -21,7 +21,7 @@
 # FU_ID is 0 where there is none, and the parts of the pull request are then those
 # of the last one, as follow-ups shows it, or the run's own, which knows what was
 # pushed since where it is the same. Every value goes to git, to gh or into a command, so one of
-# another shape reads as empty.
+# another shape reads as empty. FU_WAS is the whole entry as it was read.
 # shellcheck disable=SC2016 # a jq program: its $ names are jq's
 FU_JQ='def hex: if type == "string" and test("\\A[0-9a-f]{40}([0-9a-f]{24})?\\z") then . else "" end;
   def line: if type == "string" and (test("[\u0000-\u001f\u007f]|'"$HIDDEN_CHARS"'") | not) then . else "" end;
@@ -31,14 +31,14 @@ FU_JQ='def hex: if type == "string" and test("\\A[0-9a-f]{40}([0-9a-f]{24})?\\z"
   | (if $f != null then ($f | pr) elif $before == null or ($own != null and $own.address == $before.address) then $own else $before end) as $pr
   | ($all | length), ($f.id | if type == "number" then . else 0 end), ($f.step | line), ($f.remoteHead | hex), ($f.accepted | hex),
     (try $f.approved.head catch null | hex), ($f.outcome | line), ($f.endHead | hex),
-    ($pr.address | line), ($pr.head | hex), ($pr.home | line), ($pr.pushAddress | hex), (.branch | line), "."'
+    ($pr.address | line), ($pr.head | hex), ($pr.home | line), ($pr.pushAddress | hex), (.branch | line), ($f | tojson), "."'
 fu_load() {
   local got last=false
   [ "${2:-}" != last ] || last=true
   got="$(jqs --argjson last "$last" "$PR_JQ $FU_JQ" "$1")" || die "$1 could not be read"
   { IFS= read -r FU_COUNT; IFS= read -r FU_ID; IFS= read -r FU_STEP; IFS= read -r FU_REMOTE; IFS= read -r FU_ACCEPTED
     IFS= read -r FU_YES; IFS= read -r FU_OUTCOME; IFS= read -r FU_END
-    IFS= read -r FU_AT; IFS= read -r FU_HEAD; IFS= read -r FU_HOME; IFS= read -r FU_PUSH; IFS= read -r FU_BRANCH; } <<EOF
+    IFS= read -r FU_AT; IFS= read -r FU_HEAD; IFS= read -r FU_HOME; IFS= read -r FU_PUSH; IFS= read -r FU_BRANCH; IFS= read -r FU_WAS; } <<EOF
 $got
 EOF
 }
@@ -74,7 +74,7 @@ fu_dirty() {
       FU_DIRTY+=("${rec:3}")
       [ "${rec:0:2}" = '??' ] || FU_TOUCHED=1
     done < "$list"
-    [ "${#FU_DIRTY[@]}" -eq 0 ] || break
+    [ "$FU_TOUCHED" -eq 0 ] || break
   done
   rm -f "$list"
   [ "${#FU_DIRTY[@]}" -gt 0 ] || return 1
@@ -366,12 +366,14 @@ cmd_follow_up_start() {
 }
 # fu_record — writes what follow-up-start decided. lock-take calls it inside its
 # guard, once it knows that this session gets the lock. A subshell of its own,
-# as the state file has a guard too, and one process holds one at a time.
+# as the state file has a guard too, and one process holds one at a time. What was
+# decided holds only for the entry it was decided on: another session may have
+# brought its push to an end since.
 fu_record() {
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
   ( STATE_LOCK=''
     state_write "$sf" '(.followUps | if type == "array" then . else [] end) as $all
-      | if ($all | length) != ($n | tonumber) or (try $all[-1].id catch null | . != ($id | tonumber) and $new == "0") then error("the follow-ups changed meanwhile")
+      | if ($all | length) != ($n | tonumber) or (try $all[-1].id catch null | . != ($id | tonumber) and $new == "0") or ($new == "0" and ($all[-1] | tojson) != $was) then error("the follow-ups changed meanwhile")
         elif ('"$RUN_END_JQ"') != (if $new == "1" then "done" else "follow-up" end) then error("the run or its follow-up is not what it was") else . end
       | (if $accept == "" then null else $accept end) as $a
       | if $new == "1" then .followUps = $all + [{id: (($n | tonumber) + 1), started: $t, step: $step,
@@ -379,9 +381,9 @@ fu_record() {
           remoteHead: $remote, accepted: $a, approved: null, evidence: {}, ended: null}]
         else .followUps[(.followUps | length) - 1] |= (.step = $step | .remoteHead = $remote | .pullRequest.pushAddress = $push
           | (if $a == null then . else .accepted = $a end)) end' \
-      --arg n "$FU_COUNT" --arg id "$FU_ID" --arg new "$FU_NEW" --arg accept "$FU_ACCEPT" --arg t "$(now)" --arg step "$FU_STEP" \
+      --arg n "$FU_COUNT" --arg id "$FU_ID" --arg was "$FU_WAS" --arg new "$FU_NEW" --arg accept "$FU_ACCEPT" --arg t "$(now)" --arg step "$FU_STEP" \
       --arg at "$FU_AT" --arg num "$PR_NUMBER" --arg repo "$PR_REPO" --arg home "$PR_HOME" --arg b "$FU_BRANCH" --arg push "$FU_NOW" --arg remote "$FU_REMOTE"
-  ) || die "the follow-up could not be written down, so none is open"
+  ) || die "the follow-up could not be written down, so nothing is changed: start it again"
 }
 # fu_list <range> <git log's own arguments> — the commits it names, oldest first,
 # each with its files, a merge with all it brings in. Those in FU_SEEN are passed
@@ -445,7 +447,7 @@ FU_SHOW_JQ='
   "Full suite: \(suite_says($suite | if type == "object" then .files = (if .touched == true then null else .head end) else . end; $files; false).text)"
     + (if ($suite | type) == "object" and $suite.touched == true and $suite.head == $files then " Files of the project changed while it ran, and it began on this commit." else "" end), "Analyzer: \(ran("analyzer"))", "Runtime check: \(ran("runtime"))"'
 cmd_follow_up_show() {
-  local suite files range state line tip n=0 word more=0 where='' FU_SEEN=''
+  local suite files range state line tip n=0 word more=0 where='' since='' FU_SEEN=''
   feature="$1"
   case "$#:${2:-}" in 1:|2:--ci) ;; *) die "usage: follow-up-show <feature> [--ci]" ;; esac
   need_git_top
@@ -459,7 +461,7 @@ cmd_follow_up_show() {
     [ -n "$FU_END" ] || range="$tip..$tip"
   else
     range="$FU_REMOTE..$tip"; state=open; word='not pushed'
-    [ "$FU_STEP" != approved ] || word='with a yes to push them'
+    [ "$FU_STEP" != approved ] || [ -z "$FU_YES" ] || { word='with a yes to push them'; range="$FU_REMOTE..$FU_YES"; since="$FU_YES..$tip"; }
     [ "$FU_STEP" != pushed ] || { word=pushed; state='open, and its push is done'; range="$FU_REMOTE..${FU_YES:-$tip}"; }
   fi
   # As K lists them: what a merge brings in is shown as the files of the merge.
@@ -483,6 +485,10 @@ cmd_follow_up_show() {
          [ -z "$line" ] || printf 'Came in with a merge, and on no branch that origin is known to have:\n%s\n' "$line"
        fi ;;
   esac
+  if [ -n "$since" ]; then
+    line="$(git rev-list --count --first-parent "$since" 2>/dev/null)" || line=0
+    [ "$line" = 0 ] || { printf 'Commits since that yes, which it does not cover: %s.\n' "$line"; fu_list "$since" --first-parent; }
+  fi
   if [ "$FU_STEP" != ended ] && fu_dirty; then printf 'Not committed: %s\n' "$FU_FILES"; else FU_FILES=''; fi
   suite="$(fu_suite)"
   # What a result has to be of: this commit, with nothing beside it.
@@ -526,6 +532,8 @@ fu_rest() {
   if [ "$FU_STEP" = approved ]; then printf 'follow-up-push-check %s lets the same commit go to the rest, or follow-up-finish %s --keep ends it as it is' "$feature" "$feature"
   else printf 'It goes no further, as the yes for it was used up: follow-up-finish %s --keep ends it as it is' "$feature"; fi
 }
+# fu_done — writes down that every place was seen to hold the approved commit.
+fu_done() { state_write "$sf" '.followUps[(.followUps | length) - 1].step = "pushed"'; }
 # fu_clean — the same of this checkout: its branch, with nothing uncommitted.
 fu_clean() {
   fu_here || return 1
@@ -544,7 +552,7 @@ cmd_follow_up_approve() {
   [ "$FU_STEP" != pushed ] || die "the push of this follow-up is done already: follow-up-finish $feature ends it, and what came after is not part of it"
   fu_where || die "$FU_WHY. No yes is recorded"
   case "$LANDED" in
-    all) die "the push of this follow-up is done already: follow-up-finish $feature ends it, and what came after is not part of it" ;;
+    all) fu_done; die "the push of this follow-up is done already: follow-up-finish $feature ends it, and what came after is not part of it" ;;
     part) die "the push of this follow-up has begun, and reached a part of the places: $HEADS_SAID. $(fu_rest). No other yes is recorded" ;;
   esac
   fu_clean || die "$FU_WHY. No yes is recorded"
@@ -580,7 +588,7 @@ cmd_follow_up_push_check() {
   fu_where || rc=$?
   if [ "$rc" -eq 0 ]; then
     case "$LANDED" in
-      all) printf 'The push is done already, and is not made again.\n'; return 0 ;;
+      all) fu_done; printf 'The push is done already, and is not made again.\n'; return 0 ;;
       none)
         if ! fu_clean; then rc=1
         elif [ "$HEAD_ID" != "$FU_YES" ]; then FU_WHY="this checkout is at another commit than the yes was for: test it, then ask again"; rc=1; fi ;;

@@ -582,6 +582,11 @@ asked() {
   # What is loose inside it is the person's to hide.
   printf 'built\n' > sub/built.o
   p follow-up-start "$F" me
+  # A new file beside it does not hide that it moved.
+  git -C sub commit -q --allow-empty -m three
+  printf 'left\n' > left.txt
+  run bash "$PROG" follow-up-show "$F"
+  [[ "$output" == *$'\nNot committed: 2 files: left.txt, sub\n'* ]] || { echo "$output"; false; }
 }
 
 @test "a suite that began on files in no commit, or saw a commit come, is of no commit" {
@@ -1113,6 +1118,97 @@ lost() {
   is '.followUps[0].outcome' '"pushed"'
 }
 
+@test "whoever sees that every place holds the commit writes down that the push is done" {
+  local head
+  asked
+  head="$(git rev-parse HEAD)"
+  git push -q origin "$F"
+  # The check before a push sees it first, before pull-request is run.
+  run bash "$PROG" follow-up-push-check "$F"
+  [ "$status" -eq 0 ] && [ "$output" = 'The push is done already, and is not made again.' ] || { echo "$output"; false; }
+  is '.followUps[0].step' '"pushed"'
+  git push -q --force origin "$head~1:refs/heads/$F"
+  run bash "$PROG" follow-up-push-check "$F"
+  [ "$status" -eq 0 ] && [ "$output" = 'The push is done already, and is not made again.' ] || { echo "$output"; false; }
+  # So does a second yes.
+  edit '.followUps[0].step = "approved"'
+  git push -q origin "$F"
+  run bash "$PROG" follow-up-approve "$F" "$head"
+  [ "$status" -eq 1 ] && [[ "$output" == *'done already'* ]] || { echo "$output"; false; }
+  is '.followUps[0].step' '"pushed"'
+}
+
+@test "after a push that was taken back the text stays, and the follow-up can end" {
+  asked
+  git push -q origin "$F"
+  p follow-up-push-check "$F"
+  git push -q --force origin "$(git rev-parse HEAD~1):refs/heads/$F"
+  no 'now, so the text of the pull request stays as it is' pull-request "$F"
+  git push -q origin ":refs/heads/$F"
+  no 'now, so the text of the pull request stays as it is' pull-request "$F"
+  p follow-up-finish "$F"
+  is '.followUps[0].outcome' '"pushed"'
+}
+
+@test "what a second session read before the first one went on is not written over it" {
+  local head real
+  ended
+  mirror
+  run bash "$PROG" follow-up-start "$F" me
+  p follow-up-start "$F" me --accept "$(word "$output")"
+  fix one
+  tested
+  head="$(git rev-parse HEAD)"
+  p follow-up-approve "$F" "$head"
+  git push -q "$ORIGIN" "$head:refs/heads/$F"
+  github open true "$head"
+  p lock-release "$F"
+  # Right after the second session has asked the last place, the first one brings
+  # the push to its end and lets go of the lock.
+  real="$(command -v git)"
+  cat > "$BATS_TEST_TMPDIR/bin/git" <<G
+#!/usr/bin/env bash
+"$real" "\$@"
+rc=\$?
+case "\$*" in
+  *ls-remote*mirror.git*)
+    if [ ! -e "$BATS_TEST_TMPDIR/meanwhile" ]; then
+      : > "$BATS_TEST_TMPDIR/meanwhile"
+      { "$real" push -q "$MIRROR" "$head:refs/heads/$F"
+        export CLAUDE_CODE_SESSION_ID=me
+        bash "$PROG" lock-take "$F" me && bash "$PROG" pull-request "$F" && bash "$PROG" lock-release "$F"; } > "$BATS_TEST_TMPDIR/first" 2>&1
+    fi ;;
+esac
+exit "\$rc"
+G
+  chmod +x "$BATS_TEST_TMPDIR/bin/git"
+  export CLAUDE_CODE_SESSION_ID=you
+  run bash "$PROG" follow-up-start "$F" you
+  rm "$BATS_TEST_TMPDIR/bin/git"
+  [ -e "$BATS_TEST_TMPDIR/meanwhile" ]
+  [ "$status" -eq 1 ] && [[ "$output" == *'changed meanwhile'* ]] || { echo "status $status: $output"; cat "$BATS_TEST_TMPDIR/first"; false; }
+  is '.followUps[0].step' '"pushed"'
+  [ ! -e "$LOCK" ]
+  # Asked again, it goes on from there.
+  p follow-up-start "$F" you
+  is '.followUps[0].step' '"pushed"'
+}
+
+@test "a commit made after the yes is shown apart, with no yes" {
+  local one two
+  asked
+  one="$(git rev-parse --short=12 HEAD)"
+  fix two
+  two="$(git rev-parse --short=12 HEAD)"
+  run bash "$PROG" follow-up-show "$F"
+  [[ "$output" == *$'\nCommits: 1, with a yes to push them.\n'"  $one fix: one"$'\n    M a.txt\nCommits since that yes, which it does not cover: 1.\n'"  $two fix: two"$'\n    M a.txt\n'* ]] || { echo "$output"; false; }
+  # Rewritten after the yes, it is the same.
+  git reset -q --hard HEAD~1
+  git commit -q --amend -m 'fix: said better'
+  run bash "$PROG" follow-up-show "$F"
+  [[ "$output" == *$'\nCommits: 1, with a yes to push them.\n'"  $one fix: one"$'\n'*$'\nCommits since that yes, which it does not cover: 1.\n'"  $(git rev-parse --short=12 HEAD) fix: said better"$'\n'* ]] || { echo "$output"; false; }
+}
+
 @test "one of two places that goes back after the push gets no second one" {
   local head
   ended
@@ -1381,6 +1477,9 @@ Nothing is pushed by M or by N here.
 On a yes, run it again with the `--accept <word>` it names, which stands for all it showed
 A yes is taken only for a commit that both have a result for.
 Only the person's answer to this question is that yes.
+Where it prints that the push is done already, there is no command: go to step 6.
+When git refuses the push, see first what landed, with `progress.sh pull-request <feature>`.
+Where it says that the push was done and is not there any more, say so, and go on to the end.
 only a yes allows `--include-outside`
 PINS
 }

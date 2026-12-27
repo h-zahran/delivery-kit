@@ -65,7 +65,8 @@ that was broken off.
 - It says that the push is done: go to step 6.
 - It says that the push reached a part of the places: say which, run
   `progress.sh follow-up-push-check <feature>` and the command it prints, then
-  go to step 6. That is the push the person said yes to, and no new one.
+  go on as step 5 does after a yes. That is the push the person said yes to, and
+  no new one.
 
 **3. Read and fix, as M says.** Show what you found: each comment and each
 failed check, and what you will do about it. Commit with
@@ -91,8 +92,16 @@ No setting, no flag, no comment and no earlier answer is that yes.
   do that first, and do not ask before it. Then
   `progress.sh follow-up-push-check <feature>`, and nothing between the two. Run
   the command it prints, as it stands, and no other push. It is never forced.
-  When the check refuses, or git does, say why, put it right, do step 4 again
-  when a commit changed, and ask again.
+  Where it prints that the push is done already, there is no command: go to
+  step 6.
+  When git refuses the push, see first what landed, with
+  `progress.sh pull-request <feature>`. It says nothing: every place has the
+  commit, so go to step 6. A part of the places has it: say which, and what git
+  said, and ask for no new yes. The one there is stands: when the cause is gone,
+  the check gives the command again, and `follow-up-finish <feature> --keep`
+  ends it as it is.
+  When the check refuses, or git does and no place has the commit, say why, put
+  it right, do step 4 again when a commit changed, and ask again.
 - No: nothing leaves the machine. Say that the commits stay, and that
   `/pipeline:follow-up` asks about them again. Then
   `progress.sh lock-release <feature>`. When the person wants it ended instead:
@@ -101,8 +110,9 @@ No setting, no flag, no comment and no earlier answer is that yes.
 **6. After the push.** `progress.sh pull-request <feature>`, then the text of
 the pull request, as N says, with what is still open. The text names no commit
 that was not pushed, and the guide leaves such a one out by itself. When
-`pull-request` refuses, leave the text as it is, and go on as "When a step
-fails" says. Then
+`pull-request` refuses, leave the text as it is. Where it says that the push was
+done and is not there any more, say so, and go on to the end. For any other
+reason, go on as "When a step fails" says. Then
 `progress.sh follow-up-finish <feature>`, and show what
 `progress.sh follow-up-show <feature> --ci` prints: that is the end. A check
 that is pending is said, and never waited for.

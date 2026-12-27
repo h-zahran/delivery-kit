@@ -367,7 +367,10 @@ cmd_pull_request() {
     head="$FU_YES"
     fu_place || die "origin could not be asked what its branch holds, so nothing is recorded"
     [ "$FU_NOW" = "$FU_PUSH" ] || die "origin pushes to another place than the yes was for, so what was pushed cannot be told. Nothing is recorded"
-    if [ "$LANDED" = all ]; then THERE="$head" step=pushed; else THERE=''; fi
+    if [ "$LANDED" = all ]; then THERE="$head" step=pushed
+    elif [ "$FU_STEP" = pushed ]; then
+      die "the push of ${head:0:12} was done, but origin's branch holds $HEADS_SAID now, so the text of the pull request stays as it is. follow-up-finish $feature ends this follow-up. Nothing is recorded"
+    else THERE=''; fi
   else heads_read "$url" "$b" || die "origin could not be asked what its branch holds, so nothing is recorded"; fi
   [ "$THERE" = "$head" ] || die "origin's branch holds $HEADS_SAID, and what was pushed is $head: the push did not land, or a commit was made after it. Nothing is recorded"
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
