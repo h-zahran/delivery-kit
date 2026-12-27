@@ -96,15 +96,16 @@ No setting, no flag, no comment and no earlier answer is that yes.
   step 6.
   When git refuses the push, see first what landed, with
   `progress.sh pull-request <feature>`. It says nothing: every place has the
-  commit, so go to step 6. A part of the places has it: say which, and what git
-  said, and ask for no new yes. The one there is stands: when the cause is gone,
-  the check gives the command again, and `follow-up-finish <feature> --keep`
-  ends it as it is.
-  When the check refuses, or git does and no place has the commit, say why, put
-  it right, do step 4 again when a commit changed, and ask again.
-- No: nothing leaves the machine. Say that the commits stay, and that
-  `/pipeline:follow-up` asks about them again. Then
-  `progress.sh lock-release <feature>`. When the person wants it ended instead:
+  commit, so go to step 6. It says that a part of the places has it: say which,
+  and what git said, and ask for no new yes. The one there is stands: when the
+  cause is gone, the check gives the command again, and
+  `follow-up-finish <feature> --keep` ends it as it is.
+  When the check refuses, or git does and the push did not land, say why, put it
+  right, do step 4 again when a commit changed, and ask again.
+- No, to this question or to one asked again:
+  `progress.sh follow-up-approve <feature> --no`, and nothing leaves the
+  machine. Say that the commits stay, and that `/pipeline:follow-up` asks about
+  them again. Then `progress.sh lock-release <feature>`. When the person wants it ended instead:
   `progress.sh follow-up-finish <feature> --keep`.
 
 **6. After the push.** `progress.sh pull-request <feature>`, then the text of

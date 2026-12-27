@@ -343,7 +343,7 @@ cmd_evidence() {
 # commit is what every place a push to origin goes to says its branch holds,
 # never what was meant to be pushed. In a follow-up it is the commit the yes was
 # for, and the pull request is that of the follow-up, whose push is then done for
-# good. The push address can hold a
+# good. Where that commit is at none of the places, its yes is used up. The push address can hold a
 # password, so only a hash of it is kept, for the follow-up to see that it is the
 # same.
 cmd_pull_request() {
@@ -370,12 +370,18 @@ cmd_pull_request() {
     if [ "$LANDED" = all ]; then THERE="$head" step=pushed
     elif [ "$FU_STEP" = pushed ]; then
       die "the push of ${head:0:12} was done, but origin's branch holds $HEADS_SAID now, so the text of the pull request stays as it is. follow-up-finish $feature ends this follow-up. Nothing is recorded"
+    elif [ "$FU_GOT" -eq 1 ]; then
+      die "the push reached a part of the places only, $FU_HAVE: origin's branch holds $HEADS_SAID. $(fu_rest). Nothing is recorded"
+    elif [ "$LANDED:$FU_STEP" = none:approved ]; then
+      fu_used
+      die "the push of ${head:0:12} did not land: origin's branch holds $HEADS_SAID. The yes is used up: put right what stopped it, show it, and ask again"
     else THERE=''; fi
   else heads_read "$url" "$b" || die "origin could not be asked what its branch holds, so nothing is recorded"; fi
   [ "$THERE" = "$head" ] || die "origin's branch holds $HEADS_SAID, and what was pushed is $head: the push did not land, or a commit was made after it. Nothing is recorded"
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
   state_write "$sf" '.pr_url = $at | .pullRequest = {address: $at, number: ($n | tonumber), repository: $r, branch: $b, pushAddress: $u, head: $h, at: $t}
-      | if $step == "" then . else .followUps[(.followUps | length) - 1].step = $step end' --arg step "$step" \
+      | if $step == "" then . elif (.followUps[-1] | tojson) != $was then error("the follow-up changed meanwhile")
+        else .followUps[(.followUps | length) - 1].step = $step end' --arg step "$step" --arg was "$FU_WAS" \
     --arg at "$at" --arg n "$PR_NUMBER" --arg r "$PR_REPO" --arg b "$b" \
     --arg u "$(address_id "$url")" --arg h "$head" --arg t "$(now)"
 }
