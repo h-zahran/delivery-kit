@@ -687,12 +687,14 @@ cmd_follow_up_finish() {
   state_lock "$lf"
   # Asked again, now that no one else can change the lock.
   lock_ours "$feature" follow-up-finish
-  # shellcheck disable=SC2016 # a jq program: its $ names are jq's
+  # shellcheck disable=SC2016,SC2034 # a jq program: its $ names are jq's; STATE_LOCK is progress.sh's
   ( STATE_LOCK=''
     fu_write '.step = "ended" | .ended = $t | .outcome = $o | .endHead = $h' --arg t "$(now)" --arg o "$how" --arg h "$end"
   ) || die "the end could not be written down: the follow-up is still open"
+  # shellcheck disable=SC2034 # read by progress.sh, which writes the card
   if [ -f "$lf" ] && [ "$(lock_holder "$lf")" = "$feature" ]; then CARD_SESSION="$(lock_session "$lf")"; rm -f "$lf"; fi
   state_unlock
+  # shellcheck disable=SC2034 # the same
   CARD_DUE=1
   case "$how" in
     kept)

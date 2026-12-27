@@ -93,6 +93,7 @@ RULES_AWK='
 rules_read() {
   local p w row d="$SCRIPT_DIR/../skills/pipeline/phases" with args=()
   for p in "$@"; do
+    # shellcheck disable=SC2153 # the list is in progress.sh, which reads this file
     phase_known "$p" || die "unknown phase '$p' (legal:${PHASES% })"
     args+=("page=$p.md" "from=$p" want= "$d/$p.md")
     with=''
