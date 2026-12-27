@@ -489,10 +489,12 @@ none" ] || { echo "$output"; false; }
   mkdir "$top" "$home"
   cd "$top"
   f() { printf '<testcase%s><failure/></testcase>' "$(printf ' %s="%s"' "$@" | sed 's/&/\&amp;/g')"; }
+  # Braces where an Arabic letter follows: bash 3.2 on macOS takes the first
+  # byte of it for a part of the name.
   { printf '<testsuite>'
     f name "$PWD/sub/a.js"; f classname "$PWD/b.js" name b file "$PWD/b.js"; f name "reads $PWD/c.js and $PWD, twice"
     f name "$PWD""lication/d.js here"; f name "cannot open $PWD."; f name "cc -I$PWD/include -L$PWD"; f name "$PWD.old/x"; f name "$PWD-2"; f name "a$PWD"; f name "home is $home."
-    f name "تعذر فتح $PWD، حاول مرة أخرى"; f name "cannot read “$home/.env”"; f name "无法打开$PWD/a.js文件"; f name "$home/e.js is there"; f classname /srv/agent/other/f.js name f
+    f name "تعذر فتح ${PWD}، حاول مرة أخرى"; f name "cannot read “$home/.env”"; f name "无法打开$PWD/a.js文件"; f name "$home/e.js is there"; f classname /srv/agent/other/f.js name f
     f classname file:///srv/agent/other/k.js name k; f file "in $(printf %s "$PWD" | tr / '\\')\\y.js" name y
     f classname "$drive"'\agent\other\g.js' name '\\server\share\h.js'; f name 'GET /api/users'; f name /api/users; f classname 'App\Tests\UserTest' name i
     # Written as numbers, they are read before they are cut.

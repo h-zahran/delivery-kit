@@ -4131,8 +4131,9 @@ JUNIT_AWK='
     return s
   }
   # An attribute that says yes: some tools name a failure in one, and write no
-  # element for it.
-  function says(a) { return (a in A) && tolower(A[a]) !~ /^(|0|no|none|false)$/ }
+  # element for it. What may be empty has a `?` behind its group: the awk of
+  # macOS stops at a group with an empty choice in it.
+  function says(a) { return (a in A) && tolower(A[a]) !~ /^(0|no|none|false)?$/ }
   # The reason of a skipped test in all its parts, of which the test itself may
   # hold one: they are judged as one text when the test is closed.
   function take(t) { if (length(note) <= 10000) note = note t }
@@ -4161,7 +4162,7 @@ JUNIT_AWK='
       if (name ~ /^(failure|error|flakyFailure|flakyError|rerunFailure|rerunError)$/) bad = 1
       else if (name == "skipped") {
         gone = 1; taking = depth + 1; take(" " A["message"] " ")
-        if (tolower(A["type"]) !~ /^(|skip|skipped|ignored|disabled|notrun|pending|pytest[.]skip)$/) hope = 1
+        if (tolower(A["type"]) !~ /^(skip|skipped|ignored|disabled|notrun|pending|pytest[.]skip)?$/) hope = 1
       }
       else if (name != "properties" && name != "system-out" && name != "system-err") flaw("a test holds <" safe(name) ">, which this reader does not know")
     } else {
