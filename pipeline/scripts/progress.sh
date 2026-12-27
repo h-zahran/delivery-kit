@@ -60,6 +60,9 @@ PHASES_SH="${BASH_SOURCE[0]%/*}/phases.sh"
 case "$PHASES_SH" in /*|[A-Za-z]:*) ;; *) PHASES_SH="$SCRIPT_DIR/phases.sh" ;; esac
 # shellcheck source-path=SCRIPTDIR source=phases.sh
 . "$PHASES_SH"
+[ -r "$SCRIPT_DIR/people.sh" ] || die "people.sh is missing beside progress.sh"
+# shellcheck source-path=SCRIPTDIR source=people.sh
+. "$SCRIPT_DIR/people.sh"
 
 # Every invocation removes what it made, on any exit: suite-key's scratch
 # file, the mark of a start it is writing or has taken, a text file's checked copy, with_trailers' message copy and its
@@ -70,7 +73,7 @@ case "$PHASES_SH" in /*|[A-Za-z]:*) ;; *) PHASES_SH="$SCRIPT_DIR/phases.sh" ;; e
 SK_SCRATCH='' SK_START='' TEXT_COPY='' TR_MSG='' TR_ERR='' SHOW_MSG='' STATE_VAL='' STATE_LOCK='' SOFT_EXIT=''
 # The card's (see card_write): its temporary file, whether this command
 # changed something the card reports, and the session a removed lock named.
-CARD_TMP='' CARD_DUE='' CARD_SESSION='' RULES_TEXT=''
+CARD_TMP='' CARD_DUE='' CARD_SESSION='' RULES_TEXT='' WHERE_STOPS='?'
 on_exit() {
   local rc=$?
   # Most commands made none of these, and a program started for nothing is
@@ -82,13 +85,13 @@ on_exit() {
   if [ "$SOFT_EXIT" = 1 ] && [ "$rc" -ne 0 ]; then warn "no question time is recorded, and the run goes on"; exit 0; fi
 }
 trap on_exit EXIT
-usage() { die "usage: progress.sh <init|branch-cut|read|validate|phase-start|phase-done|rules|review-mode|question|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|report-check|ask-later|pending|answer|pending-check|abandon|get|board> <feature> [args]"; }
+usage() { die "usage: progress.sh <init|branch-cut|read|validate|phase-start|phase-done|rules|where|review-mode|question|notice|from-validate|lock-take|lock-release|commit-add|piece-next|snapshot|spec-commit|piece-commit|late-commit|remainder-commit|show-message|record-branch|guide|commit-list|metrics|i-measure|state-set|drop-stale|suite-key|suite-record|suite-lookup|suite-base|tap-check|report-check|ask-later|pending|answer|pending-check|abandon|get|board> <feature> [args]"; }
 
-# tap-check, report-check and rules need no jq: they read with awk, and the
+# tap-check, report-check, rules and notice need no jq: they read with awk, and the
 # repository's scripts/check-suite.sh calls the first, which needs only bash and
 # awk.
 case "${1:-}" in
-  tap-check|report-check|rules) ;;
+  tap-check|report-check|rules|notice) ;;
   *) command -v jq >/dev/null 2>&1 || die "jq is required and was not found on PATH" ;;
 esac
 
@@ -323,9 +326,7 @@ cmd_question() {
   local what="${2:-}" kind="${3:-}" open usage='usage: question <feature> shown <kind> | question <feature> answered — nothing is recorded'
   feature="$1"
   case "$#:$what" in
-    3:shown)
-      case "$kind" in ''|*[!abcdefghijklmnopqrstuvwxyz0123456789-]*) warn "$usage; a kind is one word, as commit or push"; return 0 ;; esac
-      [ "${#kind}" -le 40 ] || { warn "$usage; a kind is at most 40 characters"; return 0; } ;;
+    3:shown) kind_ok "$kind" || { warn "$usage; a kind is one word of at most 40 characters, as commit or push"; return 0; } ;;
     2:answered) ;;
     *) warn "$usage"; return 0 ;;
   esac
@@ -347,6 +348,7 @@ cmd_question() {
         | .waits |= map(if .outcome == "open" then .answered = $t | .outcome = "answered" else . end))' --arg t "$(now)" ;;
   esac
   state_unlock
+  CARD_DUE=1
 }
 
 # init [... --started <stamp>] — the stamp is pre-flight's `startedAt`: the run
@@ -538,15 +540,20 @@ RUN_NEEDS_JQ='(('"$H_BEGUN_JQ"')) as $begun
 # needs_met <state file> <phase> <what asks> — stops when the phase is one
 # from H to O and the run lacks what those stand on. DONE needs nothing: it
 # closes a run. Asked by phase-start and by from-validate, so no way in is
-# without it.
+# without it. The same reading gives phase-start the stops still in front of the
+# run, as WHERE_STOPS: one more program at each phase would cost Windows most.
 needs_met() {
   local p late=false what
   for p in $PHASES; do
     [ "$p" != H ] || late=true
     [ "$p" != "$2" ] || break
   done
-  { [ "$late" = true ] && [ "$2" != DONE ]; } || return 0
-  what="$(jqs "$RUN_NEEDS_JQ" "$1")" || die "$1 could not be read"
+  if [ "$2" = DONE ]; then WHERE_STOPS=''; return 0; fi
+  [ "$late" = true ] || [ "$3" = phase-start ] || return 0
+  # shellcheck disable=SC2016 # a jq program: its $ names are jq's
+  what="$(jqs --argjson starting true '(try ('"$RUN_NEEDS_JQ"') catch "bad") + " " + (try ('"$WHERE_JQ"') catch "?")' "$1")" || die "$1 could not be read"
+  WHERE_STOPS="${what#* }"; what="${what%% *}"
+  [ "$late" = true ] || return 0
   case "$what" in
     ok) ;;
     baseline) die "$3 $2 needs the test baseline, and the state file records none: J could not tell an old failure from a new one. Enter at F.5 first: --from F.5" ;;
@@ -558,9 +565,12 @@ needs_met() {
 }
 
 cmd_phase_start() {
+  local where=true
   feature="$1"; phase="${2:-}"
   [ -n "$phase" ] || die "phase-start needs a phase"
   phase_known "$phase" || die "unknown phase '$phase' (legal:${PHASES% })"
+  shift 2
+  where_flags "$@" || { where=false; warn "phase-start takes --auto, --auto-release, --until <phase> and --dry-run after the phase: the line that says where the run is is left out"; }
   sf="$(cmd_validate "$feature")"
   # Its rules first: a phase whose rules cannot be read is not started.
   if ! word_in "$phase" "$RULES_FIRST"; then rules_read "$phase"; fi
@@ -588,6 +598,11 @@ cmd_phase_start() {
   # whether or not anyone runs metrics after it.
   if [ "$phase" = DONE ]; then
     ( metrics_write "$feature" "$sf" ) > /dev/null || warn "the run file could not be made now; progress.sh metrics makes it"
+  fi
+  if [ "$where" = true ] && [ "$WHERE_STOPS" != '?' ]; then
+    # shellcheck disable=SC2086 # the stops are one word each
+    where_line "$phase" $WHERE_STOPS
+    printf '%s\n\n' "$WHERE"
   fi
   [ -z "$RULES_TEXT" ] || printf '%s\n\n' "$RULES_TEXT"
   rules_back "$phase"
@@ -810,29 +825,19 @@ cmd_commit_add() {
 # its line ending is removed, or holds U+001F, is refused rather than printed
 # — and so is one holding a NUL, which command substitution drops silently,
 # so the name printed would never equal the heading in the file (measured).
-cmd_piece_next() {
-  feature="$1"
-  sf="$(cmd_validate "$feature")"
-  tf="$(jq -r '.artifacts.tasks // empty' "$sf")"
-  [ -n "$tf" ] || die "$sf records no tasks file (artifacts.tasks) — the tasks phase has not run"
-  [ -f "$tf" ] || die "tasks file not found: $tf (recorded in $sf)"
-  # Every "## " heading opens a slot in the array: a piece for a Phase
-  # heading, null for any other, so a task line under a non-piece heading has
-  # nowhere to go. A "### " line does not start with "## " and opens nothing.
-  # A line that is not a task captures nothing, and appending nothing is a
-  # no-op. The last slot is written as .[length-1], not .[-1]: assigning
-  # through a negative index is not dependable across the jq versions CI runs.
-  # A commits value that is not a list is refused, never read as "nothing
-  # recorded": that reading would offer every piece again.
-  # A numbered sub-phase, `## Phase 3.1:`, is no piece, and its tasks were
-  # skipped with no word, so the run ended with them unbuilt. Its slot is
-  # kept, marked sub, and collects only its unticked tasks: one that holds
-  # one is refused by name, first. One whose every task is ticked, done by
-  # hand, has nothing left unbuilt and passes, as before.
-  r="$(jq -r --rawfile t "$tf" '
-    if ((.commits // []) | type) != "array" then "notlist" else
-    [.commits[]? | objects | select(.kind == "piece" or .kind == "converge") | .piece] as $done
-    | (reduce ($t | split("\n")[] | rtrimstr("\r")) as $l ([];
+# PIECES_JQ — piece_done, the pieces that are committed, and piece_slots, the
+# pieces of the tasks file with the tasks of each, in order.
+#
+# Every "## " heading opens a slot in the array: a piece for a Phase
+# heading, null for any other, so a task line under a non-piece heading has
+# nowhere to go. A "### " line does not start with "## " and opens nothing.
+# A line that is not a task captures nothing, and appending nothing is a
+# no-op. The last slot is written as .[length-1], not .[-1]: assigning
+# through a negative index is not dependable across the jq versions CI runs.
+# shellcheck disable=SC2016 # a jq program: its $ names are jq's
+PIECES_JQ='
+  def piece_done: [.commits[]? | objects | select(.kind == "piece" or .kind == "converge") | .piece];
+  def piece_slots($t): (reduce ($t | split("\n")[] | rtrimstr("\r")) as $l ([];
         if ($l | startswith("## ")) then
           . + [if ($l | test("^## Phase [0-9]+[a-z]*:"))
                then {h: ($l | ltrimstr("## ")), ids: []}
@@ -843,7 +848,26 @@ cmd_piece_next() {
            else "^- \\[[ xX]\\] (?<id>T[0-9]+)" end) as $re
           | .[length-1].ids += [$l | capture($re).id]
         else . end))
-    | [.[] | select(. != null and (.ids | length > 0))] as $all
+    | [.[] | select(. != null and (.ids | length > 0))];'
+
+cmd_piece_next() {
+  feature="$1"
+  sf="$(cmd_validate "$feature")"
+  tf="$(jq -r '.artifacts.tasks // empty' "$sf")"
+  [ -n "$tf" ] || die "$sf records no tasks file (artifacts.tasks) — the tasks phase has not run"
+  [ -f "$tf" ] || die "tasks file not found: $tf (recorded in $sf)"
+  # A commits value that is not a list is refused, never read as "nothing
+  # recorded": that reading would offer every piece again.
+  # A numbered sub-phase, `## Phase 3.1:`, is no piece, and its tasks were
+  # skipped with no word, so the run ended with them unbuilt. Its slot is
+  # kept, marked sub, and collects only its unticked tasks: one that holds
+  # one is refused by name, first. One whose every task is ticked, done by
+  # hand, has nothing left unbuilt and passes, as before.
+  # shellcheck disable=SC2016 # a jq program: its $ names are jq's
+  r="$(jq -r --rawfile t "$tf" "$PIECES_JQ"'
+    if ((.commits // []) | type) != "array" then "notlist" else
+    piece_done as $done
+    | piece_slots($t) as $all
     | [$all[] | select(.sub != true)] as $pieces
     | ([$all[] | select(.sub == true)] | first) as $sub
     | if $sub != null then "decimal\u001f" + $sub.h
@@ -887,7 +911,7 @@ RUN_END_JQ='if (.abandoned // false) != false then "abandoned" elif .current_pha
 # command added later is refused on an abandoned run unless it is listed
 # there. A state file it cannot read is left to the command's own validate,
 # which names the fault.
-ABANDONED_OK=" read validate get board metrics abandon lock-release piece-next show-message guide commit-list pending pending-check suite-key suite-record suite-lookup suite-base suite-base-run "
+ABANDONED_OK=" read validate get board where metrics abandon lock-release piece-next show-message guide commit-list pending pending-check suite-key suite-record suite-lookup suite-base suite-base-run "
 not_abandoned() {
   local sf c
   for c in $ABANDONED_OK; do [ "$c" = "$cmd" ] && return 0; done
@@ -951,7 +975,7 @@ lock_holder_run() {
 # abandon and lock-release end that session's work. Those two take
 # --other-session, for when it is gone. A command on neither list is guarded,
 # so one added later is too.
-LOCK_FREE=" init lock-take read validate get board from-validate piece-next pending pending-check suite-key suite-record suite-lookup suite-base-run tap-check report-check rules metrics show-message "
+LOCK_FREE=" init lock-take read validate get board where notice from-validate piece-next pending pending-check suite-key suite-record suite-lookup suite-base-run tap-check report-check rules metrics show-message "
 LOCK_OTHERS=" lock-release abandon guide commit-list suite-base "
 # last_word <feature> <command> [<phase>] — is this phase-done DONE on a
 # finished run? That run has let go of the lock, so the lock may be free, or
@@ -1153,7 +1177,11 @@ cmd_get() {
 # for every state file validate passes, and validate does not look inside
 # gates or config.
 # shellcheck disable=SC2016 # a jq program: its $ names are jq's
-GATE_JQ='
+GATE_JQ="$TIMING_DEFS"'
+  # waiting: the question that was put to the owner and has no answer yet, or
+  # null. gate is what a phase lacks; this is what is on the screen.
+  def waiting: [clocks | .waits[] | select(.outcome == "open")] | last
+    | if . == null then null else {kind, since: .shown} end;
   def run_gate:
     .current_phase as $p
     | (.gates | if type == "object" then . else null end) as $g
@@ -1219,6 +1247,7 @@ cmd_board() {
   jq ${JQB:+"$JQB"} --arg phases "$PHASES" --argjson lock "$lk" "$GATE_JQ"'
     .current_phase as $cur | .completed_phases as $done
     | {feature, current_phase: $cur, gate: run_gate,
+       waiting: (if (.abandoned // false) != false or $cur == "DONE" then null else waiting end),
        board: [$phases | split(" ") | .[] | select(. != "" and . != "DONE") as $p
                | {phase: $p,
                   state: (if $p == $cur then "current"
@@ -1255,6 +1284,7 @@ CARD_JQ='
   | ($all | index($p)) as $i | select($i != null) | (($all | length) - 2) as $total
   | (.gates | if type == "object" then . else null end) as $g
   | run_gate as $gate
+  | (if ($s | '"$RUN_END_JQ"') == "live" then waiting else null end) as $waiting
   | (if pending_state == "ok" then [($g.pending // [])[] | select(has("answer") | not)] | length
      else null end) as $pending
   | (($g // {})[$p] | if type == "object" then .failure else null end
@@ -1268,6 +1298,7 @@ CARD_JQ='
                elif ($live | not) then "stopped" elif $gate != null then "at-gate"
                else "recorded" end)}
   + (if $gate == null then {} else {gate: $gate} end)
+  + (if $waiting == null then {} else {waiting: $waiting} end)
   + (if $pending == null then {} else {pending: $pending} end)'
 
 # card_write <feature> — writes the card, or leaves it as it is and says why
@@ -5247,9 +5278,12 @@ base_stop() {
 if [ "${1:-}" = tap-check ]; then trap - EXIT; shift; cmd_tap_check "$@"; exit 0; fi
 # The rules of a phase, before there is a run and after: no jq, no git, no file.
 if [ "${1:-}" = rules ]; then trap - EXIT; shift; cmd_rules "$@"; exit 0; fi
+if [ "${1:-}" = notice ]; then trap - EXIT; shift; cmd_notice "$@"; exit 0; fi
 if [ "${1:-}" = report-check ]; then trap - EXIT; shift; cmd_report_check "$@"; exit 0; fi
 cmd="${1:-}"
 [ "$cmd" != question ] || SOFT_EXIT=1
+# The notice first: a clock that refuses the call must not keep it from the person.
+if [ "$cmd" = question ] && [ $# -eq 4 ] && [ "$3" = shown ] && kind_ok "$4" && feature_ok "$2"; then notice_print "$4" "$2"; fi
 [ $# -ge 2 ] || usage
 feature_arg="$2"
 need_feature "$feature_arg"
@@ -5258,14 +5292,15 @@ not_abandoned "$feature_arg"
 # Every command that may write under the state directory asks first whether
 # git tracks a link or a submodule there (state_root_untracked). Only the
 # ones that write nothing skip it.
-case "$cmd" in read|validate|get|board|piece-next) ;; *) state_root_untracked ;; esac
+case "$cmd" in read|validate|get|board|where|piece-next) ;; *) state_root_untracked ;; esac
 lock_ours "$feature_arg" "$cmd" "${3:-}"
 case "$cmd" in
   init)          shift 2; cmd_init "$feature_arg" "$@" ;;
   branch-cut)    shift 2; cmd_branch_cut "$feature_arg" "$@" ;;
   read)          cmd_validate "$feature_arg" >/dev/null; cat "$(state_file "$feature_arg")" ;;
   validate)      cmd_validate "$feature_arg" >/dev/null ;;
-  phase-start)   cmd_phase_start "$feature_arg" "${3:-}" ;;
+  phase-start)   shift 2; cmd_phase_start "$feature_arg" "$@" ;;
+  where)         shift 2; cmd_where "$feature_arg" "$@" ;;
   phase-done)    cmd_phase_done "$feature_arg" "${3:-}" ;;
   review-mode)   shift 2; cmd_review_mode "$feature_arg" "$@" ;;
   question)      shift 2; cmd_question "$feature_arg" "$@" ;;

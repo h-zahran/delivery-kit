@@ -30,7 +30,9 @@ ends when `piece-next` prints nothing. A `piece-next` refusal is a hard
 failure: H stops per "When a phase fails" and never falls back to the
 single-commit flow.
 
-When a piece starts, H runs `progress.sh snapshot <feature> piece`,
+When a piece starts, H shows what `progress.sh where <feature>` prints,
+which names the piece and how many there are, and runs
+`progress.sh snapshot <feature> piece`,
 which saves every path `git status` lists under
 `measurements.pieceBefore` with the heading `piece-next` names — unless
 the saved list already names that piece, and then it stands: a resumed

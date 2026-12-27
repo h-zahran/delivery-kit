@@ -20,7 +20,7 @@
 
 **A person knows where the run is**
 
-- **FR-006**: The first line `phase-start` prints MUST say the phase's number of twenty, its name, the next phase and the next planned stop, for the run to show as it stands. `--until`, a dry run, a handoff and DONE say where the run ends in place of a stop. Before there is a state file, `rules` prints such a line for pre-flight and A. `progress.sh where <feature>` prints it at any time, and in H it names the piece and how many there are. H shows it at each piece, I before the fixes.
+- **FR-006**: The first line `phase-start` prints MUST say the phase's number of twenty, its name, the next phase and the next planned stop, for the run to show in the person's language, the numbers and the letters as they stand. `--until`, a dry run, a handoff and DONE say where the run ends in place of a stop. Before there is a state file, `rules` prints such a line for pre-flight and A. `progress.sh where <feature>` prints it at any time, and in H it names the piece and how many there are. H shows it at each piece, I before the fixes.
 - **FR-007**: What a flag changes MUST come from the flags given with that call, `--auto`, `--auto-release`, `--until <phase>` and `--dry-run`: an approval of an earlier command line is never taken from a record. A stop is "planned": a failure or a limit can stop any run. A line that cannot be made is left out, and stops nothing.
 
 **A person knows that the run waits**

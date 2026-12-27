@@ -65,7 +65,11 @@ and never advances a phase — it reports.
    question, or `review`, when only commits or pauses is left, at G;
    `commit` at K; `push` at L; `release` at O. It says
    that no answer is recorded, not that the question is on a screen now. A
-   `gate` of null names no question. Then match `current_phase` to one
+   `gate` of null names no question. `waiting`, in the same object, is the
+   question that was put to the owner and has no answer yet: name its `kind`
+   and how long ago `since` is, and give the lines that
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/progress.sh" notice <kind> <feature>`
+   prints but the last. It is null when none is open. Then match `current_phase` to one
    bullet, for what `gate` cannot say.
    - K, with a recorded answer of `auto`: it stands only on a re-entry
      (`--resume`, `--from`, or a resume chosen at the prompt) that also

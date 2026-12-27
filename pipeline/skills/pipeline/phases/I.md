@@ -20,7 +20,9 @@ resolves empty; no other lens is ever skipped. Every finding becomes one
 CRITICAL for a crash, data loss or a security hole, HIGH for any other
 bug, MEDIUM for the rest; a `simplify` finding is MEDIUM or LOW. The
 code-review skill runs as a fork on the session's model and takes no
-model; every fix agent runs on `agentModel`. Before the fixes, I runs
+model; every fix agent runs on `agentModel`. Before the fixes, I says in one
+line how many findings there are, with what `progress.sh where <feature>`
+prints, runs
 `git stash create` and keeps what it prints, or `HEAD` when it prints
 nothing, as the round's mark, and lists the untracked files. Group the
 findings: two share a group only when one change removes their common
