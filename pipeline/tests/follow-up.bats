@@ -111,6 +111,10 @@ no() {
   if [ -e "$LOCK" ]; then cmp "$LOCK" "$BATS_TEST_TMPDIR/lock"; else [ ! -e "$BATS_TEST_TMPDIR/lock" ]; fi
 }
 
+# word <the output of a start that asks> — what --accept takes: it stands for
+# all that was shown.
+word() { printf '%s\n' "$1" | tr -d '\r' | sed -n 's/.*--accept \([0-9a-f][0-9a-f]*\)$/\1/p'; }
+
 # --- the start --------------------------------------------------------------------
 
 @test "a follow-up opens a record of its own and holds the lock as a live run does" {
@@ -172,7 +176,7 @@ no() {
 }
 
 @test "commits that the run did not push are shown, and need the person's word" {
-  local head
+  local head yes
   ended
   printf 'by hand\n' >> a.txt
   git commit -q -a -m 'a commit by hand'
@@ -184,11 +188,22 @@ no() {
   [ "$status" -eq 3 ] || { echo "status $status: $output"; false; }
   [[ "$output" == *"${head:0:12} a commit by hand"* ]] || { echo "$output"; false; }
   [[ "$output" != *' feature'* ]] || { echo 'a commit of the run is shown as one that is not'; false; }
-  [[ "$output" == *"--accept $head"* ]] || { echo "$output"; false; }
   cmp "$SF" "$BATS_TEST_TMPDIR/run.json"
   [ ! -e "$LOCK" ]
-  no 'names another commit' follow-up-start "$F" me --accept "$(git rev-parse HEAD~1)"
-  p follow-up-start "$F" me --accept "$head"
+  yes="$(word "$output")"
+  [ -n "$yes" ] || { echo "$output"; false; }
+  # A yes for what was shown is no yes for what is there by now.
+  cp -R "$ORIGIN" "$BATS_TEST_TMPDIR/copy.git"
+  git remote set-url origin "$BATS_TEST_TMPDIR/copy.git"
+  run bash "$PROG" follow-up-start "$F" me --accept "$yes"
+  [ "$status" -eq 3 ] || { echo "status $status: $output"; false; }
+  [[ "$output" == 'What is there is another now than the yes was for.'* && "$output" == *'origin pushes to another place'* ]] || { echo "$output"; false; }
+  [ "$(word "$output")" != "$yes" ]
+  git remote set-url origin "$ORIGIN"
+  run bash "$PROG" follow-up-start "$F" me --accept "$head"
+  [ "$status" -eq 3 ] || { echo "status $status: $output"; false; }
+  cmp "$SF" "$BATS_TEST_TMPDIR/run.json"
+  p follow-up-start "$F" me --accept "$yes"
   is '.followUps[0] | [.accepted, .remoteHead]' "[\"$head\",\"$head\"]"
 }
 
@@ -201,8 +216,9 @@ no() {
   no 'the address of a pull request is' follow-up-start "$F" me --pull-request https://evil.example/acme/app/pull/12
   run bash "$PROG" follow-up-start "$F" me --pull-request "$PR"
   [ "$status" -eq 3 ] || { echo "status $status: $output"; false; }
-  [[ "$output" == *'recorded no push'* ]] || { echo "$output"; false; }
-  p follow-up-start "$F" me --pull-request "$PR" --accept "$head"
+  [[ "$output" == *'recorded no push'* && "$output" == *"origin pushes to: $(git remote get-url origin | tr -d '\r')"* ]] || { echo "$output"; false; }
+  p follow-up-start "$F" me --pull-request "$PR" --accept "$(word "$output")"
+  no 'is of another pull request' follow-up-start "$F" me --pull-request https://github.com/acme/app/pull/13
   is '.followUps[0].pullRequest | [.address, .number, .repository, .home, .branch]' "[\"$PR\",12,\"acme/app\",\"acme/app\",\"$F\"]"
 }
 
@@ -214,9 +230,12 @@ no() {
   git remote set-url origin "$BATS_TEST_TMPDIR/copy.git"
   run bash "$PROG" follow-up-start "$F" me
   [ "$status" -eq 3 ] || { echo "status $status: $output"; false; }
-  [[ "$output" == *'origin pushes to another place'* ]] || { echo "$output"; false; }
-  # It may hold a password.
-  [[ "$output" != *copy.git* ]] || { echo "$output"; false; }
+  [[ "$output" == *"origin pushes to another place than the one the run pushed to: $(git remote get-url origin | tr -d '\r')"* ]] || { echo "$output"; false; }
+}
+
+@test "the address the run recorded, given again, asks nothing" {
+  ended
+  p follow-up-start "$F" me --pull-request "$PR"
 }
 
 # --- while it is open ---------------------------------------------------------------
@@ -250,12 +269,20 @@ no() {
 }
 
 @test "a second session is refused while a follow-up works, and changes nothing" {
-  ended
-  p follow-up-start "$F" me
+  asked
   export CLAUDE_CODE_SESSION_ID=you
+  # The yes of the first session must stay: a start clears an earlier one.
   no 'locked by a live run' follow-up-start "$F" you
   no 'another session' follow-up-approve "$F" "$(git rev-parse HEAD)"
   no 'another session' follow-up-finish "$F"
+}
+
+@test "a follow-up is refused while another run holds the repository, and none is left open" {
+  ended
+  p init 002-other other main other
+  p lock-take 002-other me
+  no 'locked by a live run' follow-up-start "$F" me
+  is '.followUps' null
 }
 
 @test "pre-flight counts a run with an open follow-up as ended" {
@@ -288,7 +315,8 @@ no() {
   diff <(printf '%s\n' "$output") - <<SHOWN
 Follow-up: 1 of $F, open.
 Pull request: $PR
-Goes to: branch $F of acme/app.
+Goes to: branch $F of acme/app, where origin pushes to: $(git remote get-url origin | tr -d '\r')
+That is not plainly acme/app on GitHub: look at it before you say yes.
 Commits: 2, not pushed.
   ${one:0:12} fix: one
     M a.txt
@@ -307,6 +335,53 @@ SHOWN
   [[ "$output" == *$'\nAnalyzer: failed: one warning is left. The files are not the same now.\n'* ]] || { echo "$output"; false; }
   [[ "$output" != *'A yes is for'* ]] || { echo "$output"; false; }
   [[ "$output" == *$'\nCI: pending for that commit: 1 of 1 checks has not ended.'* ]] || { echo "$output"; false; }
+}
+
+@test "the places a push goes to are shown, with no password in them" {
+  local at shows
+  ended
+  p follow-up-start "$F" me
+  while IFS=' ' read -r at shows; do
+    [ -n "$at" ] || continue
+    git remote set-url --push origin "$at"
+    run bash "$PROG" follow-up-show "$F"
+    [[ "$output" == *$'\n'"Goes to: branch $F of acme/app, where origin pushes to: $shows"$'\n'* ]] || { echo "$at"; echo "$output"; false; }
+    [[ "$output" != *hidden* ]] || { echo 'a password is shown'; echo "$output"; false; }
+    case "$shows" in
+      github.com/acme/app.git|GitHub.com:Acme/App|github.com:acme/app.git) [[ "$output" != *'not plainly'* ]] || { echo "$at"; echo "$output"; false; } ;;
+      *) [[ "$output" == *'not plainly acme/app on GitHub'* ]] || { echo "$at"; echo "$output"; false; } ;;
+    esac
+  done <<'PLACES'
+https://me:hidden@github.com/acme/app.git github.com/acme/app.git
+https://hi@hidden@github.com/acme/app.git?t=hidden github.com/acme/app.git
+git@GitHub.com:Acme/App GitHub.com:Acme/App
+git@github.com:acme/app.git github.com:acme/app.git
+ssh://git@github.com:22/other/app.git github.com:22/other/app.git
+https://example.invalid/github.com/acme/app.git example.invalid/github.com/acme/app.git
+https://me:hid/den@hidden@github.com/acme/app an address with an @ in its path, which is not shown
+PLACES
+  # A second place is named beside the first.
+  git remote set-url --push origin https://github.com/acme/app.git
+  git remote set-url --add --push origin https://example.invalid/mirror.git
+  run bash "$PROG" follow-up-show "$F"
+  [[ "$output" == *'pushes to: github.com/acme/app.git and example.invalid/mirror.git'* && "$output" == *'not plainly'* ]] || { echo "$output"; false; }
+}
+
+@test "a merge is shown as one, with every file it brings in" {
+  ended
+  p follow-up-start "$F" me
+  git checkout -q -b side HEAD~1
+  printf 'x\n' > side-one.txt
+  git add side-one.txt
+  git commit -q -m 'from the side'
+  printf 'x\n' > side-two.txt
+  git add side-two.txt
+  git commit -q -m 'more from the side'
+  git checkout -q "$F"
+  git merge -q --no-ff -m 'bring the side in' side
+  run bash "$PROG" follow-up-show "$F"
+  [[ "$output" == *$'\nCommits: 1, not pushed, and 2 that came in with a merge.\n'* ]] || { echo "$output"; false; }
+  [[ "$output" == *"$(git rev-parse HEAD | cut -c1-12) bring the side in (a merge)"$'\n    A side-one.txt\n    A side-two.txt\n'* ]] || { echo "$output"; false; }
 }
 
 @test "a yes is for one commit, on a clean tree, over the head it was asked about" {
@@ -478,10 +553,14 @@ lost() {
   printf 'half\n' >> a.txt
   head="$(git rev-parse HEAD)"
   run bash "$PROG" follow-up-start "$F" me
+  yes="$(word "$output")"
+  # Another line in the same file is another thing than the one that was shown.
+  printf 'more\n' >> a.txt
+  run bash "$PROG" follow-up-start "$F" me --accept "$yes"
   [ "$status" -eq 3 ] || { echo "status $status: $output"; false; }
   [[ "$output" == *"${head:0:12} a commit by hand"* && "$output" == *'a.txt'* && "$output" != *'fix: one'* ]] || { echo "$output"; false; }
   [ ! -e "$LOCK" ]
-  p follow-up-start "$F" me --accept "$head"
+  p follow-up-start "$F" me --accept "$(word "$output")"
   # The word holds for the next time: that commit is not asked about again.
   git checkout -q a.txt
   p lock-release "$F"
@@ -569,7 +648,7 @@ No setting, no flag, no comment and no earlier answer is that yes.
 Run the command it prints, as it stands, and no other push.
 It is never forced.
 Nothing is pushed by M or by N here.
-On a yes, run it again with the `--accept <commit>` it names.
+On a yes, run it again with the `--accept <word>` it names, which stands for all it showed
 Only the person's answer to this question is that yes.
 only a yes allows `--include-outside`
 PINS
