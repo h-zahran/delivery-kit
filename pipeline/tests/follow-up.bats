@@ -1227,6 +1227,38 @@ M
   done
 }
 
+@test "a no that comes while the check asks origin leaves no command to run" {
+  asked
+  cp "$SF" "$BATS_TEST_TMPDIR/keep.json"
+  meanwhile origin.git <<M
+bash "$PROG" follow-up-approve "$F" --no
+M
+  run --separate-stderr bash "$PROG" follow-up-push-check "$F"
+  [ "$status" -eq 1 ] && [ -z "$output" ] && [[ "$stderr" == *'changed meanwhile'* ]] || { echo "status $status: $output $stderr"; cat "$BATS_TEST_TMPDIR/first"; false; }
+  is '.followUps[0].step' '"fixing"'
+  # Nor where another session holds the run by then.
+  cp "$BATS_TEST_TMPDIR/keep.json" "$SF"
+  rm "$BATS_TEST_TMPDIR/meanwhile"
+  meanwhile origin.git <<M
+export CLAUDE_CODE_SESSION_ID=you
+bash "$PROG" lock-release "$F" --other-session && bash "$PROG" lock-take "$F" you
+M
+  run --separate-stderr bash "$PROG" follow-up-push-check "$F"
+  [ "$status" -eq 1 ] && [ -z "$output" ] && [[ "$stderr" == *'held by another session'* ]] || { echo "status $status: $output $stderr"; cat "$BATS_TEST_TMPDIR/first"; false; }
+}
+
+@test "a push that git refused as someone else was first uses the yes up too" {
+  local head other="$BATS_TEST_TMPDIR/other"
+  asked
+  head="$(git rev-parse HEAD)"
+  git clone -q -b "$F" "$ORIGIN" "$other"
+  git -C "$other" commit -q --allow-empty -m theirs
+  git -C "$other" push -q origin "$F"
+  run bash "$PROG" pull-request "$F"
+  [ "$status" -eq 1 ] && [[ "$output" == *'did not land'*'which this follow-up did not leave there'*'The yes is used up'* ]] || { echo "$output"; false; }
+  is '.followUps[0] | [.step, .approved.head]' "[\"fixing\",\"$head\"]"
+}
+
 @test "a push that reached nowhere uses the yes up, and so does a no" {
   local head
   ended
