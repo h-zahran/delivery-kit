@@ -21,8 +21,8 @@ All notable changes to the `pipeline` plugin.
   it says so. [What was made sure of](docs/phases.md#what-was-made-sure-of).
 - **`/pipeline:follow-up`** goes back to a pull request that a run opened. It
   reads its comments and checks once, fixes, tests again, shows the commits, and
-  pushes once, after your yes. Only you can start it. A yes is for one commit,
-  and a push that git refuses uses it up: you are asked again.
+  pushes once, after your yes. Only you can start it. A yes is for one commit.
+  When git refuses the push and no address has the commit, you are asked again.
   [Following up a pull request](docs/phases.md#following-up-a-pull-request).
 - **The run's card has `waiting`**: the question that is on your screen, and
   since when.
