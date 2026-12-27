@@ -342,34 +342,37 @@ cmd_evidence() {
 # that was pushed to it: at L with its address, and after each later push. The
 # commit is what every place a push to origin goes to says its branch holds,
 # never what was meant to be pushed. In a follow-up it is the commit the yes was
-# for, and the pull request is that of the follow-up. The push address can hold a
+# for, and the pull request is that of the follow-up, whose push is then done for
+# good. The push address can hold a
 # password, so only a hash of it is kept, for the follow-up to see that it is the
 # same.
 cmd_pull_request() {
-  local at="${2:-}" b head url
+  local at="${2:-}" b head url step=''
   feature="$1"
   [ $# -le 2 ] || die "usage: pull-request <feature> [<address of the pull request>]"
   need_git_top
   sf="$(cmd_validate "$feature")"
+  fu_load "$sf"
   if [ $# -eq 1 ]; then
-    fu_load "$sf"
     at="$FU_AT"
     [ -n "$at" ] || die "no pull request is recorded for this run: give its address"
   fi
+  { [ "$FU_ID" = 0 ] || [ "$at" = "$FU_AT" ]; } || die "the follow-up that is open is of another pull request, $FU_AT. Nothing is recorded"
   pr_parts "$at" || die "$FU_WHY"
   b="$(jqs '.branch? | strings' "$sf")" || b=''
   { [ -n "$b" ] && [ "$(git symbolic-ref -q HEAD || true)" = "refs/heads/$b" ]; } || die "this checkout is not on the run's branch, so what was pushed cannot be told"
   head="$(git rev-parse --verify --quiet HEAD)" || die "HEAD names no commit"
   url="$(push_address)" || die "there is no remote named origin"
-  if [ $# -eq 1 ] && [ "$FU_ID" != 0 ] && [ -n "$FU_YES" ]; then
+  if [ "$FU_ID" != 0 ] && [ -n "$FU_YES" ]; then
     head="$FU_YES"
     fu_place || die "origin could not be asked what its branch holds, so nothing is recorded"
     [ "$FU_NOW" = "$FU_PUSH" ] || die "origin pushes to another place than the yes was for, so what was pushed cannot be told. Nothing is recorded"
-    if [ "$LANDED" = all ]; then THERE="$head"; else THERE=''; fi
+    if [ "$LANDED" = all ]; then THERE="$head" step=pushed; else THERE=''; fi
   else heads_read "$url" "$b" || die "origin could not be asked what its branch holds, so nothing is recorded"; fi
   [ "$THERE" = "$head" ] || die "origin's branch holds $HEADS_SAID, and what was pushed is $head: the push did not land, or a commit was made after it. Nothing is recorded"
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
-  state_write "$sf" '.pr_url = $at | .pullRequest = {address: $at, number: ($n | tonumber), repository: $r, branch: $b, pushAddress: $u, head: $h, at: $t}' \
+  state_write "$sf" '.pr_url = $at | .pullRequest = {address: $at, number: ($n | tonumber), repository: $r, branch: $b, pushAddress: $u, head: $h, at: $t}
+      | if $step == "" then . else .followUps[(.followUps | length) - 1].step = $step end' --arg step "$step" \
     --arg at "$at" --arg n "$PR_NUMBER" --arg r "$PR_REPO" --arg b "$b" \
     --arg u "$(address_id "$url")" --arg h "$head" --arg t "$(now)"
 }

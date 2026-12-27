@@ -2471,7 +2471,8 @@ cmd_late_commit() {
 
 # --- record-branch ------------------------------------------------------------
 # Records, oldest first and each before the next, every first-parent commit
-# in <base>..HEAD that commits does not record, with its files read as K
+# in <base>..HEAD (in a follow-up that has pushed: up to the commit it pushed)
+# that commits does not record, with its files read as K
 # reads them: `Late: H.5` as converge (the heading of its Piece: line and
 # that phase's task ids); a whole-line `Piece: <heading>` for the heading
 # piece-next then names as piece; `Late: <phase>` under that phase's kind;
@@ -2486,8 +2487,9 @@ cmd_record_branch() {
   RD="$(run_dir "$feature")"
   commits_ok "$sf"
   base="$(base_of "$sf" "${2:-}")"
-  local list c msg late h ids k hasp out='' n=0
-  list="$(unrecorded "$sf" "$base")"
+  local list c msg late h ids k hasp out='' n=0 tip
+  tip="$(fu_tip)"
+  list="$(unrecorded "$sf" "$base" "${tip:-HEAD}")"
   for c in $list; do
     msg="$(git log -1 --format=%B "$c")"
     commit_files "$c"
@@ -2592,8 +2594,9 @@ guide_rows() {
 # boundaries into parts of at most GUIDE_PART_MAX bytes each, to
 # guide-parts/guide-<n>.md in the run directory: one pull-request comment
 # each, in order. No row and no file is dropped.
-# While a follow-up is open the guide ends at the commit the pull request is
-# recorded to hold: what was committed after the push is nobody's to read there.
+# While a follow-up is open the guide ends at the commit that was pushed: what
+# was committed after it is not there to be read, and what it took the place of
+# here, by a rewrite, still is. Before the push is known to be done there is none.
 cmd_guide() {
   feature="$1"; shift
   local base_arg='' parts=0 stale u part size b row pdir block tip=HEAD
@@ -2616,14 +2619,12 @@ cmd_guide() {
     return 0
   fi
   base="$(base_of "$sf" "$base_arg")"
-  git rev-list --reverse --first-parent "$base..HEAD" > "$RD/guide-ids.txt" || die "git rev-list could not read $base..HEAD"
-  tip="$(fu_guide_tip)"
+  tip="$(fu_tip)"
+  [ -n "$tip" ] || die "the guide of a follow-up comes after its push: pull-request $feature says whether it is done"
+  git rev-list --reverse --first-parent "$base..$tip" > "$RD/guide-ids.txt" || die "git rev-list could not read $base..$tip"
   # shellcheck disable=SC2016 # a jq program: $b is jq's
   stale="$(jqs --rawfile b "$RD/guide-ids.txt" '[.commits[] | objects | .sha | strings] - ($b | split("\n") | map(rtrimstr("\r"))) | join(" ")' "$sf")"
-  [ -z "$stale" ] || die "commits records $stale, which is not in $base..HEAD: the guide never shows a row for a commit that is not on the branch — this stops the run"
-  if [ "$tip" != HEAD ]; then
-    git rev-list --reverse --first-parent "$base..$tip" > "$RD/guide-ids.txt" || die "git rev-list could not read $base..$tip"
-  fi
+  { [ -z "$stale" ] || [ "$tip" != HEAD ]; } || die "commits records $stale, which is not in $base..HEAD: the guide never shows a row for a commit that is not on the branch — this stops the run"
   u="$(unrecorded "$sf" "$base" "$tip")"
   [ -z "$u" ] || die "commit(s) $u in $base..$tip are not recorded: run record-branch first"
   if [ "$parts" -eq 0 ]; then
@@ -3909,32 +3910,41 @@ files_now() {
 # started and left no result hides the one before it, which is no longer the
 # last. It is an extra: a write that fails is said, and leaves none behind.
 last_suite() {
-  local tmp='' verdict=null head=''
+  local tmp='' verdict=null head='' touched=false
   [ -n "$LS_FILE" ] || return 0
   # In a follow-up, the commit too: a yes is taken for one that was tested. It is
   # the one it began on with nothing beside it, and that is still here at the end.
   # A file the suite left behind takes nothing away: the next clean start of the
-  # same suite would leave it again.
-  if [ "$1" = "done" ]; then head="$(git rev-parse --verify --quiet HEAD)" || head=''; [ "$head" = "$LS_HEAD" ] || head=''
-  else head="$(last_suite_commit)"; fi
+  # same suite would leave it again. Where a file git tracks is another at the
+  # end, `touched` says so, and the person reads it beside the result.
+  if [ "$1" != "done" ]; then head="$(last_suite_commit)"
+  elif [ -n "$LS_HEAD" ] && [ "$(git rev-parse --verify --quiet HEAD || true)" = "$LS_HEAD" ]; then
+    head="$LS_HEAD"
+    ! last_suite_touched || touched=true
+  fi
   case "$1" in done) verdict="\"$SW_VERDICT\"" ;; esac
   if tmp="$(mktemp "$LS_FILE.XXXXXX")" \
-    && jq ${JQB:+"$JQB"} -n --arg s "$1" --arg phase "${SK_PHASE#$'\t'}" --arg a "${SK_ATTEMPT#$'\t'}" --arg files "$SK_FILES" --arg at "$(now)" --arg head "$head" \
+    && jq ${JQB:+"$JQB"} -n --arg s "$1" --arg phase "${SK_PHASE#$'\t'}" --arg a "${SK_ATTEMPT#$'\t'}" --arg files "$SK_FILES" --arg at "$(now)" --arg head "$head" --argjson touched "$touched" \
          --argjson verdict "$verdict" --arg why "${SW_WHY:-}" --argjson plan "${TJ_PLAN:-0}" --argjson ok "${TJ_OK:-0}" --argjson skipped "${TJ_SKIP:-0}" \
          --argjson rc "$((10#${2:-0}))" \
          '{v: 1, status: $s, phase: $phase, attempt: (if $a == "" then null else ($a | tonumber) end), at: $at, files: (if $files == "" then null else $files end)}
-          + (if $head == "" then {} else {head: $head} end)
+          + (if $head == "" then {} else {head: $head} end) + (if $touched then {touched: true} else {} end)
           + if $s == "started" then {} else {verdict: $verdict, why: $why, plan: $plan, ok: $ok, skipped: $skipped, rc: $rc} end' > "$tmp" \
     && mv -f "$tmp" "$LS_FILE"; then return 0; fi
   rm -f "$tmp" "$LS_FILE"
   warn "what the suite said could not be written down for the summary at the end"
 }
 # last_suite_commit — in a follow-up, the commit that is here with nothing beside.
-last_suite_commit() {
-  case "$LS_FILE" in */follow-up-*) ;; *) return 0 ;; esac
+# last_suite_touched — whether a file that git tracks is here in no commit.
+last_suite_commit() (
+  case "$LS_FILE" in */follow-up-*) ;; *) exit 0 ;; esac
   feature="${LS_FILE%/*}"; feature="${feature##*/}"
   fu_commit
-}
+)
+last_suite_touched() (
+  feature="${LS_FILE%/*}"; feature="${feature##*/}"
+  fu_dirty && [ "$FU_TOUCHED" -eq 1 ]
+)
 # last_suite_began — sets LS_FILES, the files the started run began on, and
 # LS_HEAD, the commit; both are empty, and the record is taken away, where the
 # last record is of no started run.
