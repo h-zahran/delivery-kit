@@ -379,6 +379,21 @@ push_address() {
   local u
   u="$(git remote get-url --push --all origin 2>/dev/null)" && [ -n "$u" ] && printf '%s' "${u//$'\r'/}"
 }
+# address_said <address> — it as words for the person. A name and a password
+# before the host, and what follows a ? or a #, are left out: a token can be in
+# them. An @ that is left can be the end of a password with a / in it.
+address_said() {
+  local LC_ALL=C u="$1" said_s
+  case "$u" in
+    [A-Za-z]:[/\\]*) ;;
+    *://*) u="${u#*://}"; said_s="${u%%/*}"; u="${said_s##*@}${u#"$said_s"}"; u="${u%%[?#]*}" ;;
+    /*|.*) ;;
+    *:*) said_s="${u%%:*}"; u="${said_s##*@}${u#"$said_s"}" ;;
+  esac
+  case "$u" in *@*) u='an address with an @ in its path, which is not shown' ;; esac
+  shown said_s "$u"
+  printf '%s' "$said_s"
+}
 address_id() { printf '%s' "$1" | git hash-object --stdin; }
 remote_head() {
   local out id ref

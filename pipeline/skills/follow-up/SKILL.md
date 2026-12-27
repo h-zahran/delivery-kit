@@ -58,7 +58,8 @@ that was broken off.
 - Exit 1: say its reason and stop. Nothing is changed.
 - Exit 3: it found something that no record of the run knows. Show all it
   prints, with the notice `follow-up-start`, and ask whether to go on from
-  there. On a yes, run it again with the `--accept <commit>` it names. On a
+  there. On a yes, run it again with the `--accept <word>` it names, which
+  stands for all it showed: when it asks again, something is another now. On a
   no, stop. Only the person's answer to this question is that yes.
 - It says that the push is done: go to step 6.
 

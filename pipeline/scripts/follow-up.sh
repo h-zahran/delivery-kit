@@ -73,8 +73,31 @@ fu_dirty() {
 fu_place() {
   local url
   url="$(push_address)" || die "there is no remote named origin"
-  FU_NOW="$(address_id "$url")"
+  fu_places || die "there is no remote named origin"
   THERE="$(remote_head "${url%%$'\n'*}" "$FU_BRANCH")"
+}
+# fu_places — sets FU_NOW, and FU_SAID, every place a push to origin goes to, as
+# words. fu_plain <repository>: whether each of them is that repository on
+# GitHub, as far as its text says. An ssh host of the person's own is none.
+fu_places() {
+  local url u
+  url="$(push_address)" || return 1
+  FU_NOW="$(address_id "$url")" FU_SAID=''
+  while IFS= read -r u; do FU_SAID="$FU_SAID${FU_SAID:+ and }$(address_said "$u")"; done <<EOF
+$url
+EOF
+}
+fu_plain() {
+  local u ok=0 was
+  was="$(shopt -p nocasematch || true)"
+  shopt -s nocasematch
+  while IFS= read -r u; do
+    case "$(address_said "$u")" in "github.com/$1"|"github.com/$1.git"|"github.com:$1"|"github.com:$1.git"|"ssh.github.com:443/$1.git") ;; *) ok=1 ;; esac
+  done <<EOF
+$(push_address)
+EOF
+  eval "$was"
+  return "$ok"
 }
 # fu_ask <address> — asks GitHub whether the pull request is open, of this
 # branch, and whether the person may push to it. Sets PR_HOME, the repository
@@ -121,18 +144,19 @@ EOF
 # fu_many <n> <one> <more> — "1 commit is", "2 commits are".
 fu_many() { if [ "$1" = 1 ]; then printf '1 %s' "$2"; else printf '%s %s' "$1" "$3"; fi; }
 
-# follow-up-start <feature> <session> [--pull-request <address>] [--accept <commit>]
+# follow-up-start <feature> <session> [--pull-request <address>] [--accept <word>]
 # — opens one, or goes on with the one that was broken off, and takes the lock.
 # The record and the lock are written inside the lock's own guard, so no other
 # session can enter between them. It starts only where the head here, the one
 # origin holds, the pull request's, and the commit the run pushed last are one.
 # Where something is there that no record of the run knows - a commit, a change,
-# another push address - it prints that and exits 3 with nothing written: the
-# person says yes to it, and --accept names the commit it was said of.
+# another push address - it prints that and exits 3 with nothing written. The
+# person says yes to it, and --accept takes the word that was printed with it:
+# a hash of all that was shown, so a yes never covers what came after it.
 cmd_follow_up_start() {
-  local session="${2:-}" at='' accept='' end asks='' known rc=0 range said name fresh=1 nl=$'\n'
+  local session="${2:-}" at='' accept='' end asks='' known rc=0 range said name fresh=1 word nl=$'\n'
   feature="$1"
-  local use='usage: follow-up-start <feature> <session> [--pull-request <address>] [--accept <commit>]'
+  local use='usage: follow-up-start <feature> <session> [--pull-request <address>] [--accept <word>]'
   [ -n "$session" ] || die "follow-up-start needs a session id"
   shift 2
   while [ $# -gt 0 ]; do
@@ -153,7 +177,10 @@ cmd_follow_up_start() {
     *) die "run '$feature' has not reached its end: /pipeline --resume goes on with it, and a follow-up comes after DONE" ;;
   esac
   fu_load "$sf"
-  if [ "$FU_ID" != 0 ]; then fu_open; fresh=0; fi
+  if [ "$FU_ID" != 0 ]; then
+    fu_open; fresh=0
+    { [ -z "$at" ] || [ "$at" = "$FU_AT" ]; } || die "the follow-up that is open is of another pull request, $FU_AT. End it first: follow-up-finish $feature --keep"
+  fi
   name="$(name_problem "$FU_BRANCH")"
   { [ -n "$FU_BRANCH" ] && [ -z "$name" ]; } || die "$sf records no branch a command can name"
   if [ "$fresh" -eq 1 ] && [ -n "$at" ] && [ "$at" != "$FU_AT" ]; then
@@ -165,17 +192,16 @@ cmd_follow_up_start() {
   fu_ask "$FU_AT" || rc=$?
   [ "$rc" -eq 0 ] || die "$FU_WHY. Nothing is changed"
   fu_place || die "origin could not be asked what its branch holds. Nothing is changed"
-  if [ -n "$accept" ] && [ "$accept" != "$HEAD_ID" ]; then die "--accept names another commit than the one this checkout is at, $HEAD_ID: look again before you say yes"; fi
   known="$(jqs '[.commits[]? | objects | .sha | strings] | join(" ")' "$sf")" || die "$sf could not be read"
   if [ -n "$FU_PUSH" ] && [ "$FU_PUSH" != "$FU_NOW" ]; then
-    asks="origin pushes to another place than the one the run pushed to."$'\n'
+    asks="origin pushes to another place than the one the run pushed to: $FU_SAID"$'\n'
   fi
   if [ "$fresh" -eq 1 ]; then
     { [ "$THERE" = "$HEAD_ID" ] && [ "$PR_HEAD" = "$HEAD_ID" ]; } \
       || die "the branch here is at ${HEAD_ID:0:12}, origin's at ${THERE:-no commit}, and the pull request at ${PR_HEAD:0:12}: they are not one. Bring them together first, with a pull or a push of your own. Nothing is changed"
     ! fu_dirty || die "files here are in no commit, $FU_FILES. Commit them, or set them aside first. Nothing is changed"
     if [ -z "$FU_HEAD" ]; then
-      asks="${asks}The run recorded no push to this pull request."$'\n'
+      asks="${asks}The run recorded no push to this pull request, and origin pushes to: $FU_SAID"$'\n'
       range="$(base_of "$sf")..HEAD" || exit 1
       said="$(fu_commits "$range" "$known")"
       asks="$asks${said:+Commits that the run did not make:$nl$said$nl}"
@@ -206,11 +232,17 @@ cmd_follow_up_start() {
     asks="$asks${said:+Commits that no record of the run knows:$nl$said$nl}"
     if fu_dirty; then asks="${asks}Changes that no commit holds, $FU_FILES."$'\n'; fi
   fi
-  if [ -n "$asks" ] && [ -z "$accept" ]; then
-    printf '%sShow this to the person. With their yes, run follow-up-start again with --accept %s\n' "$asks" "$HEAD_ID"
-    exit 3
+  FU_NEW="$fresh" FU_ACCEPT=''
+  if [ -n "$asks" ]; then
+    # What the files hold is in the word too, though only their names are shown.
+    word="$(printf '%s\n' "$HEAD_ID" "$FU_NOW" "$(files_now || true)" "$asks" | git hash-object --stdin)"
+    if [ "$accept" != "$word" ]; then
+      [ -z "$accept" ] || printf 'What is there is another now than the yes was for. '
+      printf '%sShow this to the person. With their yes, run follow-up-start again with --accept %s\n' "$asks" "$word"
+      exit 3
+    fi
+    FU_ACCEPT="$HEAD_ID"
   fi
-  FU_NEW="$fresh" FU_ACCEPT="$accept"
   cmd_lock_take "$feature" "$session" fu_record
   if [ "$fresh" -eq 1 ]; then
     printf 'Follow-up %s of %s is open: %s, branch %s of %s, at %s.\n' "$((FU_COUNT + 1))" "$feature" "$FU_AT" "$FU_BRANCH" "$PR_HOME" "${HEAD_ID:0:12}"
@@ -255,7 +287,7 @@ FU_SHOW_JQ='
       else "\(.outcome)" + (if .why == null then "." else ": \(.why | clean(200))." end) + of_files end;
   "Full suite: \(suite_says($suite; $files; false).text)", "Analyzer: \(ran("analyzer"))", "Runtime check: \(ran("runtime"))"'
 cmd_follow_up_show() {
-  local suite files range state line line_s n=0 word
+  local suite files range state line line_s n=0 word more=0 where=''
   feature="$1"
   case "$#:${2:-}" in 1:|2:--ci) ;; *) die "usage: follow-up-show <feature> [--ci]" ;; esac
   need_git_top
@@ -271,20 +303,32 @@ cmd_follow_up_show() {
     range="$FU_HEAD..HEAD"; state=open; word='not pushed'
     [ "$FU_STEP" != pushed ] || { word=pushed; state='open, and its push is done'; }
   fi
-  n="$(git rev-list --count "$range" 2>/dev/null)" || n='?'
-  printf 'Follow-up: %s of %s, %s.\nPull request: %s\nGoes to: branch %s of %s.\n' "$FU_ID" "$feature" "$state" "$FU_AT" "$FU_BRANCH" "$FU_HOME"
+  # As K lists them: what a merge brings in is shown as the files of the merge.
+  n="$(git rev-list --count --first-parent "$range" 2>/dev/null)" || n='?'
+  [ "$n" = '?' ] || more=$(($(git rev-list --count "$range") - n))
+  if [ "$FU_STEP" = ended ]; then where='.'
+  elif ! fu_places; then where=", and there is no remote named origin."
+  else
+    where=", where origin pushes to: $FU_SAID"
+    fu_plain "$FU_HOME" || where="$where"$'\n'"That is not plainly $FU_HOME on GitHub: look at it before you say yes."
+  fi
+  printf 'Follow-up: %s of %s, %s.\nPull request: %s\nGoes to: branch %s of %s%s\n' "$FU_ID" "$feature" "$state" "$FU_AT" "$FU_BRANCH" "$FU_HOME" "$where"
   case "$n" in
     0) printf 'Commits: none.\n' ;;
     '?') printf 'Commits: they are not in this checkout any more.\n' ;;
-    *) printf 'Commits: %s, %s.\n' "$n" "$word"
+    *) printf 'Commits: %s, %s%s.\n' "$n" "$word" "$([ "$more" -eq 0 ] || printf ', and %s that came in with a merge' "$more")"
        while IFS= read -r line; do
          case "$line" in
            '') continue ;;
-           commit\ *) line="${line#commit }"; shown line_s "${line#* }"; printf '  %s %s\n' "${line:0:12}" "$line_s" ;;
+           commit\ *)
+             # The commit, its parents, a |, and its first line.
+             line="${line#commit }"; shown line_s "${line#*|}"; state="${line%%|*}"
+             case "$state" in *' '*' '*) line_s="$line_s (a merge)" ;; esac
+             printf '  %s %s\n' "${line:0:12}" "$line_s" ;;
            *) shown line_s "${line//$'\t'/ }"; printf '    %s\n' "$line_s" ;;
          esac
        done <<EOF
-$(git -c core.quotePath=false log --reverse --no-renames --name-status --format='commit %H %s' "$range" --)
+$(git -c core.quotePath=false log --reverse --first-parent --diff-merges=first-parent --no-renames --name-status --format='commit %H %P|%s' "$range" --)
 EOF
        ;;
   esac
