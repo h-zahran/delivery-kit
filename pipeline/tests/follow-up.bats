@@ -1578,7 +1578,12 @@ SAID
 pipeline/docs/phases.md|Only you can start it: Claude cannot load that skill by itself.
 pipeline/docs/phases.md|Your yes is for that one commit, and it is taken only when the suite and the analyzer have a result for it.
 pipeline/docs/phases.md|It asks too when git tracks the file of the run
-pipeline/docs/phases.md|reached only a part of them, the same commit goes to the rest.
+pipeline/docs/phases.md|reached only a part of them, your yes still stands, and the same commit goes to the rest.
+pipeline/docs/phases.md|It is used up too when git refuses the push and no address has the commit.
+pipeline/docs/phases.md|After a no, the commits stay on your machine, and no earlier yes counts any more.
+pipeline/docs/phases.md|A push that every address was seen to have is done, and no second one is made, whatever an address holds later.
+pipeline/docs/phases.md|In a follow-up it asks about the commit your yes was for
+pipeline/CHANGELOG.md|a push that git refuses uses it up: you are asked again.
 pipeline/docs/phases.md|The push is never forced, and takes no tag along.
 pipeline/docs/phases.md|`progress.sh lock-release <feature> --other-session` lets go of the lock.
 pipeline/README.md|shows the commits, and pushes once after your yes.
