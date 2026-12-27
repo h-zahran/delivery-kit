@@ -33,7 +33,7 @@ already finished, or when you are choosing a value for `--until` or `--from`.
 | N | re-verify | Runs the analyzer and the suite again (or reuses a green suite result on identical files), classifies, commits fixes, pushes. **Degraded, never skipped** — the last thing a run does with code must not be "change it and not check it". |
 | N.5 | runtime check | Proves the change actually runs: a browser for a web project, a device for Android, otherwise the configured verify command. Reports honestly when no strategy applies rather than inventing one. |
 | **O** | release | **Stops and asks.** Shows the exact release command and where it publishes. `--auto` does *not* collapse this; `--auto-release` does, typed on purpose. Records and moves on when no release command is set. |
-| DONE | | Releases the lock and summarises what shipped, what was skipped and why, and where the artefacts are. The summary carries the review guide, rebuilt to include the review and re-verify commits. |
+| DONE | | Releases the lock and shows [what was made sure of](#what-was-made-sure-of), then what shipped, what was skipped and why, and where the artefacts are. The summary carries the review guide, rebuilt to include the review and re-verify commits. |
 
 Phases in bold are the gates. A gate with nothing to ask records that and moves
 on — no clarify questions, a pre-answered `handoff`, no release command. A fresh
@@ -176,7 +176,10 @@ quotes those two lines verbatim; at F.5 they are the `test_baseline`. Records
 live in `.delivery-kit/suite-results/`, so a later run's F.5 can reuse an
 earlier one.
 
-F.5 asks with `suite-lookup <feature> --base`; J and N never do. At F.5 the
+With `--cite` the lookup also records that this phase cites the result, for the
+summary at the end; without it a look records nothing.
+
+F.5 asks with `suite-lookup <feature> --base --cite`; J and N never ask with `--base`. At F.5 the
 run's own spec directory is new and untracked, so the files never match a
 result an earlier run recorded. `--base` first looks up these files, then
 the same files without the untracked files under the run's spec directory —
@@ -497,6 +500,30 @@ refuses.
 
 Both take the names in the first column exactly as written, fractional ones
 included. The one exception is pre-flight, which the scripts spell `preflight`.
+
+## What was made sure of
+
+`progress.sh summary <feature>` prints ten lines at the end of a run, or while it
+goes. Each says what a record proves, and `not recorded` where there is none: a
+phase that is done proves no result. DONE shows them.
+
+| Line | Where it comes from |
+|---|---|
+| Time | the run's clocks, below, and how much of it waited for you |
+| Commits | the state file, by kind |
+| Full suite | `last-suite.json` in the run's folder: the last run of `testCommand`, or the result a phase cited in place of one |
+| Analyzer, Runtime check | `progress.sh evidence <feature> <analyzer or runtime> <passed, failed or skipped> ["<why>"]`. It holds what the run said, as the script runs neither. When N started again and recorded none, the line says so |
+| Review | the findings of phase I |
+| Accepted by you | your recorded answers at F, H.5, H.7, I, J, M, N and N.5, where the run asks only about what is still open |
+| Pull request | `progress.sh pull-request <feature> <address>`. It asks `origin` what its branch holds, and refuses when that is not this checkout's commit |
+| CI | with `--ci`, GitHub, asked once about the commit that was pushed: passed, failed, pending, no check, or could not be read. It waits for nothing |
+| Not made sure of | each of these that has no proof |
+
+The suite line also says whether the result is of the files as they are now.
+`suite-key` takes the identity of every file on disk before the command runs,
+its path, mode and bytes, committed or not, and `suite-record` takes it again.
+When the two differ, or git can give none, the line says that it is not known.
+This works with `suiteReuse: off` too, and when no result is kept to be reused.
 
 ## Reading a phase's seconds
 

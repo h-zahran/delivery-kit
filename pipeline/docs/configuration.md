@@ -499,6 +499,7 @@ without one, and the last card stays.
 | `position`, `total` | Which of the twenty phases it is: `10` of `20` at H. `0` at pre-flight, `20` once done. A phase's number, never how much of the work is done |
 | `state` | `recorded`, `at-gate`, `blocked`, `stopped`, `done` or `abandoned`; see below |
 | `gate` | The question with no recorded answer: `clarify`, `implementer`, `review`, `commit`, `push` or `release`. Absent when the state file shows none |
+| `waiting` | The question that was put to you and has no recorded answer yet: its `kind`, such as `clarify`, `pause` or `limit`, and `since`, when it was shown, in UTC. Absent when none is open, and for a run that has ended |
 | `pending` | How many [questions that wait](phases.md#questions-that-wait) are open. Absent when the queue cannot be read |
 
 The first `state` that fits is the one written. `abandoned`: you ended the
@@ -512,7 +513,7 @@ What a reader must not take it for:
   its last card behind, so show the age of `at`, and never "working now".
 - **`at-gate` is not a question on your screen.** K builds its list before it
   asks, and `--auto` answers K and L by itself. It says that no answer is
-  recorded yet.
+  recorded yet. `waiting` is the question on your screen.
 - **`pending` is not a stop.** Those questions wait for the run's next stop.
 - **A missing field means "not known",** and a later pipeline may add fields
   and values: skip what you do not know.

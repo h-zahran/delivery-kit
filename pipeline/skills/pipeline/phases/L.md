@@ -50,6 +50,10 @@ It shows each piece name and path as a code span and a `|` as `\|`, and
 `guide` refuses a cell holding a carriage return or a line feed: that
 stops L and names the commit, so no piece name or path can break the
 table or add markup to the body.
+Once the pull request is open, `progress.sh pull-request <feature>
+<address>` records it with the commit that was pushed, and after each
+later push `progress.sh pull-request <feature>` does. A refusal is said,
+and stops nothing.
 Whenever M or N pushes to the pull request, the guide table in its body
 is rebuilt as at L and swapped in, the rest of the body kept as it
 stands but for what the owner accepted at N, with `gh pr edit --body-file`, so the body never lists fewer
