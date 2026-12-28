@@ -326,7 +326,7 @@ cmd_evidence() {
     *) die "usage: evidence <feature> <analyzer|runtime> <passed|failed|skipped> [<why, in a few words>]" ;;
   esac
   [ -z "$words" ] || shown words "$words"
-  valid_state "$feature"
+  sf="$(cmd_validate "$feature")"
   # A follow-up keeps its own, with the commit it is of. It has no phases to tell
   # an older result by.
   case "$(jqs "$RUN_END_JQ" "$sf")" in follow-up) need_git_top; head="$(fu_commit)" ;; esac
