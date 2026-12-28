@@ -705,9 +705,9 @@ case "$list" in
 esac
 SETUP="$RD/fault-setup.json"
 RESULTS="$RD/$base.results.json"
-LOGS="$RD/$base.logs"
+ALL_LOGS="$RD/$base.logs"
 LOCK="$RD/faults.lock"
-for f in "$list" "$SETUP" "$RD/progress.json" "$RESULTS" "$LOGS" "$LOGS.old" "$LOCK" "$LOCK.next"; do
+for f in "$list" "$SETUP" "$RD/progress.json" "$RESULTS" "$ALL_LOGS" "$ALL_LOGS/1" "$ALL_LOGS/2" "$LOCK" "$LOCK.next"; do
   [ ! -L "$f" ] || die "$f is a link, so it is not used"
 done
 [ -f "$list" ] || die "there is no list at $list_s"
@@ -723,14 +723,9 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/dk-faults.XXXXXX" 2> /dev/null)" || die 'coul
 work="$(cd "$work" && pwd -P)" || die 'could not open the temporary folder'
 MAIN=$$
 XPID=''
-# The logs of the old results stand aside until new results are recorded. A call that ends
-# before that puts them back, and after one that was killed the next call does.
-OLD_LOGS=''
-old_logs_back() { rm -rf -- "$LOGS" && command mv "$LOGS.old" "$LOGS"; }
 # shellcheck disable=SC2329 # called by the trap below
 finish() {
   local f
-  if [ -n "$OLD_LOGS" ]; then old_logs_back; fi
   for f in "$LOCK" "$LOCK.next"; do
     if [ -f "$f" ] && [ "$(command cat "$f" 2> /dev/null)" = "$$" ]; then rm -f "$f"; fi
   done
@@ -924,8 +919,12 @@ if [ -s "$work/plain" ]; then
   (cd "$work/ready" && xargs -0 cksum < "$work/plain") > "$work/sums" 2> /dev/null || die 'a file in the copy could not be read'
   # A tar can end in a file, or only warn, such as of an owner that it could not set.
   if [ "$tars" != '0 0' ]; then
-    xargs -0 cksum < "$work/plain" 2> /dev/null | cmp -s "$work/sums" - \
-      || die "the copy is not whole: a file in it is not as in the project. Run the command again. $(head -n 1 "$work/tar" | plain)"
+    same=1
+    xargs -0 cksum < "$work/plain" 2> /dev/null | cmp -s "$work/sums" - || same=0
+    while IFS= read -r -d '' f; do
+      if [ -x "$f" ] && [ ! -x "$work/ready/$f" ]; then same=0; fi
+    done < "$work/plain"
+    [ "$same" = 1 ] || die "the copy is not whole: a file in it is not as in the project. Run the command again. $(head -n 1 "$work/tar" | plain)"
   fi
 fi
 KEY="$( {
@@ -939,15 +938,21 @@ sound
 total=0 has_setup='' finished=0
 ask total length "$work/list.json"
 ask has_setup -r 'has("setup")' "$work/setup.json"
+# The logs stand in folder 1 or 2, and the record says which. A list that starts again takes
+# the other one, so the logs of the old results stay until the record has changed. An older
+# version put them into no folder of their own.
 # The record of the last call. Read before anything old is removed: one that could not be
 # read is not one that is not there.
 NARROW=0
 held=''
-if [ -d "$LOGS.old" ]; then old_logs_back || die "$LOGS.old could not be moved to $LOGS"; fi
+kept=''
 if [ -f "$RESULTS" ]; then
-  why="$(command jq -r 'if type == "object" and (.key | type) == "string" and (.results | type) == "array" then "\(.key) \(.narrow == true)" else empty end' "$RESULTS" 2> /dev/null)" || why=''
+  why="$(command jq -rs 'if length == 1 and (.[0] | type == "object" and (.key | type) == "string" and (.results | type) == "array")
+    then .[0] | "\(.key) \(.narrow == true) \(if .logs | IN("1", "2") then .logs else "." end)" else empty end' "$RESULTS" 2> /dev/null)" || why=''
   held="${why//$'\r'/}"
   [ -n "$held" ] || die "$RESULTS could not be read. If it is broken, remove it, and the list starts again"
+  kept="${held##* }"
+  held="${held% *}"
 fi
 if [ "${held% *}" = "$KEY" ]; then
   jqs '.results | map({key: .id, value: .}) | from_entries' "$RESULTS" > "$work/old.json" || lost
@@ -962,11 +967,10 @@ fi
 sound
 if [ -z "$held" ]; then
   printf '{}\n' > "$work/old.json" || lost
-  # Where the folder cannot be moved, such as when a program on Windows has it open.
-  if [ -d "$LOGS" ]; then
-    if command mv "$LOGS" "$LOGS.old" 2> /dev/null; then OLD_LOGS=1; else rm -rf -- "$LOGS"; fi
-  fi
+  if [ "$kept" = 1 ]; then kept=2; else kept=1; fi
+  rm -rf -- "${ALL_LOGS:?}/$kept"
 fi
+LOGS="$ALL_LOGS/$kept"
 mkdir -p "$LOGS"
 [ -w "$LOGS" ] || die "$LOGS cannot be written"
 
@@ -1362,9 +1366,9 @@ if [ "$new" != "$settled" ]; then lost; fi
 narrow=false
 if [ "$ran" = 1 ] && [ "$new" = 0 ] && [ "${#again[@]}" -eq 0 ]; then narrow=true; fi
 # shellcheck disable=SC2016 # a jq program: its $ names are its own
-jqs --slurpfile o "$work/old.json" --slurpfile n "$work/new.json" --arg key "$KEY" --argjson narrow "$narrow" \
+jqs --slurpfile o "$work/old.json" --slurpfile n "$work/new.json" --arg key "$KEY" --argjson narrow "$narrow" --arg logs "$kept" \
   '($o[0] + ($n[0] | map({key: .id, value: .}) | from_entries)) as $r
-   | {key: $key, narrow: $narrow, results: [.[] | $r[.id] | select(. != null)]}' "$work/list.json" > "$work/results.json" || lost
+   | {key: $key, narrow: $narrow, logs: $logs, results: [.[] | $r[.id] | select(. != null)]}' "$work/list.json" > "$work/results.json" || lost
 # shellcheck disable=SC2016 # a jq program: its $ names are its own
 ask left --argjson total "$total" '$total - ([.results[] | select(.open | not)] | length)' "$work/results.json"
 # shellcheck disable=SC2016 # a jq program: its $ names are its own
@@ -1381,8 +1385,11 @@ fi
 sound
 rm -rf -- "$RESULTS.part"
 if ! cat "$work/results.json" > "$RESULTS.part" || ! mv "$RESULTS.part" "$RESULTS"; then die "$RESULTS could not be written"; fi
-OLD_LOGS=''
-rm -rf -- "$LOGS.old"
+if [ "$kept" != . ]; then
+  for f in "$ALL_LOGS"/*; do
+    if [ "$f" != "$LOGS" ]; then rm -rf -- "$f"; fi
+  done
+fi
 
 # What to say of each: the ones of this call, or all when there was nothing to run.
 if [ "$ran" = 0 ]; then jqs .results "$work/results.json" > "$work/new.json" || lost; fi
