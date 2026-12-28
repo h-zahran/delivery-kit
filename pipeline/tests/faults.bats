@@ -92,6 +92,94 @@ SH
   verdict B SURVIVED
 }
 
+@test "two workers that ask about one focus at once both get an answer" {
+  # In Git Bash a name that is there is away for a moment while mv gives it to a new file. A
+  # worker that looked in that moment left its fault, and the call said that time ran out.
+  cat > order.sh <<'SH'
+. ./src/lib.sh
+[ -n "${1:-}" ] || { ready=1; echo "ok 1 first"; }
+if [ "${ready:-}" = 1 ]; then echo "ok 2 second"; else echo "not ok 2 second"; exit 1; fi
+SH
+  git add -A && git commit -qm order
+  real="$(command -v mv)"
+  mkdir "$BATS_TEST_TMPDIR/given" "$BATS_TEST_TMPDIR/asked"
+  # An answer to a worker of its own waits for the answer to the other one, so the two do
+  # meet. For a name that both give, the first stays for a second, and the next one takes
+  # the name away in that second and brings it back after it.
+  cat > "$BATS_TEST_TMPDIR/bin/mv" <<SH
+#!/bin/bash
+to="\${!#}"
+case "\${to##*/}" in
+  k[0-9].[az].why)
+    if (set -C; : > "$BATS_TEST_TMPDIR/given/\${to##*/}") 2> /dev/null; then "$real" "\$@" && sleep 1; exit; fi
+    sleep 0.5
+    rm -f "\$to"
+    sleep 2
+    ;;
+  *.why)
+    : > "$BATS_TEST_TMPDIR/asked/\${to##*/}"
+    n=0
+    while [ "\$n" -lt 100 ]; do
+      set -- "$BATS_TEST_TMPDIR/asked"/* -- "\$@"
+      if [ "\$2" != -- ]; then break; fi
+      shift 2
+      sleep 0.2
+      n=\$((n + 1))
+    done
+    while [ "\$1" != -- ]; do shift; done
+    shift
+    ;;
+esac
+exec "$real" "\$@"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/bin/mv"
+  o() { fault "$1" "$2" second x | jq -c '.whole = ["bash", "order.sh"] | .focus = ["bash", "order.sh", "second"]'; }
+  list "$(o A "$(edit UNREAD=1 UNREAD=2)"),$(o B "$(edit UNREAD=1 UNREAD=3)")"
+  fr
+  set -- "$BATS_TEST_TMPDIR/asked"/*
+  [ "$#" -eq 2 ]
+  ends 0
+  verdict A SURVIVED "with no fault it failed: second"
+  verdict B SURVIVED "with no fault it failed: second"
+}
+
+# answers — focus_control as the script has it, for focus 1 and fault 2, on the files here.
+answers() {
+  work="$BATS_TEST_TMPDIR/w"
+  FC=1
+  HARD=0
+  mkdir "$work"
+  eval "$(sed -n '/^focus_control() {/,/^}/p; /^focus_answer() {/,/^}/p' "$FR")"
+  declare -F focus_control focus_answer > /dev/null
+  control() { echo "$*" >> "$work/asked"; }
+}
+
+@test "of two answers about a focus, the one that failed counts" {
+  # Worker 0 saw it pass with no fault and worker 1 saw it fail. A third that took the
+  # first answer would say CAUGHT for a test that fails without the fault.
+  answers
+  : > "$work/k1.a.by0.why"
+  printf 'failed: low' > "$work/k1.a.by1.why"
+  : > "$work/k1.a.by3.why"
+  focus_control 2
+  [ "$FOCUS" = k1.a.by1 ]
+  [ ! -e "$work/asked" ]
+  # The answer of another focus, and one that is not whole yet, are no answers.
+  rm "$work"/k1.*
+  printf 'failed: low' > "$work/k11.a.by0.why"
+  printf 'failed: low' > "$work/k1.a.by0.why.part"
+  focus_control 2
+  [ -z "$FOCUS" ]
+  [ "$(cat "$work/asked")" = "1 k1.a.by2 0" ]
+}
+
+@test "a worker with no time for its own answer about a focus takes the one that came meanwhile" {
+  answers
+  control() { : > "$work/k1.a.by0.why"; }
+  focus_control 2
+  [ "$FOCUS" = k1.a.by0 ]
+}
+
 @test "a focus must pass the named test with no fault, or its failure proves nothing" {
   # With no fault the focus runs another test. The whole file runs the named one, twice as
   # it should be, and does not see the fault.

@@ -20,6 +20,10 @@ All notable changes to the `pipeline` plugin.
 - **A very long trailer no longer slows each commit.** The check of a trailer of
   20,000 characters took about one second, and takes a tenth of that now. What
   it accepts and refuses is the same.
+- **Two faults that ask about one test at once both get an answer.** On Windows
+  `faults.sh` could leave one of them and say that time ran out, after a few
+  seconds. The same command again gave the answer. Now each worker keeps its
+  answer under a name of its own.
 
 ## [1.16.0] - 2026-12-27
 
