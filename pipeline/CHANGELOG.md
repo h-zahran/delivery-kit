@@ -2,7 +2,7 @@
 
 All notable changes to the `pipeline` plugin.
 
-## [Unreleased]
+## [1.16.2] - 2026-12-28
 
 ### Fixed
 
@@ -29,6 +29,9 @@ All notable changes to the `pipeline` plugin.
   started the list again without a word, and the old results were gone. Remove
   the file to start again. A folder in its place is refused too: the new
   results went into it.
+- A folder in `FAULT_SHARED` that may be entered but gives no list of its files
+  (such as mode 111) stops `faults.sh`. A link in it could lead a test back into
+  the project. A folder that may not be entered is passed over, as before.
 
 ## [1.16.1] - 2026-12-28
 
