@@ -85,6 +85,9 @@ kept() {
   recorded
   broken cat '*"/r1 "'
   kept B
+  # The same from one that gives nothing and says that all is well.
+  sed -i.x 's/exit 2;/exit 0;/' "$BATS_TEST_TMPDIR/bin/cat"
+  kept B
 }
 
 @test "an exit that could not be worked out is not 0" {
@@ -92,6 +95,9 @@ kept() {
   recorded
   broken jq '*"IN(\"CAUGHT\", \"SURVIVED\") | not"*'
   kept A
+  sed -i.x 's/exit 2;/exit 0;/' "$BATS_TEST_TMPDIR/bin/jq"
+  fr --again B
+  ends 2
 }
 
 @test "--again does not take a copy that could not be made for a run that disagrees" {
@@ -190,7 +196,44 @@ kept() {
     broken realpath '*'
     refused "$NOT_WHOLE"
     met
+    # The one of macOS fails for a link that leads nowhere.
+    sed -i.x 's/: > .*exit 2;/for f in "$@"; do [ -e "$f" ] || exit 1; done;/' "$BATS_TEST_TMPDIR/bin/realpath"
+    grep -qF '|| exit 1; done;' "$BATS_TEST_TMPDIR/bin/realpath"
+    fr
+    ends 0
   fi
+}
+
+@test "a folder that nobody may look into does not stop the call" {
+  # Such as one that a database in a container made in FAULT_SHARED. A search fails at it.
+  printf '{"runner":"tap","setup":["bash","-c","mkdir \\"$FAULT_SHARED/shut\\"; echo > \\"$FAULT_SHARED/shut/f\\"; chmod 000 \\"$FAULT_SHARED/shut\\""]}\n' > "$RD/fault-setup.json"
+  list "$(fault A "$(L11)")"
+  fr
+  ends 0
+  verdict A CAUGHT
+}
+
+@test "what fails in the middle of a look at a test that still runs stops nothing" {
+  # Such a look comes after 30 s, for a runner that prints as it goes. Here after 2.
+  cp -R "${FR%/*}" "$BATS_TEST_TMPDIR/s"
+  sed 's/^NAMED_MIN=30$/NAMED_MIN=2/' "$FR" > "$BATS_TEST_TMPDIR/s/faults.sh"
+  ! cmp -s "$FR" "$BATS_TEST_TMPDIR/s/faults.sh"
+  FR="$BATS_TEST_TMPDIR/s/faults.sh"
+  cat > slow.py <<'SH'
+. ./src/lib.sh
+if [ "$LIMIT" = 11 ]; then sleep 5; echo "t.py::low FAILED"; exit 1; fi
+echo "t.py::low PASSED"
+SH
+  printf '{"runner":"pytest"}\n' > "$RD/fault-setup.json"
+  list "$(only A "$(L11)" '' slow.py | jq -c 'del(.test)')"
+  # The first one is that look. The second one reads the whole log, when the test has ended.
+  broken awk '*"/a0.whole.beside.log "'
+  sed -i.x 's/exit 2;/[ -e "$0.once" ] || { : > "$0.once"; exit 2; };/' "$BATS_TEST_TMPDIR/bin/awk"
+  fr
+  ends 0
+  met
+  [ -e "$BATS_TEST_TMPDIR/bin/awk.once" ]
+  verdict A CAUGHT
 }
 
 @test "what a hanging command said and could not be kept is no answer" {

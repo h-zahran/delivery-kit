@@ -1067,7 +1067,7 @@ pool() {
 # when it goes up and down. A link that leads nowhere is not followed by every realpath.
 bad_link() {
   local l
-  find "$1" "$work/shared" -type l -print0 > "$work/links" || lost
+  command find "$1" "$work/shared" -type l -print0 > "$work/links" || closed "$1" "$work/shared" || lost
   if [ ! -s "$work/links" ]; then return 0; fi
   while IFS= read -r -d '' l; do
     if [ -e "$l" ]; then printf '%s\0' "$l" || lost; else printf '%s\0' "$l" >&3 || lost; fi
@@ -1084,6 +1084,15 @@ bad_link() {
     { kind = substr($0, 1, 1); s = substr($0, 2) }
     kind == "T" && inside(ENVIRON["COPY"]) { print; bad = 1; next }
     s !~ /\/\.\.(\/|$)/ && index(s, ENVIRON["MINE"]) != 1 && (inside(ENVIRON["TOP"]) || inside(ENVIRON["HERE"])) { print; bad = 1 }'
+}
+# closed <folder>... — whether one in them may not be looked into, such as one that a database
+# in a container made. A search fails at it with nothing wrong, and a test cannot use it.
+closed() {
+  local d
+  while IFS= read -r -d '' d; do
+    if [ ! -r "$d" ] || [ ! -x "$d" ]; then return 0; fi
+  done < <(command find "$@" -type d -print0 2> /dev/null)
+  return 1
 }
 # each <program> <file of paths> — what it says of each. Some take one path at a time.
 each() {
@@ -1155,7 +1164,7 @@ if [ "${#todo[@]}" -gt 0 ]; then
     fi
     no_bad_link "$work/first"
     # A hard link is the file itself: a test could write into it, and so would chmod.
-    find "$work/shared" -type f -links +1 -print > "$work/hard" || lost
+    command find "$work/shared" -type f -links +1 -print > "$work/hard" || closed "$work/shared" || lost
     sound
     if [ -s "$work/hard" ]; then
       if ! linked cp -RPp "$work/shared" "$work/own" || ! wipe "$work/shared" || ! mv "$work/own" "$work/shared"; then die 'FAULT_SHARED could not be copied'; fi
