@@ -531,8 +531,8 @@ start_same() {
       if [ -d .git ]; then git log --all --format='s/%H/COMMIT-%T-%f/g'; fi > ../../"$way.sed"
       : > ../../"$way.whole" )
     [ -f "$BATS_TEST_TMPDIR/$way.whole" ] || { echo "the $way was not seen to its end"; return 1; }
-    sed -E -f "$BATS_TEST_TMPDIR/$way.sed" "$BATS_TEST_TMPDIR/$way.raw" \
-      | sed -E -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z/TIME/g' -e 's/(Seconds": )[0-9]+/\1SOME/g' > "$BATS_TEST_TMPDIR/$way.seen"
+    sed -E -f "$BATS_TEST_TMPDIR/$way.sed" -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z/TIME/g' \
+      -e 's/(Seconds": )[0-9]+/\1SOME/g' "$BATS_TEST_TMPDIR/$way.raw" > "$BATS_TEST_TMPDIR/$way.seen"
   done
   [ -s "$BATS_TEST_TMPDIR/copy.seen" ] || { echo "nothing was seen of the project"; return 1; }
   diff -a "$BATS_TEST_TMPDIR/fresh.seen" "$BATS_TEST_TMPDIR/copy.seen"
