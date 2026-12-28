@@ -1968,6 +1968,12 @@ board_vs_lock_take() {
   bash "$PROG" validate 001-demo
   jq -e '.current_phase == "B" and .completed_phases == ["B"] and (.commits | length) == 1 and .gates.C == "x"' "$sf" > /dev/null
   [ -s refused.log ] || { echo "the shim never saw -b: it proved nothing"; false; }
+  # The first jq of a command is the one that is refused, and it asks whether
+  # the run was abandoned: that is asked again, never passed over.
+  PATH="$PWD/shim:$PATH" bash "$PROG" abandon 001-demo 2> /dev/null
+  PATH="$PWD/shim:$PATH" run bash "$PROG" phase-start 001-demo C
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"run '001-demo' was abandoned"* ]] || { echo "$output"; false; }
 }
 
 # Glob characters are names, never patterns: a compare that globbed would
