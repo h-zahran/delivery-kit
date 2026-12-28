@@ -211,17 +211,31 @@ kept() {
   fr
   ends 0
   verdict A CAUGHT
+  # It is no reason to pass over another failure.
+  rm "$RES"
+  broken find '*" -type l "*'
+  refused "$NOT_WHOLE"
+  met
+  broken find '*" -links +1 "*'
+  refused "$NOT_WHOLE"
+  met
+  rm "$BATS_TEST_TMPDIR/bin/find"
+  # One that gives no list and lets a known name through can hide a link into the project.
+  sed -i.x 's/chmod 000/chmod 111/' "$RD/fault-setup.json"
+  mkdir "$BATS_TEST_TMPDIR/no" && chmod 111 "$BATS_TEST_TMPDIR/no"
+  # On Windows each folder gives its list.
+  if [ ! -r "$BATS_TEST_TMPDIR/no" ]; then refused "$NOT_WHOLE"; fi
 }
 
 @test "what fails in the middle of a look at a test that still runs stops nothing" {
   # Such a look comes after 30 s, for a runner that prints as it goes. Here after 2.
   cp -R "${FR%/*}" "$BATS_TEST_TMPDIR/s"
-  sed 's/^NAMED_MIN=30$/NAMED_MIN=2/' "$FR" > "$BATS_TEST_TMPDIR/s/faults.sh"
+  sed 's/"$((s > NAMED_MIN ? s : NAMED_MIN))"/2/' "$FR" > "$BATS_TEST_TMPDIR/s/faults.sh"
   ! cmp -s "$FR" "$BATS_TEST_TMPDIR/s/faults.sh"
   FR="$BATS_TEST_TMPDIR/s/faults.sh"
   cat > slow.py <<'SH'
 . ./src/lib.sh
-if [ "$LIMIT" = 11 ]; then sleep 5; echo "t.py::low FAILED"; exit 1; fi
+if [ "$LIMIT" = 11 ]; then sleep 8; echo "t.py::low FAILED"; exit 1; fi
 echo "t.py::low PASSED"
 SH
   printf '{"runner":"pytest"}\n' > "$RD/fault-setup.json"
