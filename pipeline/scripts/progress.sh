@@ -1295,7 +1295,11 @@ cmd_board() {
 # a single valid state, as lock-take never looks inside: no card is made.
 # shellcheck disable=SC2016 # a jq program: its $ names are jq's
 CARD_JQ='
-  ($phases | split(" ") | map(select(. != ""))) as $all
+  # $lock is null when there is no lock, else the documents of the lock file.
+  # A lock that is not this run alone is another one, and then no card is made.
+  (if $lock == null then false elif ($lock | length) == 1 and $lock[0].feature == $feature then true else empty end) as $live
+  | (if $live then ($lock[0] | '"$LOCK_SESSION_JQ"') else $session end) as $session
+  | ($phases | split(" ") | map(select(. != ""))) as $all
   | if length != 1 then empty else .[0] end
   | select(type == "object" and (.completed_phases | type) == "array" and (.current_phase | type) == "string")
   | (if $live and (try (.timing.attempts[-1] | .phase == "preflight" and .outcome == "running") catch false)
@@ -1346,8 +1350,8 @@ CARD_JQ='
 # no lock at all, the card of another run that is still open stays: ending an
 # old run must not hide the one that waits.
 card_write() {
-  local card="$STATE_ROOT/cards/pipeline.json" sf lf live=false session="$CARD_SESSION" who
-  sf="$(state_file "$1")"; lf="$(lock_file)"
+  local card="$STATE_ROOT/cards/pipeline.json" sf="$STATE_ROOT/runs/$1/progress.json" lf="$STATE_ROOT/lock" who
+  local -a lock=(--argjson lock null)
   [ -f "$sf" ] || exit 0
   git --no-literal-pathspecs check-ignore -q -- "${card%/*}/" || exit 0
   if [ -L "$card" ] || { [ -e "$card" ] && [ ! -f "$card" ]; }; then exit 0; fi
@@ -1356,20 +1360,20 @@ card_write() {
   if [ -e "$lf" ] || [ -L "$lf" ]; then
     # Anything but a file is not read: a pipe would hold this command.
     [ -f "$lf" ] || exit 0
-    # Is it this run's, and whose session? One jq, as this runs at every step.
-    # shellcheck disable=SC2016 # a jq program: $f is jq's
-    who="$(jqs -s --arg f "$1" 'if length == 1 and .[0].feature == $f then "mine " + (.[0] | '"$LOCK_SESSION_JQ"') else "other" end' "$lf")" || exit 0
-    case "$who" in 'mine '*) live=true; session="${who#mine }" ;; *) exit 0 ;; esac
+    # Is it this run's, and whose session? The program that builds the card
+    # judges that too, as this runs at every step: one jq in place of two.
+    lock=(--slurpfile lock "$lf")
   elif [ -f "$card" ]; then
     who="$(jqs '.feature | strings' "$card")" || who=''
     if [ "$who" != "$1" ] && feature_ok "$who" && [ "$(lock_holder_run "$who")" = live ]; then exit 0; fi
   fi
   CARD_TMP="$(mktemp "$card.XXXXXX")" || exit 0
   jq ${JQB:+"$JQB"} -s --arg feature "$1" --arg phases "$PHASES" --arg labels "$PHASE_LABELS" \
-    --argjson live "$live" --arg session "$session" --arg at "$(now)" \
+    "${lock[@]}" --arg session "$CARD_SESSION" --arg at "$(now)" \
     "$GATE_JQ def pending_state: $PENDING_OK_JQ; $CARD_JQ" "$sf" > "$CARD_TMP" || exit 0
   [ -s "$CARD_TMP" ] || exit 0
   mv -f "$CARD_TMP" "$card" || exit 0
+  CARD_TMP=''  # it is the card now: on_exit has nothing to remove
 }
 # card_publish <feature> — card_write, quietly, and never a reason to stop. A
 # command may still hold its state lock here, and one process holds one.
