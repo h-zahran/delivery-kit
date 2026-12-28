@@ -220,6 +220,19 @@ kept() {
   refused "$NOT_WHOLE"
   met
   rm "$BATS_TEST_TMPDIR/bin/find"
+  # Nor does it hide a link into the project, when what asks for a folder fails.
+  cp "$RD/fault-setup.json" "$BATS_TEST_TMPDIR/shut.json"
+  sed -i.x 's/"mkdir /"ln -s \\"$FAULT_SOURCE\/src\\" dep; mkdir /' "$RD/fault-setup.json"
+  refused 'leads back into the project'
+  broken test '*'
+  refused 'leads back into the project'
+  if mkdir "$BATS_TEST_TMPDIR/shut" && chmod 000 "$BATS_TEST_TMPDIR/shut" && [ ! -x "$BATS_TEST_TMPDIR/shut" ]; then
+    broken sh '*'
+    refused "$NOT_WHOLE"
+    met
+  fi
+  rm -f "$BATS_TEST_TMPDIR/bin/test" "$BATS_TEST_TMPDIR/bin/sh"
+  cp "$BATS_TEST_TMPDIR/shut.json" "$RD/fault-setup.json"
   # One that gives no list and lets a known name through can hide a link into the project.
   sed -i.x 's/chmod 000/chmod 111/' "$RD/fault-setup.json"
   mkdir "$BATS_TEST_TMPDIR/no" && chmod 111 "$BATS_TEST_TMPDIR/no"
