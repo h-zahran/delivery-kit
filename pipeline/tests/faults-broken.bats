@@ -377,3 +377,27 @@ SH
   refused "$NOT_WHOLE"
   met
 }
+
+@test "a small file of the script that was cut is no number" {
+  # A full disk can cut the time limit. With 0 for it the test is stopped at once.
+  list "$(fault A "$(L11)")"
+  real="$(command -v cp)"
+  cat > "$BATS_TEST_TMPDIR/bin/cp" <<SH
+#!/bin/bash
+"$real" "\$@" || exit
+case "\${!#}" in */a0.whole.beside.d) : > "$BATS_TEST_TMPDIR/met"; printf 1 > "\${!#}/../k0.limit" ;; esac
+SH
+  chmod +x "$BATS_TEST_TMPDIR/bin/cp"
+  BROKEN=cp
+  refused "$NOT_WHOLE"
+  met
+}
+
+@test "a worker that cannot read what it needs says so" {
+  # Else its fault is called left, and the same command is asked for again and again.
+  mkdir "$BATS_TEST_TMPDIR/w"
+  printf '1\n' > "$BATS_TEST_TMPDIR/w/whole"
+  printf 'N=(\n' > "$BATS_TEST_TMPDIR/w/vars"
+  bash "$FR" --one "$BATS_TEST_TMPDIR/w" 0 2> "$ERR"
+  [ ! -s "$BATS_TEST_TMPDIR/w/whole" ]
+}
