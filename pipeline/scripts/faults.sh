@@ -128,7 +128,12 @@ lost() {
   { : > "$work/whole"; } 2> /dev/null
 }
 whole() { [ -s "$work/whole" ]; }
-sound() { whole || die "a program failed, or what it gave could not be written in ${TMPDIR:-/tmp}, so nothing of this call is recorded"; }
+sound() {
+  whole && return
+  # A worker says this by a file that it empties: that needs no room on the disk.
+  [ -s "$work/copied" ] || say 'no copy could be made'
+  die "a program failed, or what it gave could not be written in ${TMPDIR:-/tmp}, so nothing of this call is recorded"
+}
 
 # line <name> <file> — the one line of a small file that this script wrote, in that
 # variable. A line that was cut has no end. 0 then, as some are counted with.
@@ -251,11 +256,12 @@ drop() { wipe "$1" "$1.tmp"; }
 # it cannot load: such a line starts with p, f or s.
 # shellcheck disable=SC2016 # an awk program: its $ names are its own
 NAMES_AWK='
-  function is_file(s,   l) {
+  function is_file(s,   l, got) {
     if (s !~ /[.][cm]?[jt]sx?$/) return 0
     if (!loaded) {
       loaded = 1
-      while ((getline l < ENVIRON["PATHS"]) > 0) while (sub(/^[^\/]*\//, "", l)) file[l] = 1
+      while ((got = (getline l < ENVIRON["PATHS"])) > 0) while (sub(/^[^\/]*\//, "", l)) file[l] = 1
+      if (got < 0) exit 3
     }
     gsub(/\\/, "/", s); sub(/^\.\//, "", s)
     return s in file
@@ -319,6 +325,15 @@ read_names() {
 LINKS='winsymlinks:nativestrict'
 linked() { MSYS="${MSYS:-} $LINKS" "$@"; }
 
+# room <at once> — a copy could not be made. The copies of faults beside it can have taken the
+# room, so it is made again later. Else no run comes of this.
+room() {
+  if [ "$1" -gt 1 ]; then return 0; fi
+  : > "$work/copied"
+  lost
+  return 1
+}
+
 # control <command> <tag> <end> — one no-fault run in a copy of its own. Writes <tag>.names,
 # .words, .secs (the command) and .cost (with its copy), and last <tag>.why, which is empty
 # when it was green. No <tag>.why: there was no time. The first one of a call has as much
@@ -330,6 +345,7 @@ control() {
   if [ -f "$work/k$c.limit" ]; then line limit "$work/k$c.limit"; fi
   if ! linked cp -RPp "$work/ready" "$work/$tag.d"; then
     drop "$work/$tag.d"
+    case "$tag" in *.by*) room "$TASKS" ;; *) room 1 ;; esac || return 0
     { : > "$work/$tag.names" && : > "$work/$tag.words" && printf '0\n' > "$work/$tag.secs" && printf '0\n' > "$work/$tag.cost" \
       && printf 'could not be tried: no copy could be made' > "$work/$tag.why"; } || lost
     return 0
@@ -504,8 +520,7 @@ attempt() {
   if ! linked cp -RPp "$work/ready" "$work/$tag.d"; then
     V='?'
     WHY='no copy could be made'
-    # The copies beside it can have taken the room. With none there, no run comes of this.
-    if [ "$how" = beside ] && [ "$TASKS" -gt 1 ]; then SUSPECT=1; else lost; fi
+    if [ "$how" = beside ]; then room "$TASKS"; else room 1; fi && SUSPECT=1
     drop "$work/$tag.d"
     return
   fi
@@ -552,7 +567,7 @@ evidence() {
   n="$(grep -c . "$work/e$i")"
   log="$LOGS/$i-$((n + 1))-$2-$3.txt"
   rm -f -- "$log"
-  command tail -c 65536 "$work/$tag.log" > "$log" || log=''
+  tail -c 65536 "$work/$tag.log" > "$log" || lost
   # shellcheck disable=SC2016 # a jq program: its $ names are its own
   jqs -nc --arg level "$2" --arg how "$3" --arg v "$V" --arg why "$WHY" --arg log "$log" --argjson rc "$RC" \
     --argjson s "$SECS" --rawfile by "$work/$tag.by" \
@@ -692,7 +707,7 @@ SETUP="$RD/fault-setup.json"
 RESULTS="$RD/$base.results.json"
 LOGS="$RD/$base.logs"
 LOCK="$RD/faults.lock"
-for f in "$list" "$SETUP" "$RD/progress.json" "$RESULTS" "$LOGS" "$LOCK" "$LOCK.next"; do
+for f in "$list" "$SETUP" "$RD/progress.json" "$RESULTS" "$LOGS" "$LOGS.old" "$LOCK" "$LOCK.next"; do
   [ ! -L "$f" ] || die "$f is a link, so it is not used"
 done
 [ -f "$list" ] || die "there is no list at $list_s"
@@ -708,15 +723,21 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/dk-faults.XXXXXX" 2> /dev/null)" || die 'coul
 work="$(cd "$work" && pwd -P)" || die 'could not open the temporary folder'
 MAIN=$$
 XPID=''
+# The logs of the old results stand aside until new results are recorded. A call that ends
+# before that puts them back, and after one that was killed the next call does.
+OLD_LOGS=''
+old_logs_back() { rm -rf -- "$LOGS" && command mv "$LOGS.old" "$LOGS"; }
 # shellcheck disable=SC2329 # called by the trap below
 finish() {
   local f
+  if [ -n "$OLD_LOGS" ]; then old_logs_back; fi
   for f in "$LOCK" "$LOCK.next"; do
     if [ -f "$f" ] && [ "$(command cat "$f" 2> /dev/null)" = "$$" ]; then rm -f "$f"; fi
   done
   wipe "$work"
 }
 trap finish EXIT
+printf '1\n' > "$work/copied"
 printf '1\n' > "$work/whole"
 whole || die "could not write in ${TMPDIR:-/tmp}"
 # The same path as a pattern, for pgrep. A part of it would fit other programs too.
@@ -865,6 +886,7 @@ READY_FROM="$(now)"
 mkdir "$work/ready" "$work/shared"
 git ls-files -co --exclude-standard -z > "$work/all" || die 'git could not list the files'
 links=0
+tars='0 0'
 while IFS= read -r -d '' f; do
   # The second: a temporary folder can be inside the project.
   case "/$f" in /.delivery-kit/* | */dk-faults.*/*) continue ;; esac
@@ -876,7 +898,8 @@ while IFS= read -r -d '' f; do
 done < "$work/all" > "$work/files" 3> "$work/plain" || lost
 sound
 if [ -s "$work/files" ]; then
-  tar --null -T "$work/files" -cf - 2> "$work/tar" | linked tar -xf - -C "$work/ready" 2>> "$work/tar" || true
+  tar --null -T "$work/files" -cf - 2> "$work/tar" | linked tar -xf - -C "$work/ready" 2>> "$work/tar"
+  tars="${PIPESTATUS[*]}"
   # A link that Windows did not let be made is missing here, or is a copy of a file.
   made="$(find "$work/ready" -type l -print0 | tr -dc '\0' | wc -c | tr -d ' ')"
   sound
@@ -899,6 +922,11 @@ if [ -s "$work/folders" ]; then say "not in the copies, because git does not hol
 # the file has it, so the bytes are summed too. Not through a link: it can lead anywhere.
 if [ -s "$work/plain" ]; then
   (cd "$work/ready" && xargs -0 cksum < "$work/plain") > "$work/sums" 2> /dev/null || die 'a file in the copy could not be read'
+  # A tar can end in a file, or only warn, such as of an owner that it could not set.
+  if [ "$tars" != '0 0' ]; then
+    xargs -0 cksum < "$work/plain" 2> /dev/null | cmp -s "$work/sums" - \
+      || die "the copy is not whole: a file in it is not as in the project. Run the command again. $(head -n 1 "$work/tar" | plain)"
+  fi
 fi
 KEY="$( {
   git -C "$work/ready" rev-parse 'HEAD^{tree}'
@@ -915,6 +943,7 @@ ask has_setup -r 'has("setup")' "$work/setup.json"
 # read is not one that is not there.
 NARROW=0
 held=''
+if [ -d "$LOGS.old" ]; then old_logs_back || die "$LOGS.old could not be moved to $LOGS"; fi
 if [ -f "$RESULTS" ]; then
   why="$(command jq -r 'if type == "object" and (.key | type) == "string" and (.results | type) == "array" then "\(.key) \(.narrow == true)" else empty end' "$RESULTS" 2> /dev/null)" || why=''
   held="${why//$'\r'/}"
@@ -933,9 +962,13 @@ fi
 sound
 if [ -z "$held" ]; then
   printf '{}\n' > "$work/old.json" || lost
-  rm -rf -- "$LOGS"
+  # Where the folder cannot be moved, such as when a program on Windows has it open.
+  if [ -d "$LOGS" ]; then
+    if command mv "$LOGS" "$LOGS.old" 2> /dev/null; then OLD_LOGS=1; else rm -rf -- "$LOGS"; fi
+  fi
 fi
 mkdir -p "$LOGS"
+[ -w "$LOGS" ] || die "$LOGS cannot be written"
 
 # --- what there is to do ---------------------------------------------------
 
@@ -975,6 +1008,8 @@ if [ "${#again[@]}" -gt 0 ]; then
     sound
     shown id_s "$id"
     case "$i" in '' | *[!0-9]*) die "there is no result for $id_s in this list" ;; esac
+    # Named twice is once: the second run would not know what the first one said.
+    case " ${todo[*]-} " in *" $i "*) continue ;; esac
     todo+=("$i")
   done
 else
@@ -1346,6 +1381,8 @@ fi
 sound
 rm -rf -- "$RESULTS.part"
 if ! cat "$work/results.json" > "$RESULTS.part" || ! mv "$RESULTS.part" "$RESULTS"; then die "$RESULTS could not be written"; fi
+OLD_LOGS=''
+rm -rf -- "$LOGS.old"
 
 # What to say of each: the ones of this call, or all when there was nothing to run.
 if [ "$ran" = 0 ]; then jqs .results "$work/results.json" > "$work/new.json" || lost; fi
