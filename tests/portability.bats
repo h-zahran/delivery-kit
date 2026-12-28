@@ -1102,10 +1102,10 @@ SHIPPED="$SHIPPED_ROOT $SHIPPED_HANDOFF $SHIPPED_PIPELINE $SHIPPED_MISSION_CONTR
 }
 
 @test "CI's shards that split a folder name every .bats file in it, each once" {
-  # pipeline/tests runs as two shards, each handed a list of its files: on
-  # Windows the whole folder took up to 2418 s of a 3600 s limit. A list is
-  # written by hand, so a new file can be left out of both (never run, and
-  # green), or put in both (run twice). For each folder a `paths:` list
+  # pipeline/tests runs as several shards, each handed a list of its files: on
+  # Windows the whole folder is more than an hour and a half of tests. A list is
+  # written by hand, so a new file can be left out of them all (never run, and
+  # green), or put in two (run twice). For each folder a `paths:` list
   # draws from, the lists together must be exactly the .bats files in it,
   # as `ls` sees them: a file not yet committed counts too, so it is put in
   # a list before the commit that adds it.

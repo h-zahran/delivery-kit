@@ -242,8 +242,8 @@ link test's list in the same commit; skills need no list edit — their
   checksum; use the same release locally. CI pins actionlint 1.7.12, which
   lints the workflow file and runs the shell in its inline `run:` steps
   through the pinned shellcheck. CI runs one suite root per shard, and
-  `pipeline/tests` in two shards by file; a new file there goes into one of
-  the two `paths:` lists in the workflow, and `tests/portability.bats` fails
+  `pipeline/tests` in several shards by file; a new file there goes into one
+  of the `paths:` lists in the workflow, and `tests/portability.bats` fails
   until it does. A local run still names every suite path, as
   [Running the tests](#running-the-tests) says.
 - Release tags are `<plugin>-v<version>`, for example `handoff-v2.0.0`. A bare
