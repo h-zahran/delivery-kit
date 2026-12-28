@@ -100,6 +100,20 @@ kept() {
   kept B
 }
 
+@test "no copy for the run with no fault does not take back what was found" {
+  # Every result became INCONCLUSIVE, and an old SURVIVED was gone.
+  recorded
+  broken cp '*"/k0.z.d "'
+  kept B
+  [[ "$(cat "$ERR")" == *"no copy could be made"* ]]
+  # The first run with no fault.
+  rm "$RES"
+  broken cp '*"/k0.a.d "'
+  refused "$NOT_WHOLE"
+  met
+  [[ "$(cat "$ERR")" == *"no copy could be made"* ]]
+}
+
 @test "results that could not be read are not taken for none" {
   recorded
   broken jq '*"from_entries"*"faults-tests.results.json "'
@@ -191,4 +205,88 @@ SH
   ends 2
   verdict A CAUGHT
   verdict B NOT-LANDED 'is not UTF-8 text'
+}
+
+@test "a file that was copied in part is not the file under test" {
+  # Two of its three tests are not in the copy, so no run misses them.
+  list "$(fault A "$(L11)")"
+  real="$(command -v tar)"
+  cat > "$BATS_TEST_TMPDIR/bin/tar" <<SH
+#!/bin/bash
+"$real" "\$@" || exit
+case " \$* " in *" -xf "*) ;; *) exit 0 ;; esac
+sed '/^t "at the limit"/,\$d' t.sh > "\${!#}/t.sh"
+exit 2
+SH
+  chmod +x "$BATS_TEST_TMPDIR/bin/tar"
+  refused 'the copy is not whole'
+  # A tar that only warns, such as of an owner that it could not set, is no reason to stop.
+  printf '#!/bin/sh\n"%s" "$@"\nexit 2\n' "$real" > "$BATS_TEST_TMPDIR/bin/tar"
+  fr
+  ends 0
+  verdict A CAUGHT
+}
+
+@test "a list of files that cannot be read does not make a file a test" {
+  # Node prints a file that does not load as a failed test.
+  cat > load.sh <<'SH'
+. ./src/lib.sh
+echo "ok 1 low"
+if [ "$LIMIT" = 11 ]; then rm ../paths; echo "not ok 2 t.js"; exit 1; fi
+echo "ok 2 t.js"
+SH
+  : > t.js
+  list "$(only A "$(L11)" '' load.sh | jq -c 'del(.test)')"
+  refused "$NOT_WHOLE"
+}
+
+@test "a fault that --again names twice runs once more, and a disagreement stays" {
+  # Caught, then not, then caught.
+  cat > turns.sh <<SH
+. ./src/lib.sh
+if [ "\$LIMIT" = 11 ]; then
+  echo x >> "$BATS_TEST_TMPDIR/turns"
+  if [ "\$(grep -c x "$BATS_TEST_TMPDIR/turns")" != 2 ]; then echo "not ok 1 low"; exit 1; fi
+fi
+echo "ok 1 low"
+SH
+  list "$(only A "$(L11)" low turns.sh)"
+  fr
+  verdict A CAUGHT
+  fr --again A --again A
+  ends 2
+  verdict A INCONCLUSIVE 'two runs disagree'
+  [ "$(runs A)" = "beside:whole alone:whole" ]
+}
+
+@test "old results keep their logs until new ones are recorded" {
+  printf '{"runner":"tap","setup":["bash","-c","[ ! -e \\"$FAULT_SOURCE/.delivery-kit/stop\\" ]"]}\n' > "$RD/fault-setup.json"
+  list "$(fault A "$(L11)")"
+  fr
+  ends 0
+  log="$(jq -r '.results[0].log // .results[0].runs[0].log' "$RES")"
+  echo 'the old one' > "$log"
+  # A finished list with a setup starts again, and this time the setup fails.
+  : > .delivery-kit/stop
+  fr
+  ends 1
+  [ "$(cat "$log")" = 'the old one' ]
+  # One that was killed in the middle could not put them back: the next one does.
+  mv "$RD/faults-tests.logs" "$RD/faults-tests.logs.old"
+  mkdir "$RD/faults-tests.logs"
+  fr
+  ends 1
+  [ "$(cat "$log")" = 'the old one' ]
+  rm .delivery-kit/stop
+  fr
+  ends 0
+  [ "$(cat "$log")" != 'the old one' ]
+  [ ! -e "$RD/faults-tests.logs.old" ]
+}
+
+@test "a log that could not be kept is not left out without a word" {
+  list "$(fault A "$(L11)")"
+  broken tail '*" -c 65536 "*'
+  refused "$NOT_WHOLE"
+  met
 }

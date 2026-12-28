@@ -13,8 +13,14 @@ All notable changes to the `pipeline` plugin.
   of `--again`, forget that two runs had disagreed, or end with 0 with no result
   at all. Now it says that a program failed, ends with 1, and records nothing of
   that call. What was recorded before stays.
+  This holds for a copy of the project too, when no copy beside it took the
+  room, and for a copied file that is not as in the project.
 - **A command that hangs is stopped on a full disk too.** The mark that says so
   needed a new file, and with no room for it the script waited for ever.
+- **`--again` with one fault named twice runs it once.** The second run did not
+  know that the first one had disagreed, and could say `CAUGHT`.
+- **The logs of old results stay until new results are recorded.** A call that
+  failed in between left results that named logs which were gone.
 
 ### Changed
 
