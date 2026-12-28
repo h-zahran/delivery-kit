@@ -424,6 +424,32 @@ at_once() {
   at_once 9 8
 }
 
+@test "run-suite: the files that take longest start first, each file once, and the report keeps its order" {
+  local real f
+  real="$(command -v xargs)"
+  # The order that xargs is given, which is the order the files start in.
+  stub xargs "cat > '$TEST_DIR/order'; exec '$real' \"\$@\" < '$TEST_DIR/order'"
+  mkdir -p pipeline/tests team/tests
+  for f in a/1 pipeline/tests/aa pipeline/tests/preflight pipeline/tests/progress team/tests/team; do
+    tap_fixture "$f.bats" '1..1' "ok 1 $f"
+  done
+  PATH="$STUBS:$PATH" suite a pipeline/tests team/tests
+  [ "$rc" -eq 0 ] || { echo "status $rc: $(cat "$ERR")"; false; }
+  [ "$(tr '\n' ' ' < "$TEST_DIR/order")" = '3 4 5 1 2 ' ] || { echo "started as: $(cat "$TEST_DIR/order")"; false; }
+  want="$(printf '%s\n' '1..5' 'ok 1 a/1' 'ok 2 pipeline/tests/aa' 'ok 3 pipeline/tests/preflight' 'ok 4 pipeline/tests/progress' 'ok 5 team/tests/team')"
+  [ "$(cat "$OUT")" = "$want" ] || { echo "the report differs:"; cat "$OUT"; false; }
+}
+
+@test "run-suite: each file named to start first is a test file of this repository" {
+  local f n=0 names
+  names="$(sed -n "s/^first='\(.*\)'\$/\1/p" "$RS_SCRIPT")"
+  for f in $names; do
+    n=$((n + 1))
+    git -C "$ROOT" ls-files --error-unmatch -- "$f" > /dev/null || { echo "$f is not there: name what took its place"; false; }
+  done
+  [ "$n" -ge 1 ] || { echo "no name was read from the script"; false; }
+}
+
 @test "run-suite: nproc goes first, then getconf, then a last resort" {
   # nproc wins over getconf: it respects CPU affinity.
   stub nproc 'printf "6\n"'
