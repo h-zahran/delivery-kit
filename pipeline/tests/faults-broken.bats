@@ -319,6 +319,22 @@ SH
   ends 0
   [ "$(cat "$log")" = 'the new one' ]
   [ -s "$(jq -r '.results[0].runs[1].log' "$RES")" ]
+  # Nor does a later call use the number of one that is gone.
+  fr
+  ends 0
+  [ "$(jq -r '.results[0].runs[0].log' "$RES")" = "$RD/faults-tests.logs/5/${log##*/}" ]
+}
+
+@test "a call that is stopped as its results are recorded leaves their logs" {
+  list "$(fault A "$(L11)")"
+  real="$(command -v mv)"
+  printf '#!/bin/bash\n"%s" "$@" || exit\ncase " $* " in *"/faults-tests.results.json "*) kill -TERM "$PPID"; sleep 1 ;; esac\n' "$real" \
+    > "$BATS_TEST_TMPDIR/bin/mv"
+  chmod +x "$BATS_TEST_TMPDIR/bin/mv"
+  fr
+  [ "$FS" -gt 3 ]
+  verdict A CAUGHT
+  [ -s "$(jq -r '.results[0].runs[0].log' "$RES")" ]
 }
 
 @test "logs of results that an older version recorded stay until new ones are recorded" {
