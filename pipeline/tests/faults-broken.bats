@@ -124,6 +124,13 @@ kept() {
   ends 1
   [[ "$(cat "$ERR")" == *"faults-tests.results.json could not be read"* ]]
   [ "$(cat "$RES")" = '[' ]
+  # A folder is no record: the new one would go into it.
+  rm "$RES"
+  mkdir "$RES"
+  fr
+  ends 1
+  [[ "$(cat "$ERR")" == *"faults-tests.results.json is not a file"* ]]
+  rmdir "$RES"
   # Two of them are none that can be read, too.
   cat "$BATS_TEST_TMPDIR/before" "$BATS_TEST_TMPDIR/before" > "$RES"
   fr
@@ -227,12 +234,19 @@ SH
   refused 'the copy is not whole'
   # The runner runs this one only when it may, and says nothing else.
   printf '. ./src/lib.sh\n[ "$LIMIT" = 10 ] || { echo "not ok 2 edge"; exit 1; }\necho "ok 2 edge"\n' > edge.sh
+  printf '. ./src/lib.sh\n[ "$LIMIT" = 10 ] || { echo "not ok 3 no test"; exit 1; }\necho "ok 3 no test"\n' > none.sh
   chmod +x edge.sh
-  printf 'echo "ok 1 low"\n[ ! -x edge.sh ] || bash edge.sh\n' > some.sh
+  printf 'echo "ok 1 low"\n[ ! -x edge.sh ] || bash edge.sh || exit\n[ ! -x none.sh ] || bash none.sh\n' > some.sh
   list "$(only A "$(L11)" '' some.sh | jq -c 'del(.test)')"
   printf '#!/bin/bash\n"%s" "$@" || exit\ncase " $* " in *" -xf "*) chmod -x "${!#}/edge.sh"; exit 2 ;; esac\n' "$real" > "$BATS_TEST_TMPDIR/bin/tar"
   # On Windows no such file may run, so there is nothing to lose.
-  [ ! -x edge.sh ] || refused 'the copy is not whole'
+  if [ -x edge.sh ]; then
+    refused 'the copy is not whole'
+    # Nor may it run one more.
+    sed -i.x 's/chmod -x "\(.*\)\/edge.sh"/chmod +x "\1\/none.sh"/' "$BATS_TEST_TMPDIR/bin/tar"
+    grep -qF '/none.sh"; exit 2' "$BATS_TEST_TMPDIR/bin/tar"
+    refused 'the copy is not whole'
+  fi
   list "$(fault A "$(L11)")"
   # A tar that only warns, such as of an owner that it could not set, is no reason to stop.
   printf '#!/bin/sh\n"%s" "$@"\nexit 2\n' "$real" > "$BATS_TEST_TMPDIR/bin/tar"
@@ -285,9 +299,11 @@ SH
   fr
   ends 1
   [ "$(cat "$log")" = 'the old one' ]
-  # What a call that was killed left is no log of the new results.
+  [ "$(find "$RD/faults-tests.logs" -type f)" = "$log" ]
+  # What a call that was killed left is no log of the new results. A test of it that still
+  # runs can write there.
   rm .delivery-kit/stop
-  mkdir -p "$RD/faults-tests.logs/2"
+  mkdir "$RD/faults-tests.logs/2"
   : > "$RD/faults-tests.logs/2/left"
   fr
   ends 0
@@ -295,13 +311,14 @@ SH
   log="$(jq -r '.results[0].runs[0].log' "$RES")"
   [ -s "$log" ]
   [ "$(find "$RD/faults-tests.logs" -type f)" = "$log" ]
+  [[ "$log" == */faults-tests.logs/3/* ]]
   # Killed after the record had its place: the next call keeps the logs that it names.
   mkdir "$RD/faults-tests.logs/1"
   echo 'the new one' > "$log"
   fr --again A
   ends 0
   [ "$(cat "$log")" = 'the new one' ]
-  [ ! -e "$RD/faults-tests.logs/1" ]
+  [ -s "$(jq -r '.results[0].runs[1].log' "$RES")" ]
 }
 
 @test "logs of results that an older version recorded stay until new ones are recorded" {
@@ -311,7 +328,7 @@ SH
   log="$(jq -r '.results[0].runs[0].log' "$RES")"
   old="$RD/faults-tests.logs/${log##*/}"
   mv "$log" "$old"
-  jq --arg l "$old" 'del(.logs) | .results[0].runs[0].log = $l' "$RES" > "$BATS_TEST_TMPDIR/before"
+  jq --arg l "$old" '.results[0].runs[0].log = $l' "$RES" > "$BATS_TEST_TMPDIR/before"
   cp "$BATS_TEST_TMPDIR/before" "$RES"
   fr --again A
   ends 0
