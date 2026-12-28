@@ -129,7 +129,7 @@ listed() { sed -n "s/^$1=\" \\(.*\\) \"\$/\\1/p" "$PROG"; }
   local real who
   real="$(command -v jq)"
   mkdir bin
-  printf '%s\n' '#!/usr/bin/env bash' 'case "$*" in *.delivery-kit/lock) echo x >> "$COUNT" ;; esac' "exec \"$real\" \"\$@\"" > bin/jq
+  printf '%s\n' '#!/usr/bin/env bash' 'case " $* " in *" .delivery-kit/lock "*) echo x >> "$COUNT" ;; esac' "exec \"$real\" \"\$@\"" > bin/jq
   chmod +x bin/jq
   passes one lock-take "$F" one
   # The card reads the lock too, and there is none where git shows its folder.
@@ -139,6 +139,144 @@ listed() { sed -n "s/^$1=\" \\(.*\\) \"\$/\\1/p" "$PROG"; }
     COUNT="$PWD/count" PATH="$PWD/bin:$PATH" passes "$who" phase-start "$F" C
     [ "$(grep -c x count)" -eq 1 ] || { echo "session $who: the lock was read $(grep -c x count) times"; false; }
   done
+}
+
+# starts <session> <command...> — the programs that the command starts, in order,
+# in STARTED. A whole run gives this script about 180 commands, and on Windows
+# each program costs more to start than it takes to work.
+starts() {
+  local t real
+  if [ ! -d shims ]; then
+    mkdir shims
+    for t in jq git awk date mktemp mv rm mkdir rmdir; do
+      real="$(command -v "$t")"
+      printf '#!/bin/sh\necho %s >> "$STARTS"\nexec "%s" "$@"\n' "$t" "$real" > "shims/$t"
+      chmod +x "shims/$t"
+    done
+  fi
+  : > starts
+  # Only the script gets the shims: bats' own run starts programs too.
+  env STARTS="$PWD/starts" PATH="$PWD/shims:$PATH" CLAUDE_CODE_SESSION_ID="$1" bash "$PROG" "${@:2}" > /dev/null
+  STARTED="$(tr '\n' ' ' < starts)"
+}
+
+# The lists are exact, so a program that comes back is seen, and so is a check
+# that is gone. In both: jq asks how the run stands, git whether the state folder
+# is tracked, jq whose lock it is and whether the state file is valid.
+@test "a step of the run starts each program once for each thing it asks or writes" {
+  local write card
+  passes one lock-take "$F" one
+  passes one phase-start "$F" B
+  card='git mkdir mktemp date jq mv rm rmdir '
+  # The new state is made, and takes the old one's place, inside the guard.
+  starts one phase-done "$F" B
+  [ "$STARTED" = "jq git jq mkdir mktemp date jq mv rm rmdir $card" ] || { echo "phase-done: $STARTED"; false; }
+  # state-set reads its value before it asks for the state file, and looks at
+  # what gates holds now, twice, and at the file that it made.
+  starts one state-set "$F" gates '{}'
+  [ "$STARTED" = "jq git jq jq jq mkdir jq jq mktemp jq jq mv rm rmdir $card" ] || { echo "state-set: $STARTED"; false; }
+  # Nothing is written, so there is no guard and no card.
+  starts one get "$F" current_phase
+  [ "$STARTED" = 'jq jq ' ] || { echo "get: $STARTED"; false; }
+}
+
+# meddle <program> <word> <file> — in shims/, a <program> that works as always,
+# and once, after a call that has <word> among its arguments, runs <file>: what
+# another session does in that moment.
+meddle() {
+  local real
+  real="$(command -v "$1")"
+  mkdir -p shims
+  cat > "shims/$1" <<SH
+#!/usr/bin/env bash
+"$real" "\$@"
+rc=\$?
+case " \$* " in *" $2 "*) if [ ! -e "$PWD/met" ]; then : > "$PWD/met"; bash "$PWD/$3" > /dev/null; fi ;; esac
+exit \$rc
+SH
+  chmod +x "shims/$1"
+}
+
+# The lock and the state file are read by one program. It must be the last one
+# before the command's own work: read any earlier, it would miss what changes
+# while git reads the index, which takes its time in a large repository.
+@test "a lock taken while git reads the index is seen, and so is a state file that changed" {
+  local change
+  passes one lock-take "$F" one
+  passes one phase-start "$F" B
+  cp "$LOCK" "$SF" "$BATS_TEST_TMPDIR/"
+  printf '{"feature":"%s","session":"two"}\n' "$F" > two.json
+  printf 'cp two.json %s\n' "$LOCK" > lock.sh
+  printf 'jq "del(.gates)" %s > new.json && mv new.json %s\n' "$SF" "$SF" > state.sh
+  for change in lock:'held by another session' state:'missing required key'; do
+    meddle git ls-files "${change%%:*}.sh"
+    rm -f met
+    PATH="$PWD/shims:$PATH" as one phase-start "$F" C
+    [ -e met ] || { echo "$change: nothing was changed under the command"; false; }
+    [ "$status" -eq 1 ] && [[ "$stderr" == *"${change#*:}"* ]] || { echo "$change: exit $status: $stderr"; false; }
+    [ "$(jq -r .current_phase "$SF")" = B ]
+    cp "$BATS_TEST_TMPDIR/lock" "$LOCK"; cp "$BATS_TEST_TMPDIR/progress.json" "$SF"
+  done
+}
+
+# Each "yes" of that one program is used once. snapshot asks git, and then for
+# the state file again: a state file that changed in between is seen.
+@test "a state file is judged again after another program has run" {
+  passes one lock-take "$F" one
+  passes one phase-start "$F" B
+  printf 'jq "del(.gates)" %s > new.json && mv new.json %s\n' "$SF" "$SF" > state.sh
+  meddle git rev-parse state.sh
+  PATH="$PWD/shims:$PATH" as one snapshot "$F" piece
+  [ -e met ]
+  [ "$status" -eq 1 ] && [[ "$stderr" == *'missing required key'* ]] || { echo "exit $status: $stderr"; false; }
+}
+
+# state-set reads its value first, and a large file takes its time.
+@test "state-set judges the state file after it has read its value" {
+  passes one lock-take "$F" one
+  printf '"a result"\n' > value.json
+  printf 'jq "del(.gates)" %s > new.json && mv new.json %s\n' "$SF" "$SF" > state.sh
+  meddle jq -c state.sh
+  PATH="$PWD/shims:$PATH" as one state-set "$F" last_task --json-file value.json
+  [ -e met ]
+  [ "$status" -eq 1 ] && [[ "$stderr" == *'missing required key'* ]] || { echo "exit $status: $stderr"; false; }
+}
+
+# A jq that fails says nothing, whatever it printed first: each check then asks
+# for itself.
+@test "an answer from a jq that failed is no answer" {
+  local real
+  real="$(command -v jq)"
+  passes one lock-take "$F" one
+  mkdir -p shims
+  printf '#!/usr/bin/env bash\ncase " $* " in *" --slurpfile lock "*) echo x >> "%s"; echo "ours valid"; exit 5 ;; esac\nexec "%s" "$@"\n' "$BATS_TEST_TMPDIR/asked" "$real" > shims/jq
+  chmod +x shims/jq
+  : > .gitignore  # no card, which reads the lock the same way
+  PATH="$PWD/shims:$PATH" passes one phase-start "$F" B
+  [ "$(grep -c x "$BATS_TEST_TMPDIR/asked")" -eq 1 ]
+  PATH="$PWD/shims:$PATH" writes_nothing 'held by another session' two phase-start "$F" C
+}
+
+# look_once's list is a promise about the commands on it: the first thing that
+# each starts is the check of the state file. A command that starts something
+# before it, or that never asks, does not belong there.
+@test "each command that is looked at once validates before it starts another program" {
+  local c n=0 before scripts="$ROOT/pipeline/scripts"
+  for c in $(listed LOOK_ONCE); do
+    n=$((n + 1))
+    before="$(awk -v f="cmd_$(printf '%s' "$c" | tr - _)() {" '
+      $0 == f { on = 1; next } !on { next }
+      /^  valid_state "\$feature"$/ { print "asked"; exit } /^}/ { exit }
+      /^ *#/ { next } { print }' "$scripts/progress.sh" "$scripts/people.sh")"
+    [ "${before##*$'\n'}" = asked ] || { echo "$c never asks valid_state"; false; }
+    # Arithmetic is no program, and a late phase's kind comes from a case statement.
+    before="$(printf '%s\n' "$before" | sed 's/\$((//g; s/\$(kind_of_phase "\$phase")//')"
+    case "$before" in *'$('*|*'`'*) echo "$c starts something first: $before"; false ;; esac
+    ! printf '%s\n' "$before" | grep -E '(^|[;|&({] *)(jq|jqs|git|awk|date|now|cat|mkdir|need_git_top|state_lock) ' || { echo "$c starts a program first"; false; }
+  done
+  [ "$n" -ge 20 ] || { echo "only $n commands were read"; false; }
+  # And nothing else trusts an answer that it was not given.
+  [ "$(cat "$scripts"/*.sh | grep -c '^  valid_state "\$feature"$')" -eq "$n" ]
 }
 
 @test "phase-done DONE closes a finished run while another run holds the lock" {

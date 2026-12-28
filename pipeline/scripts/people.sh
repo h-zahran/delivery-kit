@@ -114,7 +114,7 @@ cmd_where() {
   local got at ended words tasks piece
   feature="$1"; shift
   where_flags "$@" || die "usage: where <feature> [--auto] [--auto-release] [--until <phase>] [--dry-run]"
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
   got="$(jqs --argjson starting false '. as $s
     | (if (.abandoned // false) != false then "ended" else "live" end) + "|" + .current_phase + "|" + ('"$WHERE_JQ"')
@@ -326,7 +326,7 @@ cmd_evidence() {
     *) die "usage: evidence <feature> <analyzer|runtime> <passed|failed|skipped> [<why, in a few words>]" ;;
   esac
   [ -z "$words" ] || shown words "$words"
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   # A follow-up keeps its own, with the commit it is of. It has no phases to tell
   # an older result by.
   case "$(jqs "$RUN_END_JQ" "$sf")" in follow-up) need_git_top; head="$(fu_commit)" ;; esac

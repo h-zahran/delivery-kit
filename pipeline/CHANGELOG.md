@@ -4,6 +4,15 @@ All notable changes to the `pipeline` plugin.
 
 ## [Unreleased]
 
+### Changed
+
+- **Each step of a run starts fewer programs.** A command asked `jq` several
+  small questions, one program each: whose lock it is, whether the state file is
+  valid, whether the run was abandoned. Questions that stand side by side are one
+  program now. A whole run of 178 commands starts about 3,040 programs where it
+  started 3,630. On Windows, where a program costs the most to start, that is
+  felt at every step. Every check, refusal and message is the same.
+
 ### Fixed
 
 - **A very long trailer no longer slows each commit.** The check of a trailer of

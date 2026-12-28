@@ -1847,6 +1847,9 @@ board_vs_lock_take() {
     [ -z "$hits" ] || { echo "$hits"; false; }
   done
   [ "$n" -ge 2 ] || { echo "no scripts were read"; false; }
+  # A name can carry it too: only the two that ask jq may set one to -b.
+  hits="$(awk '/^[[:space:]]*#/ { next } /^[a-z_]+\(\)/ { f = $1 } /=-b/ && f != "jq_b_probe()" && f != "jq_first()" { print FILENAME ":" FNR ": " $0 }' "$ROOT"/pipeline/scripts/*.sh)"
+  [ -z "$hits" ] || { echo "$hits"; false; }
   # Positive control: the same rule finds a literal -b in a line shaped like one.
   printf '  v="$(jq -b -r "$@")"\n' > probe.sh
   [ -n "$(awk '/(^|[^A-Za-z_])jq[[:space:]]/ && / -b([[:space:]]|$)/' probe.sh)" ]
