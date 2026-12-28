@@ -46,8 +46,8 @@
 # runs must agree, or the fault is INCONCLUSIVE, and stays so. The exit is about these.
 #
 # Exit: 0 every fault is CAUGHT or SURVIVED; 2 all have a verdict and some are not
-# proven; 3 time ran out, so run the command that it prints last; 1 nothing could run;
-# 64 usage. A result that is said "so far" is none yet: it waits for a no-fault run.
+# proven; 3 time ran out, so run the command that it prints last; 1 nothing could run, or a
+# program failed, and it says what is recorded; 64 usage. A result that is said "so far" is none yet: it waits for a no-fault run.
 #
 # Results go to faults-<name>.results.json. They hold for these files, this list and
 # this setup: a change of any of them starts again. A finished list with a setup starts
@@ -82,10 +82,68 @@ TIMED='# timeout after [0-9]+s|test timed out after'
 
 say() { printf 'faults: %s\n' "$*" >&2; }
 die() { say "$*"; exit 1; }
-now() { date +%s; }
+
+# --- a program that fails --------------------------------------------------
+
+# A program can fail in the middle: a full disk, no memory. What came until then looks like
+# an answer, and can say too much. So each program with a say in a verdict or in the record
+# has a function of its name here. It leaves a mark when the program fails, also in a pipe,
+# in a subshell and in a worker, and sound stops the call before an answer is used for
+# good. Where a failure is normal, the script says `command`. And no reader of a pipe stops
+# early: the program that writes into it would fail then, with nothing wrong.
+work=''
+# checked <highest normal status> <program> [<argument>...]
+checked() {
+  local most="$1" rc=0
+  shift
+  command "$@" || rc=$?
+  if [ "$rc" -gt "$most" ]; then lost; fi
+  return "$rc"
+}
+awk() { checked 0 awk "$@"; }
+cat() { checked 0 cat "$@"; }
+cmp() { checked 1 cmp "$@"; }
+comm() { checked 0 comm "$@"; }
+cut() { checked 0 cut "$@"; }
+find() { checked 0 find "$@"; }
+git() { checked 0 git "$@"; }
+grep() { checked 1 grep "$@"; }
+head() { checked 0 head "$@"; }
+jq() { checked 0 jq "$@"; }
+mkdir() { checked 0 mkdir "$@"; }
+mv() { checked 0 mv "$@"; }
+sed() { checked 0 sed "$@"; }
+sort() { checked 0 sort "$@"; }
+tail() { checked 0 tail "$@"; }
+tr() { checked 0 tr "$@"; }
+wc() { checked 0 wc "$@"; }
+
+# lost — something failed, or could not be written. The mark is a file that is there from
+# the start and is emptied: that needs no room on the disk. Before there is a work folder
+# each call is looked at by hand. The watcher of a command is killed in the middle of what
+# it does, so a failure there says nothing: what it leaves is looked at when it is used.
+WATCHER=''
+lost() {
+  if [ -z "$work" ] || [ -n "$WATCHER" ]; then return 0; fi
+  { : > "$work/whole"; } 2> /dev/null
+}
+whole() { [ -s "$work/whole" ]; }
+sound() { whole || die "a program failed, or what it gave could not be written in ${TMPDIR:-/tmp}, so nothing of this call is recorded"; }
+
+# line <name> <file> — the one line of a small file that this script wrote, in that
+# variable. A line that was cut has no end. 0 then, as some are counted with.
+line() {
+  if ! IFS= read -r "$1" < "$2"; then
+    lost
+    printf -v "$1" 0
+  fi
+}
+
+# With no time all waits would be for ever, so sound stands in each loop that waits.
+now() { checked 0 date +%s || echo 0; }
 
 JQB=''
-jq_b_probe() { if jq -b -n 1 > /dev/null 2>&1; then JQB=-b; fi; }
+jq_b_probe() { if command jq -b -n 1 > /dev/null 2>&1; then JQB=-b; fi; }
 jqs() { jq ${JQB:+"$JQB"} "$@"; }
 
 # plain — text that a terminal cannot act on: a test can print a control character that
@@ -93,6 +151,13 @@ jqs() { jq ${JQB:+"$JQB"} "$@"; }
 plain() {
   LC_ALL=C awk '{ gsub(/\r$/, ""); gsub(/\t/, "  "); gsub(/[\001-\037\177]/, "?"); print }' \
     | jqs -Rr 'gsub("'"$HIDDEN_CHARS"'"; "?")' | tr -d '\r'
+}
+# ask <name> <argument of jq>... — what jq says, in that variable.
+ask() {
+  local name="$1" said
+  shift
+  said="$(jqs "$@")"
+  printf -v "$name" '%s' "${said//$'\r'/}"
 }
 
 # --- one command -----------------------------------------------------------
@@ -108,12 +173,15 @@ run_cmd() {
   KILLED=0
   RC=0
   mkdir -p "$dir.tmp"
-  rm -f "$log.killed" "$log.cut"
+  rm -f "$log.cut"
+  # The watcher empties this file when it stops the command: that needs no room on the disk.
+  { printf '1\n' > "$log.runs" && : > "$log"; } || lost
   t0="$(now)"
   set -m
   (cd "$dir" && TMPDIR="$dir.tmp" exec bash "$cmd" "$dir.pid") > "$log" 2>&1 < /dev/null &
   pid=$!
   (
+    WATCHER=1
     s0="$SECONDS"
     while [ $((SECONDS - s0)) -lt "$limit" ]; do
       sleep 1
@@ -131,15 +199,15 @@ run_cmd() {
     done
     # What a runner prints when it is told to stop is not a result: Node calls the test
     # that was running a failed one.
-    cat "$log" > "$log.cut"
-    : > "$log.killed" || exit 0
+    cat "$log" > "$log.part" && mv "$log.part" "$log.cut"
+    : > "$log.runs" || [ -d "$work" ] || exit 0
     kill -TERM -- "-$pid" || kill -TERM "$pid"
     sleep 5
     kill -KILL -- "-$pid" || kill -KILL "$pid"
   ) > /dev/null 2>&1 &
   dog=$!
   set +m
-  printf '%s\n' "$dog" > "$dir.dog"
+  printf '%s\n' "$dog" > "$dir.dog" || lost
   wait "$pid" || RC=$?
   kill -KILL -- "-$dog" 2> /dev/null || kill -KILL "$dog" 2> /dev/null
   wait "$dog" 2> /dev/null
@@ -150,8 +218,8 @@ run_cmd() {
   # The call was killed: nobody waits for this answer.
   if ! kill -0 "$MAIN" 2> /dev/null; then drop "$dir"; exit 1; fi
   SECS=$(($(now) - t0))
-  printf '%s\n' "$SECS" >> "$work/spent"
-  if [ -f "$log.killed" ]; then KILLED=1; mv "$log.cut" "$log"; fi
+  printf '%s\n' "$SECS" >> "$work/spent" || lost
+  if [ ! -s "$log.runs" ]; then KILLED=1; mv "$log.cut" "$log"; fi
 }
 
 # strays <pattern> — end what a test started in a group of its own, and the rest of that
@@ -171,8 +239,8 @@ strays() {
 # folders get other rights: a file here can be a hard link to one that is not ours.
 wipe() {
   if rm -rf -- "$@" 2> /dev/null; then return 0; fi
-  find "$@" -type d ! -perm -500 -exec chmod u+rwx {} \; 2> /dev/null
-  find "$@" -type d ! -perm -200 -exec chmod u+w {} + 2> /dev/null
+  command find "$@" -type d ! -perm -500 -exec chmod u+rwx {} \; 2> /dev/null
+  command find "$@" -type d ! -perm -200 -exec chmod u+w {} + 2> /dev/null
   rm -rf -- "$@" 2> /dev/null
 }
 drop() { wipe "$1" "$1.tmp"; }
@@ -256,17 +324,14 @@ linked() { MSYS="${MSYS:-} $LINKS" "$@"; }
 # when it was green. No <tag>.why: there was no time. The first one of a call has as much
 # as any can have.
 control() {
-  local c="$1" tag="$2" end="$3" limit left why='' t0 capped=0
+  local c="$1" tag="$2" end="$3" limit="$TIMEOUT" left why='' said t0 capped=0
   t0="$(now)"
   if [ "$t0" -ge "$end" ]; then return 0; fi
-  limit="$(cat "$work/k$c.limit" 2> /dev/null || printf '%s' "$TIMEOUT")"
+  if [ -f "$work/k$c.limit" ]; then line limit "$work/k$c.limit"; fi
   if ! linked cp -RPp "$work/ready" "$work/$tag.d"; then
     drop "$work/$tag.d"
-    : > "$work/$tag.names"
-    : > "$work/$tag.words"
-    printf '0\n' > "$work/$tag.secs"
-    printf '0\n' > "$work/$tag.cost"
-    printf 'could not be tried: no copy could be made' > "$work/$tag.why"
+    { : > "$work/$tag.names" && : > "$work/$tag.words" && printf '0\n' > "$work/$tag.secs" && printf '0\n' > "$work/$tag.cost" \
+      && printf 'could not be tried: no copy could be made' > "$work/$tag.why"; } || lost
     return 0
   fi
   left=$((end - $(now)))
@@ -277,19 +342,24 @@ control() {
   if [ "$KILLED" = 1 ] && [ "$capped" = 1 ] && [ "$tag" != "k$FIRST.a" ]; then return 0; fi
   read_names "$work/$tag.log" "$work/$tag.names"
   words "$work/$tag.log" > "$work/$tag.words"
+  # The first failed test, or whether one passed. A name that is a file is a test only when
+  # the list names it.
+  # shellcheck disable=SC2016 # an awk program: its $ names are its own
+  said="$(LC_ALL=C awk '
+    part == 1 { listed[$0] = 1; next }
+    /^[Ff] / && !failed { failed = 1; name = substr($0, 3) }
+    /^P ./ || (/^p / && substr($0, 3) in listed) { passed = 1 }
+    END { if (failed) print "F" name; else print passed ? "P" : "none" }' part=1 "$work/k$c.tests" part=2 "$work/$tag.names")"
   if [ "$KILLED" = 1 ]; then why="did not end in $limit s"
-  elif grep -q '^[Ff] ' "$work/$tag.names"; then why="failed: $(sed -n 's/^[Ff] //p' "$work/$tag.names" | head -n 1)"
-  elif [ "$RC" -ne 0 ]; then why="ended with exit status $RC"
-  elif ! grep -q '^P .' "$work/$tag.names" && ! grep '^p ' "$work/$tag.names" | sed 's/^p //' | grep -qxFf "$work/k$c.tests"; then why='printed no passed test that can be read'
+  else
+    case "$said" in
+      F*) why="failed: ${said#F}" ;;
+      *) if [ "$RC" -ne 0 ]; then why="ended with exit status $RC"; elif [ "$said" != P ]; then why='printed no passed test that can be read'; fi ;;
+    esac
   fi
-  printf '%s\n' "$SECS" > "$work/$tag.secs"
-  printf '%s\n' "$(($(now) - t0))" > "$work/$tag.cost"
+  { printf '%s\n' "$SECS" > "$work/$tag.secs" && printf '%s\n' "$(($(now) - t0))" > "$work/$tag.cost"; } || lost
   if ! printf '%s' "$why" > "$work/$tag.why.part" || ! mv "$work/$tag.why.part" "$work/$tag.why"; then lost; fi
 }
-
-# lost — what a run gave could not be written. That is not a run that had no time, and what
-# is there without it can say too much, so this call records nothing.
-lost() { : > "$work/lost"; }
 
 green() { [ -f "$work/$1.why" ] && [ ! -s "$work/$1.why" ]; }
 
@@ -325,14 +395,18 @@ focus_answer() {
 # overlay <fault> — the edited files, made once, in o<fault>.<n>, with their paths in
 # o<fault>.<n>.path. Sets WHY and fails when an edit does not land.
 overlay() {
-  local i="$1" e=0 n k file src p rest count
-  n="$(cat "$work/f$i.edits")"
+  local i="$1" e=0 n k file made src p rest count
+  line n "$work/f$i.edits"
   OVER=0
   while [ "$e" -lt "$n" ]; do
-    IFS= read -r file < "$work/f$i.e$e"
+    line file "$work/f$i.e$e"
     k=0
     # One file can have two names, where the letter case does not count.
-    while [ "$k" -lt "$OVER" ] && ! [ "$work/ready/$(cat "$work/o$i.$k.path")" -ef "$work/ready/$file" ]; do k=$((k + 1)); done
+    while [ "$k" -lt "$OVER" ]; do
+      line made "$work/o$i.$k.path"
+      if [ "$work/ready/$made" -ef "$work/ready/$file" ]; then break; fi
+      k=$((k + 1))
+    done
     src="$work/o$i.$k"
     if [ "$k" -eq "$OVER" ]; then
       p="$work/ready"
@@ -343,18 +417,19 @@ overlay() {
         if [ -L "$p" ]; then WHY="edit $((e + 1)): $file goes through a link"; return 1; fi
       done
       if [ ! -f "$p" ]; then WHY="edit $((e + 1)): there is no such file in the copy: $file"; return 1; fi
-      if ! jqs -Rsj . "$p" 2> /dev/null | cmp -s - "$p"; then WHY="edit $((e + 1)): $file is not UTF-8 text"; return 1; fi
-      cat "$p" > "$src"
-      printf '%s\n' "$file" > "$src.path"
+      jqs -Rsj . "$p" > "$src" 2> /dev/null || lost
+      if ! cmp -s "$p" "$src"; then WHY="edit $((e + 1)): $file is not UTF-8 text"; return 1; fi
+      printf '%s\n' "$file" > "$src.path" || lost
       OVER=$((OVER + 1))
     fi
     # shellcheck disable=SC2016 # a jq program: its $ names are its own
-    count="$(jqs -Rs --slurpfile l "$work/list.json" --argjson i "$i" --argjson e "$e" \
-      'split($l[0][$i].edits[$e].old) | length - 1' "$src" | tr -d '\r')"
+    ask count -Rs --slurpfile l "$work/list.json" --argjson i "$i" --argjson e "$e" \
+      'split($l[0][$i].edits[$e].old) | length - 1' "$src"
     if [ "$count" != 1 ]; then WHY="edit $((e + 1)): the old text is in $file $count times, and it must be there once"; return 1; fi
     # shellcheck disable=SC2016 # a jq program: its $ names are its own
     if ! jqs -Rsj --slurpfile l "$work/list.json" --argjson i "$i" --argjson e "$e" \
       '$l[0][$i].edits[$e] as $d | split($d.old) | join($d.new)' "$src" > "$src.new" || ! mv "$src.new" "$src"; then
+      lost
       WHY="edit $((e + 1)): $file could not be written"
       return 1
     fi
@@ -362,7 +437,8 @@ overlay() {
   done
   k=0
   while [ "$k" -lt "$OVER" ]; do
-    if ! cmp -s "$work/o$i.$k" "$work/ready/$(cat "$work/o$i.$k.path")"; then return 0; fi
+    line made "$work/o$i.$k.path"
+    if ! cmp -s "$work/o$i.$k" "$work/ready/$made"; then return 0; fi
     k=$((k + 1))
   done
   WHY='the edits change no byte'
@@ -406,7 +482,7 @@ JUDGE_AWK='
 judge() {
   FAULT_TEST="$TEST" LC_ALL=C awk -v rc="$RC" -v killed="$KILLED" -v limit="$LIMIT" -v level="$3" -v both="${4:+1}" "$JUDGE_AWK" \
     part=1 "$work/$1.names" part=3 "${4:+$work/$4.names}" part=2 "$work/$2.names" > "$work/$2.verdict"
-  { IFS= read -r V; IFS= read -r WHY; } < "$work/$2.verdict"
+  { IFS= read -r V && IFS= read -r WHY; } < "$work/$2.verdict" || lost
   sed 1,2d "$work/$2.verdict" > "$work/$2.by"
 }
 
@@ -415,7 +491,7 @@ judge() {
 # or the level of a test that ran out of time. Writes one line of evidence. LEFT: the call
 # ran out of time, which says nothing about the fault.
 attempt() {
-  local i="$1" level="$2" how="$3" c tag left capped=0 k=0 to
+  local i="$1" level="$2" how="$3" c tag left capped=0 k=0 made to early
   tag="a$i.$level.$how"
   if [ "$level" = focus ]; then c="$FC"; else c="$WC"; fi
   SUSPECT=0
@@ -425,20 +501,29 @@ attempt() {
   : > "$work/$tag.by"
   : > "$work/$tag.names"
   if [ "$(now)" -ge "$HARD" ]; then V=LEFT; return; fi
-  if ! linked cp -RPp "$work/ready" "$work/$tag.d"; then V='?'; WHY='no copy could be made'; drop "$work/$tag.d"; return; fi
+  if ! linked cp -RPp "$work/ready" "$work/$tag.d"; then
+    V='?'
+    WHY='no copy could be made'
+    # The copies beside it can have taken the room. With none there, no run comes of this.
+    if [ "$how" = beside ] && [ "$TASKS" -gt 1 ]; then SUSPECT=1; else lost; fi
+    drop "$work/$tag.d"
+    return
+  fi
   while [ "$k" -lt "$OVER" ]; do
-    to="$work/$tag.d/$(cat "$work/o$i.$k.path")"
+    line made "$work/o$i.$k.path"
+    to="$work/$tag.d/$made"
     # A setup can leave a file that cannot be written. The code with no fault must not be
     # what runs.
     { cat "$work/o$i.$k" > "$to" || { chmod u+w "$to" && cat "$work/o$i.$k" > "$to"; }; } 2> /dev/null
-    if ! cmp -s "$work/o$i.$k" "$to"; then V='?'; WHY="the fault could not be written into the copy: $(cat "$work/o$i.$k.path")"; drop "$work/$tag.d"; return; fi
+    if ! cmp -s "$work/o$i.$k" "$to"; then V='?'; WHY="the fault could not be written into the copy: $made"; drop "$work/$tag.d"; return; fi
     k=$((k + 1))
   done
-  LIMIT="$(cat "$work/k$WC.limit")"
+  line LIMIT "$work/k$WC.limit"
+  line early "$work/k$WC.named"
   left=$((HARD - $(now)))
   if [ "$left" -lt 1 ]; then V=LEFT; drop "$work/$tag.d"; return; fi
   if [ "$left" -lt "$LIMIT" ]; then LIMIT="$left"; capped=1; fi
-  run_cmd "$work/$tag.d" "$work/k$c.sh" "$work/$tag.log" "$LIMIT" "$tag" "$level" "$(cat "$work/k$WC.named")"
+  run_cmd "$work/$tag.d" "$work/k$c.sh" "$work/$tag.log" "$LIMIT" "$tag" "$level" "$early"
   drop "$work/$tag.d"
   read_names "$work/$tag.log" "$work/$tag.names"
   judge "k$WC.a" "$tag" "$level"
@@ -467,7 +552,7 @@ evidence() {
   n="$(grep -c . "$work/e$i")"
   log="$LOGS/$i-$((n + 1))-$2-$3.txt"
   rm -f -- "$log"
-  tail -c 65536 "$work/$tag.log" > "$log" || log=''
+  command tail -c 65536 "$work/$tag.log" > "$log" || log=''
   # shellcheck disable=SC2016 # a jq program: its $ names are its own
   jqs -nc --arg level "$2" --arg how "$3" --arg v "$V" --arg why "$WHY" --arg log "$log" --argjson rc "$RC" \
     --argjson s "$SECS" --rawfile by "$work/$tag.by" \
@@ -476,7 +561,7 @@ evidence() {
 }
 
 # load <fault> — its commands and its test.
-load() { { read -r FC; read -r WC; IFS= read -r TEST; } < "$work/f$1"; }
+load() { { read -r FC && read -r WC && IFS= read -r TEST; } < "$work/f$1" || lost; }
 
 # one_fault <fault> <beside|alone> [whole] — the focus, then the whole file unless the focus
 # caught it. Sets V, WHY and SUSPECT.
@@ -513,8 +598,10 @@ settle() {
 
 # stands <fault> <a|z> — a result stands only when the no-fault run after it is green.
 stands() {
+  local disagree
   if green "k$WC.$2"; then return 0; fi
-  settle "$1" '?' "after the faults, the whole command with no fault $(cat "$work/k$WC.$2.why"), so what it said before is not proven" "$(jqs .disagree "$work/r$1" | tr -d '\r')"
+  ask disagree .disagree "$work/r$1"
+  settle "$1" '?' "after the faults, the whole command with no fault $(cat "$work/k$WC.$2.why"), so what it said before is not proven" "$disagree"
 }
 
 # --- the workers: this script again, one for each fault or no-fault run ----
@@ -523,9 +610,11 @@ case "${1:-}" in
   --control | --control-end | --one)
     work="$2"
     # shellcheck disable=SC1090,SC1091 # written by this script, quoted with %q
-    . "$work/vars" || exit 0
+    . "$work/vars" || { lost; exit 0; }
     i="$3"
     kill -0 "$MAIN" 2> /dev/null || exit 0
+    # Another one failed, so nothing of this call counts.
+    whole || exit 0
     case "$1" in
       --control)
         # The first faults in the list come first. A late start waits for the next call.
@@ -535,12 +624,14 @@ case "${1:-}" in
       --control-end) control "$i" "k$i.z" "$((END + BATCH / 18))" ;;
       --one)
         load "$i"
-        if [ $(($(now) + $(cat "$work/k$WC.a.cost"))) -gt "$START_BY" ]; then exit 0; fi
-        : > "$work/e$i"
+        cost=0
+        line cost "$work/k$WC.a.cost"
+        if [ $(($(now) + cost)) -gt "$START_BY" ]; then exit 0; fi
+        : > "$work/e$i" || lost
         one_fault "$i" beside
         if [ "$V" = LEFT ]; then exit 0; fi
         if [ "$SUSPECT" != 0 ] && [ "$TASKS" -gt 1 ]; then
-          printf '%s\n%s\n%s\n' "$V" "$WHY" "$SUSPECT" > "$work/w$i"
+          printf '%s\n%s\n%s\n' "$V" "$WHY" "$SUSPECT" > "$work/w$i" || lost
         else
           settle "$i" "$V" "$WHY"
         fi
@@ -566,12 +657,13 @@ while [ $# -gt 0 ]; do
 done
 
 for tool in jq git tar awk xargs; do
-  command -v "$tool" > /dev/null 2>&1 || die "$tool is required and was not found on PATH"
+  type -P "$tool" > /dev/null || die "$tool is required and was not found on PATH"
 done
 jq_b_probe
 # A GIT_DIR in the environment would lead every copy back to the project.
-# shellcheck disable=SC2046 # one name on each line, none with a space
-unset $(git rev-parse --local-env-vars)
+names="$(git rev-parse --local-env-vars)" || die 'git could not name the variables that it reads'
+# shellcheck disable=SC2086 # one name on each line, none with a space
+unset $names
 
 run_name_ok "$feature" || die 'the feature name is letters of any language, digits, dot, dash and underscore only'
 case "$feature" in .* | -*) die 'the feature name starts with a dot or a dash' ;; esac
@@ -613,20 +705,23 @@ MAX="$(jqs -r '.config? | if type == "object" and .maxParallelFaults != null the
 case "$MAX" in [1-4]) ;; *) die "config.maxParallelFaults in $RD/progress.json is not 1, 2, 3 or 4" ;; esac
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/dk-faults.XXXXXX" 2> /dev/null)" || die 'could not make a temporary folder'
-work="$(cd "$work" && pwd -P)"
-# The same path as a pattern, for pgrep.
-WORK_RE="$(printf '%s\n' "$work" | sed 's/[][\\.*^$+?(){}|]/\\&/g')"
+work="$(cd "$work" && pwd -P)" || die 'could not open the temporary folder'
 MAIN=$$
 XPID=''
 # shellcheck disable=SC2329 # called by the trap below
 finish() {
   local f
   for f in "$LOCK" "$LOCK.next"; do
-    if [ -f "$f" ] && [ "$(cat "$f" 2> /dev/null)" = "$$" ]; then rm -f "$f"; fi
+    if [ -f "$f" ] && [ "$(command cat "$f" 2> /dev/null)" = "$$" ]; then rm -f "$f"; fi
   done
   wipe "$work"
 }
 trap finish EXIT
+printf '1\n' > "$work/whole"
+whole || die "could not write in ${TMPDIR:-/tmp}"
+# The same path as a pattern, for pgrep. A part of it would fit other programs too.
+WORK_RE="$(printf '%s\n' "$work" | sed 's/[][\\.*^$+?(){}|]/\\&/g')"
+sound
 # A stop: the workers first, so that none starts another test, then the tests, each in a
 # group of its own. Twice, for one that was just starting.
 # shellcheck disable=SC2329 # called by the trap below
@@ -638,7 +733,7 @@ stop() {
   while [ "$n" -lt 2 ]; do
     for f in "$work"/*.pid "$work"/*.dog; do
       [ -f "$f" ] || continue
-      kill -KILL -- "-$(cat "$f")" || kill -KILL "$(cat "$f")"
+      kill -KILL -- "-$(command cat "$f")" || kill -KILL "$(command cat "$f")"
     done
     strays "$WORK_RE/"
     n=$((n + 1))
@@ -677,7 +772,7 @@ why="$(jqs -rs '
     (if has("batchSeconds") and (.batchSeconds | type != "number" or . < 1 or . != floor) then "batchSeconds is not a whole number of seconds" else empty end)
   end' "$SETUP" 2> /dev/null)" || why='is not one JSON object'
 [ -z "$why" ] || die "$SETUP $(printf '%s\n' "$why" | head -n 1 | plain)"
-cat "$SETUP" > "$work/setup.json"
+cat "$SETUP" > "$work/setup.json" || lost
 
 # shellcheck disable=SC2016 # a jq program: its $ names are its own
 why="$(jqs -rs '
@@ -707,7 +802,7 @@ why="$(jqs -rs '
     ([.[] | .id?] | group_by(.) | map(select(length > 1) | .[0] | tostring) | first // empty | "holds the id \(.) twice")
   end' "$list" 2> /dev/null)" || why='is not one JSON array of faults'
 [ -z "$why" ] || die "$list_s $(printf '%s\n' "$why" | head -n 1 | plain)"
-cat "$list" > "$work/list.json"
+cat "$list" > "$work/list.json" || lost
 
 # shellcheck disable=SC2016 # a jq program: its $ names are its own
 {
@@ -717,6 +812,7 @@ cat "$list" > "$work/list.json"
 } <<EOF
 $(jqs -r --argjson t "$LIMIT_MAX" --argjson b "$BATCH_MAX" '(.runner // "own"), ([.timeout // $t, $t] | min), ([.batchSeconds // $b, $b] | min)' "$work/setup.json" | tr -d '\r')
 EOF
+sound
 END=$((START + BATCH))
 
 
@@ -724,18 +820,19 @@ END=$((START + BATCH))
 
 # A second pool beside this one would be eight at once. The lock holds the process id and
 # appears whole, by a link. Waiting takes from this call's time, so it is bounded.
-printf '%s\n' "$$" > "$work/lock"
+printf '%s\n' "$$" > "$work/lock" || lost
 # claim <path> — put the lock there, if nothing is there. A folder on another disk cannot
 # take a hard link: then a copy that refuses to write over a file does the same.
 claim() {
   ln "$work/lock" "$1" 2> /dev/null && return 0
   if [ -e "$1" ] || [ -L "$1" ]; then return 1; fi
-  (set -C; cat "$work/lock" > "$1") 2> /dev/null
+  (set -C; command cat "$work/lock" > "$1") 2> /dev/null
 }
 # What the lock says, with a dot after it: empty is no lock, and a dot is an empty one.
-lock_says() { cat "$LOCK" 2> /dev/null && echo .; }
+lock_says() { command cat "$LOCK" 2> /dev/null && echo .; }
 empty=0
 while :; do
+  sound
   if [ -L "$LOCK" ] || { [ -e "$LOCK" ] && [ ! -f "$LOCK" ]; }; then die "$LOCK is not a plain file, so it is not used"; fi
   if claim "$LOCK"; then break; fi
   says="$(lock_says)"
@@ -756,7 +853,7 @@ while :; do
   # Only the one that holds the second lock may put it in the place of a dead one, and it
   # looks again first: another call can have done it since.
   if [ "$gone" = 1 ] && claim "$LOCK.next"; then
-    if [ "$(lock_says)" = "$says" ] && mv -f "$LOCK.next" "$LOCK"; then break; fi
+    if [ "$(lock_says)" = "$says" ] && command mv -f "$LOCK.next" "$LOCK"; then break; fi
     rm -f "$LOCK.next"
   fi
   sleep 1
@@ -773,18 +870,22 @@ while IFS= read -r -d '' f; do
   case "/$f" in /.delivery-kit/* | */dk-faults.*/*) continue ;; esac
   # A file that was deleted is not there. A folder here is a submodule or a repository
   # inside this one: git does not hold its files.
-  if [ -L "./$f" ]; then links=$((links + 1)); printf './%s\0' "$f"
-  elif [ -f "./$f" ]; then printf './%s\0' "$f"; printf './%s\0' "$f" >&3
-  elif [ -d "./$f" ]; then printf '%s\n' "$f" >> "$work/folders"; fi
-done < "$work/all" > "$work/files" 3> "$work/plain"
+  if [ -L "./$f" ]; then links=$((links + 1)); printf './%s\0' "$f" || lost
+  elif [ -f "./$f" ]; then { printf './%s\0' "$f" && printf './%s\0' "$f" >&3; } || lost
+  elif [ -d "./$f" ]; then printf '%s\n' "$f" >> "$work/folders" || lost; fi
+done < "$work/all" > "$work/files" 3> "$work/plain" || lost
+sound
 if [ -s "$work/files" ]; then
   tar --null -T "$work/files" -cf - 2> "$work/tar" | linked tar -xf - -C "$work/ready" 2>> "$work/tar" || true
   # A link that Windows did not let be made is missing here, or is a copy of a file.
-  if [ "$links" -gt 0 ] && [ "$(find "$work/ready" -type l -print0 | tr -dc '\0' | wc -c | tr -d ' ')" != "$links" ]; then
+  made="$(find "$work/ready" -type l -print0 | tr -dc '\0' | wc -c | tr -d ' ')"
+  sound
+  if [ "$links" -gt 0 ] && [ "$made" != "$links" ]; then
     die 'a link in the project is not a link in the copy, so a fault behind it would not be seen. On Windows, turn on Developer Mode, which lets a program make links'
   fi
   copied="$(cd "$work/ready" && find . \( -type f -o -type l \) -print0 | tr -dc '\0' | wc -c | tr -d ' ')"
   wanted="$(tr -dc '\0' < "$work/files" | wc -c | tr -d ' ')"
+  sound
   [ "$copied" = "$wanted" ] || die "the copy is not whole: $copied of $wanted files. $(head -n 1 "$work/tar" | plain)"
 fi
 if [ -s "$work/folders" ]; then say "not in the copies, because git does not hold its files: $(head -n 1 "$work/folders" | plain). Let setup fetch it if a test needs it"; fi
@@ -805,21 +906,33 @@ KEY="$( {
   if [ -s "$work/plain" ]; then cat "$work/sums"; fi
 } | git hash-object --stdin)"
 [ -n "$KEY" ] || die 'the files could not be hashed'
+sound
 
-total="$(jqs length "$work/list.json" | tr -d '\r')"
-has_setup="$(jqs -r 'has("setup")' "$work/setup.json" | tr -d '\r')"
+total=0 has_setup='' finished=0
+ask total length "$work/list.json"
+ask has_setup -r 'has("setup")' "$work/setup.json"
+# The record of the last call. Read before anything old is removed: one that could not be
+# read is not one that is not there.
 NARROW=0
-if [ -f "$RESULTS" ] && [ "$(jqs -r '.key? // ""' "$RESULTS" 2> /dev/null | tr -d '\r')" = "$KEY" ] \
-  && jqs '.results | map({key: .id, value: .}) | from_entries' "$RESULTS" > "$work/old.json" 2> /dev/null; then
-  if [ "$(jqs -r '.narrow' "$RESULTS" | tr -d '\r')" = true ]; then NARROW=1; fi
+held=''
+if [ -f "$RESULTS" ]; then
+  why="$(command jq -r 'if type == "object" and (.key | type) == "string" and (.results | type) == "array" then "\(.key) \(.narrow == true)" else empty end' "$RESULTS" 2> /dev/null)" || why=''
+  held="${why//$'\r'/}"
+  [ -n "$held" ] || die "$RESULTS could not be read. If it is broken, remove it, and the list starts again"
+fi
+if [ "${held% *}" = "$KEY" ]; then
+  jqs '.results | map({key: .id, value: .}) | from_entries' "$RESULTS" > "$work/old.json" || lost
+  if [ "${held#* }" = true ]; then NARROW=1; fi
   # What setup brings in is not in the key. So a finished list starts again.
-  if [ "$has_setup" = true ] && [ "${#again[@]}" -eq 0 ] && [ "$(jqs '[.[] | select(.open | not)] | length' "$work/old.json" | tr -d '\r')" = "$total" ]; then
-    printf '{}\n' > "$work/old.json"
-    rm -rf -- "$LOGS"
-  fi
+  ask finished '[.[] | select(.open | not)] | length' "$work/old.json"
+  if [ "$has_setup" = true ] && [ "${#again[@]}" -eq 0 ] && [ "$finished" = "$total" ]; then held=''; fi
 else
   [ "${#again[@]}" -eq 0 ] || die "--again needs a result for these files, this list and this setup, and there is none. Run the list first"
-  printf '{}\n' > "$work/old.json"
+  held=''
+fi
+sound
+if [ -z "$held" ]; then
+  printf '{}\n' > "$work/old.json" || lost
   rm -rf -- "$LOGS"
 fi
 mkdir -p "$LOGS"
@@ -829,26 +942,27 @@ mkdir -p "$LOGS"
 # For each fault: its focus and whole commands as numbers, `-` for none, its test, and its
 # files. The same command has one number. No value here holds a line feed.
 # shellcheck disable=SC2016 # a jq program: its $ names are its own
-jqs '[.[] | (.focus // empty), .whole] | unique' "$work/list.json" > "$work/commands.json"
+jqs '[.[] | (.focus // empty), .whole] | unique' "$work/list.json" > "$work/commands.json" || lost
 # shellcheck disable=SC2016 # a jq program: its $ names are its own
 jqs -r --slurpfile c "$work/commands.json" 'to_entries[] | .key as $i | .value | .whole as $w
   | "F \($i)", (if has("focus") and .focus != $w then .focus as $f | $c[0] | index([$f]) else "-" end),
-    ($c[0] | index([$w])), (.test // ""), (.edits[] | "E " + .file)' "$work/list.json" | tr -d '\r' > "$work/plan"
+    ($c[0] | index([$w])), (.test // ""), (.edits[] | "E " + .file)' "$work/list.json" | tr -d '\r' > "$work/plan" || lost
 while IFS= read -r l; do
   case "$l" in
     'F '*)
       i="${l#F }"
       e=0
-      { read -r FC; read -r WC; IFS= read -r TEST; } || true
-      printf '%s\n' "$FC" "$WC" "$TEST" > "$work/f$i"
+      { read -r FC && read -r WC && IFS= read -r TEST; } || lost
+      printf '%s\n' "$FC" "$WC" "$TEST" > "$work/f$i" || lost
       ;;
     'E '*)
-      printf '%s\n' "${l#E }" > "$work/f$i.e$e"
+      printf '%s\n' "${l#E }" > "$work/f$i.e$e" || lost
       e=$((e + 1))
-      printf '%s\n' "$e" > "$work/f$i.edits"
+      printf '%s\n' "$e" > "$work/f$i.edits" || lost
       ;;
   esac
-done < "$work/plan"
+done < "$work/plan" || lost
+sound
 # The faults this call works on: those with no result, or those named by --again. A result
 # is open when its last no-fault run did not come: the first one of this call is that run,
 # also when --again names it.
@@ -857,7 +971,8 @@ if [ "${#again[@]}" -gt 0 ]; then
   id_s=''
   for id in "${again[@]}"; do
     # shellcheck disable=SC2016 # a jq program: its $ names are its own
-    i="$(jqs -r --arg id "$id" --slurpfile o "$work/old.json" 'if $o[0][$id] == null then "none" else [.[].id] | index($id) end' "$work/list.json" | tr -d '\r')"
+    ask i -r --arg id "$id" --slurpfile o "$work/old.json" 'if $o[0][$id] == null then "none" else [.[].id] | index($id) end' "$work/list.json"
+    sound
     shown id_s "$id"
     case "$i" in '' | *[!0-9]*) die "there is no result for $id_s in this list" ;; esac
     todo+=("$i")
@@ -868,6 +983,7 @@ else
     | (.[] | select(.old.open) | .key), (.[] | select(.old == null) | .key)' "$work/list.json" | tr -d '\r')
   if [ "$NARROW" = 1 ] && [ "${#todo[@]}" -gt 1 ]; then todo=("${todo[0]}"); fi
 fi
+sound
 
 # The first of: half the CPUs, the setting. At least 1. nproc first: it respects affinity.
 cpus="$(nproc 2> /dev/null)" || cpus=''
@@ -883,7 +999,7 @@ if [ "$N" -lt 1 ]; then N=1; fi
 
 vars() {
   printf '%s=%q\n' RUNNER "$RUNNER" TIMEOUT "$TIMEOUT" BATCH "$BATCH" END "$END" FIRST "${FIRST:-}" FIRST_BY "${FIRST_BY:-0}" \
-    HARD "${HARD:-0}" START_BY "${START_BY:-0}" TASKS "${TASKS:-1}" LOGS "$LOGS" JQB "$JQB" MAIN "$MAIN" WORK_RE "$WORK_RE" > "$work/vars"
+    HARD "${HARD:-0}" START_BY "${START_BY:-0}" TASKS "${TASKS:-1}" LOGS "$LOGS" JQB "$JQB" MAIN "$MAIN" WORK_RE "$WORK_RE" > "$work/vars" || lost
 }
 
 # pool <mode> <file of numbers> — a worker for each, at most N at once. In a group of its
@@ -891,6 +1007,7 @@ vars() {
 pool() {
   if [ ! -s "$2" ]; then return 0; fi
   vars
+  sound
   set -m
   xargs -n 1 -P "$N" bash "$SELF" "$1" "$work" < "$2" > /dev/null 2>> "$work/err" &
   XPID=$!
@@ -903,22 +1020,37 @@ pool() {
 # project or in the first copy by its full path. A test that writes through the one would
 # write into the project, and a test that reads through the other would never see a fault.
 # realpath says it best. The text of the link is for a machine without it, and is not read
-# when it goes up and down.
+# when it goes up and down. A link that leads nowhere is not followed by every realpath.
 bad_link() {
-  find "$1" "$work/shared" -type l -print0 > "$work/links"
+  local l
+  find "$1" "$work/shared" -type l -print0 > "$work/links" || lost
   if [ ! -s "$work/links" ]; then return 0; fi
+  while IFS= read -r -d '' l; do
+    if [ -e "$l" ]; then printf '%s\0' "$l" || lost; else printf '%s\0' "$l" >&3 || lost; fi
+  done < "$work/links" > "$work/links.there" 3> "$work/links.gone" || lost
   {
-    if command -v realpath > /dev/null 2>&1; then xargs -0 realpath < "$work/links" | sed 's/^/R/'; fi
-    xargs -0 readlink < "$work/links" | sed 's/^/T/'
+    if type -P realpath > /dev/null; then
+      each realpath "$work/links.there" | sed 's/^/R/'
+      if [ -s "$work/links.gone" ]; then command xargs -0 realpath < "$work/links.gone" | sed 's/^/R/'; fi
+    fi
+    each readlink "$work/links" | sed 's/^/T/'
   } 2> /dev/null | TOP="$TOP" HERE="$PWD" MINE="$work/" COPY="$1" LC_ALL=C awk '
     function inside(p) { return s == p || index(s, p "/") == 1 }
+    bad { next }
     { kind = substr($0, 1, 1); s = substr($0, 2) }
-    kind == "T" && inside(ENVIRON["COPY"]) { print; exit }
-    s !~ /\/\.\.(\/|$)/ && index(s, ENVIRON["MINE"]) != 1 && (inside(ENVIRON["TOP"]) || inside(ENVIRON["HERE"])) { print; exit }'
+    kind == "T" && inside(ENVIRON["COPY"]) { print; bad = 1; next }
+    s !~ /\/\.\.(\/|$)/ && index(s, ENVIRON["MINE"]) != 1 && (inside(ENVIRON["TOP"]) || inside(ENVIRON["HERE"])) { print; bad = 1 }'
+}
+# each <program> <file of paths> — what it says of each. Some take one path at a time.
+each() {
+  if [ ! -s "$2" ]; then return 0; fi
+  if ! command xargs -0 "$1" < "$2" > "$2.said" && ! command xargs -0 -n 1 "$1" < "$2" > "$2.said"; then lost; fi
+  cat "$2.said"
 }
 no_bad_link() {
   local to
   to="$(bad_link "$1" | cut -c 2- | plain)"
+  sound
   case "$to" in
     '') ;;
     "$1"*) die "a link in the copy holds the full path of the first copy: $to. Every copy would read that one. Make the link relative, or put what it leads to in FAULT_SHARED" ;;
@@ -930,8 +1062,7 @@ ran=0
 if [ "${#todo[@]}" -gt 0 ]; then
   ran=1
   : > "$work/spent"
-  : > "$work/faults"
-  for i in "${todo[@]}"; do printf '%s\n' "$i" >> "$work/faults"; done
+  printf '%s\n' "${todo[@]}" > "$work/faults" || lost
   # commands_of <file of faults> [focus] — the numbers of their commands, each once.
   commands_of() {
     while read -r i; do
@@ -940,20 +1071,23 @@ if [ "${#todo[@]}" -gt 0 ]; then
       printf '%s\n' "$WC"
     done < "$1" | awk '!seen[$0]++'
   }
-  commands_of "$work/faults" > "$work/controls"
+  commands_of "$work/faults" > "$work/controls" || lost
   while read -r c; do
     {
       # shellcheck disable=SC2016 # read by the command file's own shell
-      printf 'printf "%%s\\n" "$$" > "$1"\n'
+      printf 'printf "%%s\\n" "$$" > "$1"\n' || lost
       # shellcheck disable=SC2016 # a jq program: its $ names are its own
       jqs -r --argjson c "$c" '"exec " + (.[$c] | @sh)' "$work/commands.json" | tr -d '\r'
-    } > "$work/k$c.sh"
-    : > "$work/k$c.tests"
+    } > "$work/k$c.sh" || lost
+    : > "$work/k$c.tests" || lost
   done < <(commands_of "$work/faults" focus)
   while read -r i; do
     load "$i"
-    if [ -n "$TEST" ]; then printf '%s\n' "$TEST" >> "$work/k$WC.tests"; if [ "$FC" != - ]; then printf '%s\n' "$TEST" >> "$work/k$FC.tests"; fi; fi
+    if [ -z "$TEST" ]; then continue; fi
+    printf '%s\n' "$TEST" >> "$work/k$WC.tests" || lost
+    if [ "$FC" != - ]; then printf '%s\n' "$TEST" >> "$work/k$FC.tests" || lost; fi
   done < "$work/faults"
+  sound
 
   no_bad_link "$work/ready"
   if [ "$has_setup" = true ]; then
@@ -963,9 +1097,10 @@ if [ "${#todo[@]}" -gt 0 ]; then
     mv "$work/ready" "$work/first" || die 'the first copy could not be moved'
     {
       # shellcheck disable=SC2016 # read by the command file's own shell
-      printf 'printf "%%s\\n" "$$" > "$1"\nexport FAULT_SOURCE=%q FAULT_SHARED=%q MSYS=%q\n' "$TOP" "$work/shared" "${MSYS:-} $LINKS"
+      printf 'printf "%%s\\n" "$$" > "$1"\nexport FAULT_SOURCE=%q FAULT_SHARED=%q MSYS=%q\n' "$TOP" "$work/shared" "${MSYS:-} $LINKS" || lost
       jqs -r '"exec " + (.setup | @sh)' "$work/setup.json" | tr -d '\r'
-    } > "$work/setup.sh"
+    } > "$work/setup.sh" || lost
+    sound
     left=$((END - $(now)))
     if [ "$left" -gt "$TIMEOUT" ]; then left="$TIMEOUT"; fi
     run_cmd "$work/first" "$work/setup.sh" "$work/setup.log" "$left" 2>> "$work/err"
@@ -976,31 +1111,34 @@ if [ "${#todo[@]}" -gt 0 ]; then
     fi
     no_bad_link "$work/first"
     # A hard link is the file itself: a test could write into it, and so would chmod.
-    if [ -n "$(find "$work/shared" -type f -links +1 -print | head -n 1)" ]; then
+    find "$work/shared" -type f -links +1 -print > "$work/hard" || lost
+    sound
+    if [ -s "$work/hard" ]; then
       if ! linked cp -RPp "$work/shared" "$work/own" || ! wipe "$work/shared" || ! mv "$work/own" "$work/shared"; then die 'FAULT_SHARED could not be copied'; fi
     fi
     chmod -R a-w "$work/shared" 2> /dev/null
     mv "$work/first" "$work/ready" || die 'the first copy could not be moved'
   fi
   # The files that Node can print as a test.
-  case "$RUNNER" in node | tap) (cd "$work/ready" && find . \( -name node_modules -o -name .git \) -prune -o -type f -print) > "$work/paths" ;; esac
+  case "$RUNNER" in node | tap) (cd "$work/ready" && find . \( -name node_modules -o -name .git \) -prune -o -type f -print) > "$work/paths" || lost ;; esac
   READY=$(($(now) - READY_FROM))
   if [ "$READY" -gt $((BATCH / 2)) ]; then die "the first copy took $READY s, and one call has $BATCH s. This project needs a harness of your own"; fi
 
   # --- each whole file with no fault, first ---
-  FIRST="$(head -n 1 "$work/controls")"
+  FIRST=''
+  line FIRST "$work/controls"
   FIRST_BY=$(($(now) + BATCH / 6))
   pool --control "$work/controls"
+  sound
   green_n=0
-  : > "$work/runnable"
   while read -r c; do
     if [ ! -f "$work/k$c.a.why" ]; then continue; fi
-    printf '%s\n' "$c" >> "$work/runnable"
-    s=$(($(cat "$work/k$c.a.secs") * 4))
-    printf '%s\n' "$((s > NAMED_MIN ? s : NAMED_MIN))" > "$work/k$c.named"
+    line s "$work/k$c.a.secs"
+    s=$((s * 4))
+    printf '%s\n' "$((s > NAMED_MIN ? s : NAMED_MIN))" > "$work/k$c.named" || lost
     if [ "$s" -lt "$LIMIT_MIN" ]; then s="$LIMIT_MIN"; fi
     if [ "$s" -gt "$TIMEOUT" ]; then s="$TIMEOUT"; fi
-    printf '%s\n' "$s" > "$work/k$c.limit"
+    printf '%s\n' "$s" > "$work/k$c.limit" || lost
     if green "k$c.a"; then green_n=$((green_n + 1)); fi
   done < "$work/controls"
   # --- what the last call left open: this no-fault run is the one it had no time for ---
@@ -1011,13 +1149,14 @@ if [ "${#todo[@]}" -gt 0 ]; then
     case "$open" in *" $i "*) ;; *) continue ;; esac
     load "$i"
     # shellcheck disable=SC2016 # a jq program: its $ names are its own
-    jqs -c --slurpfile l "$work/list.json" --argjson i "$i" '.[$l[0][$i].id]' "$work/old.json" > "$work/r$i"
-    jqs -c '.runs[]' "$work/r$i" > "$work/e$i"
-    if [ ! -f "$work/k$WC.a.why" ]; then : > "$work/open$i"; continue; fi
-    jqs -c 'del(.open)' "$work/r$i" > "$work/r$i.part" && mv "$work/r$i.part" "$work/r$i"
+    jqs -c --slurpfile l "$work/list.json" --argjson i "$i" '.[$l[0][$i].id]' "$work/old.json" > "$work/r$i" || lost
+    jqs -c '.runs[]' "$work/r$i" > "$work/e$i" || lost
+    if [ ! -f "$work/k$WC.a.why" ]; then : > "$work/open$i" || lost; continue; fi
+    if ! jqs -c 'del(.open)' "$work/r$i" > "$work/r$i.part" || ! mv "$work/r$i.part" "$work/r$i"; then lost; fi
     stands "$i" a
     closed=1
   done
+  sound
   if [ "$green_n" -eq 0 ] && [ "$closed" = 0 ]; then
     c="$FIRST"
     say "no no-fault run was green, so no fault was planted. The first one $(plain < "$work/k$c.a.why" 2> /dev/null):"
@@ -1047,17 +1186,18 @@ if [ "${#todo[@]}" -gt 0 ]; then
   used=' '
   sum=0
   most=0
+  w=0
   reserve=0
-  : > "$work/pool"
+  : > "$work/pool" || lost
   taken=()
   for i in "${todo[@]}"; do
     load "$i"
     if [ ! -f "$work/k$WC.a.why" ] || [ -f "$work/r$i" ]; then continue; fi
-    w="$(cat "$work/k$WC.a.cost")"
+    line w "$work/k$WC.a.cost"
     if [ $((READY + 3 * w + BATCH / 50)) -gt "$BATCH" ]; then
       # An answer that is there stays: this one is not better.
       if [ "${#again[@]}" -gt 0 ]; then continue; fi
-      : > "$work/e$i"
+      : > "$work/e$i" || lost
       settle "$i" TOO-LONG "its whole command takes $w s, and it has to run three times in one call of $BATCH s. Give it a smaller whole command, or a harness of your own"
       continue
     fi
@@ -1075,7 +1215,7 @@ if [ "${#todo[@]}" -gt 0 ]; then
       ;;
     esac
     taken+=("$i")
-    printf '%s\n' "$i" >> "$work/pool"
+    printf '%s\n' "$i" >> "$work/pool" || lost
   done
   TASKS="${#taken[@]}"
   if [ "$N" -eq 1 ]; then TASKS=1; fi
@@ -1088,12 +1228,13 @@ if [ "${#todo[@]}" -gt 0 ]; then
   else
     for i in ${taken[@]+"${taken[@]}"}; do
       # shellcheck disable=SC2016 # a jq program: its $ names are its own
-      jqs -c --slurpfile l "$work/list.json" --argjson i "$i" '.[$l[0][$i].id].runs[]' "$work/old.json" > "$work/e$i"
+      jqs -c --slurpfile l "$work/list.json" --argjson i "$i" '.[$l[0][$i].id].runs[]' "$work/old.json" > "$work/e$i" || lost
       # shellcheck disable=SC2016 # a jq program: its $ names are its own
-      jqs -r --slurpfile l "$work/list.json" --argjson i "$i" '.[$l[0][$i].id] | (if .disagree then "DISAGREE" else .verdict end), .why' "$work/old.json" | tr -d '\r' > "$work/w$i"
-      printf 'again\n' >> "$work/w$i"
+      jqs -r --slurpfile l "$work/list.json" --argjson i "$i" '.[$l[0][$i].id] | (if .disagree then "DISAGREE" else .verdict end), .why' "$work/old.json" | tr -d '\r' > "$work/w$i" || lost
+      printf 'again\n' >> "$work/w$i" || lost
     done
   fi
+  sound
 
   # A catch by a focus that failed in another worker's no-fault run, which ended later: the
   # whole file has to say it too. Until it does, the catch is not proven, in this call and
@@ -1105,20 +1246,18 @@ if [ "${#todo[@]}" -gt 0 ]; then
     focus_answer
     if [ -z "$FOCUS" ] || green "$FOCUS"; then continue; fi
     # Settled, or waiting for a run alone: its last run says it.
-    rc=0
-    jqs -se 'last | .verdict == "CAUGHT" and .level == "focus"' "$work/e$i" > /dev/null 2>&1 || rc=$?
-    if [ "$rc" -eq 1 ]; then continue; fi
-    if [ "$rc" -ne 0 ]; then die "what a fault gave could not be read in $work"; fi
-    why="$(jqs -sr 'last | .why | gsub("\n"; " ")' "$work/e$i" | tr -d '\r')"
-    printf 'CAUGHT\n%s\nagain\n' "$why" > "$work/w$i"
+    ask why -sr 'last | if .verdict == "CAUGHT" and .level == "focus" then .why | gsub("\n"; " ") else "" end' "$work/e$i"
+    if [ -z "$why" ]; then continue; fi
+    printf 'CAUGHT\n%s\nagain\n' "$why" > "$work/w$i" || lost
     settle "$i" '?' "its focus failed with the fault, and in another run with no fault too"
   done
 
   # --- alone: what a neighbour could have caused, and what the reader asks for ---
   for i in ${taken[@]+"${taken[@]}"}; do
     if [ ! -f "$work/w$i" ]; then continue; fi
+    sound
     if [ "$(now)" -ge "$HARD" ]; then break; fi
-    { IFS= read -r first; IFS= read -r first_why; read -r kind; } < "$work/w$i"
+    { IFS= read -r first && IFS= read -r first_why && read -r kind; } < "$work/w$i" || lost
     case "$kind" in
       focus | whole)
         # The runner stopped this test at a time limit. It has to fail again.
@@ -1142,11 +1281,11 @@ if [ "${#todo[@]}" -gt 0 ]; then
   done
 
   # --- each whole file with no fault, last: a verdict stands on both ---
-  : > "$work/ran"
+  : > "$work/ran" || lost
   for i in ${taken[@]+"${taken[@]}"}; do
-    if [ -f "$work/r$i" ] && [ -s "$work/e$i" ]; then printf '%s\n' "$i" >> "$work/ran"; fi
+    if [ -f "$work/r$i" ] && [ -s "$work/e$i" ]; then printf '%s\n' "$i" >> "$work/ran" || lost; fi
   done
-  commands_of "$work/ran" > "$work/ends"
+  commands_of "$work/ran" > "$work/ends" || lost
   pool --control-end "$work/ends"
   while read -r i; do
     load "$i"
@@ -1154,7 +1293,7 @@ if [ "${#todo[@]}" -gt 0 ]; then
     if [ -f "$work/k$WC.z.why" ]; then stands "$i" z
     else
       if ! jqs '.open = true' "$work/r$i" > "$work/r$i.part" || ! mv "$work/r$i.part" "$work/r$i"; then lost; fi
-      : > "$work/open$i"
+      : > "$work/open$i" || lost
     fi
   done < "$work/ran"
 
@@ -1167,35 +1306,55 @@ fi
 
 # --- the record, and what is said ------------------------------------------
 
-if [ -e "$work/lost" ]; then die "what a run gave could not be written in ${TMPDIR:-/tmp}, so nothing of this call is recorded"; fi
-: > "$work/new"
+# All that the exit and the next command rest on is worked out first, and then the record
+# takes its place. So a call that fails leaves the old one as it was.
+sound
+: > "$work/new" || lost
 unfinished=()
+settled=0
 for i in ${todo[@]+"${todo[@]}"}; do
-  if [ -f "$work/r$i" ]; then cat "$work/r$i" >> "$work/new"; fi
+  if [ -f "$work/r$i" ]; then
+    cat "$work/r$i" >> "$work/new" || lost
+    settled=$((settled + 1))
+  fi
   if [ ! -f "$work/r$i" ] || [ -f "$work/open$i" ]; then unfinished+=("$i"); fi
 done
-jqs -s '.' "$work/new" > "$work/new.json"
-new="$(jqs length "$work/new.json" | tr -d '\r')"
+jqs -s '.' "$work/new" > "$work/new.json" || lost
+new=0 left=0 unproven=''
+ask new length "$work/new.json"
+if [ "$new" != "$settled" ]; then lost; fi
 # A call that finished nothing takes only the first fault next time.
 narrow=false
 if [ "$ran" = 1 ] && [ "$new" = 0 ] && [ "${#again[@]}" -eq 0 ]; then narrow=true; fi
-rm -rf -- "$RESULTS.part"
 # shellcheck disable=SC2016 # a jq program: its $ names are its own
-if ! jqs --slurpfile o "$work/old.json" --slurpfile n "$work/new.json" --arg key "$KEY" --argjson narrow "$narrow" \
+jqs --slurpfile o "$work/old.json" --slurpfile n "$work/new.json" --arg key "$KEY" --argjson narrow "$narrow" \
   '($o[0] + ($n[0] | map({key: .id, value: .}) | from_entries)) as $r
-   | {key: $key, narrow: $narrow, results: [.[] | $r[.id] | select(. != null)]}' "$work/list.json" > "$work/results.json" \
-  || ! cat "$work/results.json" > "$RESULTS.part" || ! mv "$RESULTS.part" "$RESULTS"; then
-  die "$RESULTS could not be written"
+   | {key: $key, narrow: $narrow, results: [.[] | $r[.id] | select(. != null)]}' "$work/list.json" > "$work/results.json" || lost
+# shellcheck disable=SC2016 # a jq program: its $ names are its own
+ask left --argjson total "$total" '$total - ([.results[] | select(.open | not)] | length)' "$work/results.json"
+# shellcheck disable=SC2016 # a jq program: its $ names are its own
+ask unproven --slurpfile n "$work/new.json" --argjson a "${#again[@]}" \
+  '(if $a > 0 then $n[0] else .results end) | any(.[]; .verdict | IN("CAUGHT", "SURVIVED") | not)' "$work/results.json"
+next="bash $(printf '%q %q %q' "$SELF" "$feature" "$list")"
+if [ "${#again[@]}" -gt 0 ]; then
+  for i in ${unfinished[@]+"${unfinished[@]}"}; do
+    # shellcheck disable=SC2016 # a jq program: its $ names are its own
+    ask id -r --argjson i "$i" '.[$i].id' "$work/list.json"
+    next="$next --again $id"
+  done
 fi
+sound
+rm -rf -- "$RESULTS.part"
+if ! cat "$work/results.json" > "$RESULTS.part" || ! mv "$RESULTS.part" "$RESULTS"; then die "$RESULTS could not be written"; fi
 
 # What to say of each: the ones of this call, or all when there was nothing to run.
-if [ "$ran" = 0 ]; then jqs .results "$RESULTS" > "$work/new.json"; fi
-# shellcheck disable=SC2016 # a jq program: its $ names are its own
-left="$(jqs --argjson total "$total" '$total - ([.results[] | select(.open | not)] | length)' "$RESULTS" | tr -d '\r')"
+if [ "$ran" = 0 ]; then jqs .results "$work/results.json" > "$work/new.json" || lost; fi
 # shellcheck disable=SC2016 # a jq program: its $ names are its own
 jqs -r '.[]
   | "V \(.verdict)\(if .open then " so far" else "" end) \(.id): \(.why | gsub("\n"; " "))" + (if .runs == [] then "" else " (" + ([.runs[] | "\(.level) \(.seconds) s" + (if .how == "alone" then " alone" else "" end)] | join(", ")) + ")" end),
-    (select(.verdict != "SURVIVED") | .runs | (map(select(.verdict == "CAUGHT")) | last) // last // empty | "L \(.log)", "N \(.by[0] // "")")' "$work/new.json" | tr -d '\r' > "$work/lines"
+    (select(.verdict != "SURVIVED") | .runs | (map(select(.verdict == "CAUGHT")) | last) // last // empty | "L \(.log)", "N \(.by[0] // "")")' "$work/new.json" | tr -d '\r' > "$work/lines" || lost
+spent=0
+if [ "$ran" = 1 ]; then spent="$(awk '{ s += $1 } END { print s + 0 }' "$work/spent")"; fi
 {
   [ "$ran" = 1 ] || printf 'nothing left to run: these are the results already recorded\n'
   while IFS= read -r l; do
@@ -1218,7 +1377,7 @@ jqs -r '.[]
   done < "$work/lines"
   # shellcheck disable=SC2016 # a jq program: its $ names are its own
   jqs -r --slurpfile l "$work/list.json" --argjson total "$total" --argjson n "$N" --argjson s "$(($(now) - START))" \
-    --argjson spent "$(cat "$work/spent" 2> /dev/null | awk '{ s += $1 } END { print s + 0 }')" '
+    --argjson spent "$spent" '
     (.results | map(select(.open | not))) as $r
     | def count($v): [$r[] | select(.verdict == $v)] | length;
     "\($total) faults: \(count("CAUGHT")) caught, \(count("SURVIVED")) survived, \(count("NOT-LANDED")) not landed, \(count("INCONCLUSIVE")) inconclusive, \(count("TOO-LONG")) too long, \($total - ($r | length)) left",
@@ -1227,17 +1386,16 @@ jqs -r '.[]
     ($r | map({key: .id, value: .verdict}) | from_entries) as $v
     | [$l[0][] | .id as $id | .edits[].file | {file: ., v: $v[$id]}] | group_by(.file)[]
     | select(any(.[]; .v == "SURVIVED") and all(.[]; .v != "CAUGHT"))
-    | "no fault in \(.[0].file) was caught. Make sure that the tests load it from the copy, and not from an installed package or the project"' "$RESULTS" | tr -d '\r'
+    | "no fault in \(.[0].file) was caught. Make sure that the tests load it from the copy, and not from an installed package or the project"' "$work/results.json" | tr -d '\r'
   printf 'results: %s\n' "$RESULTS"
 } | plain
 
-next="bash $(printf '%q %q %q' "$SELF" "$feature" "$list")"
+whole || die "the results are recorded in $RESULTS, but they could not all be shown"
+
 if [ "${#again[@]}" -gt 0 ]; then
   if [ "$left" -gt 0 ]; then printf '%s faults of this list have no result yet: run it without --again too\n' "$left"; fi
   if [ "${#unfinished[@]}" -gt 0 ]; then
     if [ "$new" = 0 ]; then die 'there was no time to run it again. Raise batchSeconds, or give it a smaller whole command'; fi
-    # shellcheck disable=SC2016 # a jq program: its $ names are its own
-    for i in "${unfinished[@]}"; do next="$next --again $(jqs -r --argjson i "$i" '.[$i].id' "$work/list.json" | tr -d '\r')"; done
     printf 'time ran out. Run this next:\n%s\n' "$next"
     exit 3
   fi
@@ -1245,6 +1403,5 @@ elif [ "$left" -gt 0 ]; then
   printf 'time ran out: %s faults are left. Run the same command again:\n%s\n' "$left" "$next"
   exit 3
 fi
-# shellcheck disable=SC2016 # a jq program: its $ names are its own
-if [ "$(jqs --slurpfile n "$work/new.json" --argjson a "${#again[@]}" '(if $a > 0 then $n[0] else .results end) | any(.[]; .verdict | IN("CAUGHT", "SURVIVED") | not)' "$RESULTS" | tr -d '\r')" = true ]; then exit 2; fi
+[ "$unproven" = false ] || exit 2
 exit 0

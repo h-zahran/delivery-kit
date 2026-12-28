@@ -111,4 +111,35 @@ refused() {
   [ ! -e "$RES" ] || { echo "a result was written"; return 1; }
 }
 
+# broken <program> <pattern of its arguments> [<how>] — it fails where the pattern matches,
+# and works elsewhere. <how>: `part`, after the first line of what it gives; `there`, only
+# where its last argument is a file that is there already. The program that was broken
+# before works again.
+broken() {
+  local real give='' only=':'
+  if [ -n "${BROKEN:-}" ]; then rm -f "$BATS_TEST_TMPDIR/bin/$BROKEN"; fi
+  rm -f "$BATS_TEST_TMPDIR/met"
+  hash -r
+  BROKEN="$1"
+  real="$(command -v "$1")"
+  # shellcheck disable=SC2016 # read by the program that is written here
+  case "${3:-}" in
+    part) give='o="$("$real" "$@")"; printf "%s\n" "${o%%$n*}"; ' ;;
+    there) only='[ -e "${!#}" ]' ;;
+  esac
+  cat > "$BATS_TEST_TMPDIR/bin/$1" <<SH
+#!/bin/bash
+real="$real"
+n='
+'
+case " \$* " in
+  $2) if $only; then : > "$BATS_TEST_TMPDIR/met"; ${give}exit 2; fi ;;
+esac
+exec "$real" "\$@"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/bin/$1"
+  hash -r
+}
+met() { [ -e "$BATS_TEST_TMPDIR/met" ] || { echo "$BROKEN was not asked for that"; return 1; }; }
+
 L11() { edit 'LIMIT=10' 'LIMIT=11'; }
