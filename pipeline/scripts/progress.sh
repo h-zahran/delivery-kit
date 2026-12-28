@@ -298,10 +298,12 @@ state_root_untracked() {
   command -v git >/dev/null 2>&1 || return 0
   hit="$(git --no-literal-pathspecs ls-files -s -- ":(literal,icase)$STATE_ROOT" 2>/dev/null | {
       # Nearly every repository tracks nothing there, and then there is nothing
-      # to judge: awk is started at the first line, and gets that line too.
+      # to judge. Where git names an entry, awk judges the first, then the rest,
+      # and always reads to the end: git must not be cut off.
       IFS= read -r line || [ -n "$line" ] || exit 0
-      { printf '%s\n' "$line"; cat; } | LC_ALL=C awk "$STATE_ROOT_AWK"
+      printf '%s\n' "$line" | LC_ALL=C awk "$STATE_ROOT_AWK" && LC_ALL=C awk "$STATE_ROOT_AWK"
     })" || rc=$?
+  hit="${hit%%$'\n'*}"  # one entry is named, as each awk names one
   if [ "$rc" -ne 0 ]; then
     [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || return 0
     die "the index could not be read: git ls-files failed, so it cannot be told whether $STATE_ROOT is tracked; run git ls-files to see why"
@@ -1032,9 +1034,9 @@ LOCK_OURS_JQ='(length == 1 and (.[0] | type == "object" and .feature == $f and (
 # where jq fails, both ask for themselves as before, so each refusal has its old
 # words and its old place. A yes is used once, so a later look is a new one.
 # LOOK_ONCE: the commands that validate before they start any other program. One
-# that reads a value, a commit or git first is not on the list: its state file
-# could change in that time.
-LOOK_ONCE=" phase-start phase-done evidence i-measure question snapshot spec-commit piece-commit late-commit remainder-commit show-message record-branch drop-stale guide commit-list review-mode ask-later answer pending pending-check metrics get board where piece-next "
+# that reads a value, a reason, a commit or git first is not on the list: its
+# state file could change in that time.
+LOOK_ONCE=" phase-start phase-done i-measure question snapshot spec-commit piece-commit late-commit remainder-commit show-message record-branch drop-stale guide commit-list review-mode ask-later answer pending pending-check metrics get board where piece-next "
 LOCK_YES='' STATE_YES=''
 # The words are this program's own, so no text of either file can be one.
 # shellcheck disable=SC2016 # a jq program: its $ names are jq's
@@ -1420,24 +1422,28 @@ CARD_JQ='
 card_write() {
   local card="$STATE_ROOT/cards/pipeline.json" sf="$STATE_ROOT/runs/$1/progress.json" lf="$STATE_ROOT/lock" who
   local -a lock=(--argjson lock null)
+  local at
   [ -f "$sf" ] || exit 0
   git --no-literal-pathspecs check-ignore -q -- "${card%/*}/" || exit 0
   if [ -L "$card" ] || { [ -e "$card" ] && [ ! -f "$card" ]; }; then exit 0; fi
   [ -d "${card%/*}" ] || mkdir -p "${card%/*}" || exit 0
   PROGRESS_LOCK_TRIES=10 state_lock "$card"
+  at="$(now)" || true
+  CARD_TMP="$(mktemp "$card.XXXXXX")" || exit 0
   if [ -e "$lf" ] || [ -L "$lf" ]; then
+    # Is it this run's, and whose session? The program that builds the card
+    # judges that too, as this runs at every step: one jq in place of two. So no
+    # other program stands between this look at the lock and that jq.
     # Anything but a file is not read: a pipe would hold this command.
     [ -f "$lf" ] || exit 0
-    # Is it this run's, and whose session? The program that builds the card
-    # judges that too, as this runs at every step: one jq in place of two.
     lock=(--slurpfile lock "$lf")
   elif [ -f "$card" ]; then
     who="$(jqs '.feature | strings' "$card")" || who=''
     if [ "$who" != "$1" ] && feature_ok "$who" && [ "$(lock_holder_run "$who")" = live ]; then exit 0; fi
   fi
-  CARD_TMP="$(mktemp "$card.XXXXXX")" || exit 0
+  [ -f "$sf" ] || exit 0
   jq ${JQB:+"$JQB"} -s --arg feature "$1" --arg phases "$PHASES" --arg labels "$PHASE_LABELS" \
-    "${lock[@]}" --arg session "$CARD_SESSION" --arg at "$(now)" \
+    "${lock[@]}" --arg session "$CARD_SESSION" --arg at "$at" \
     "$GATE_JQ def pending_state: $PENDING_OK_JQ; $CARD_JQ" "$sf" > "$CARD_TMP" || exit 0
   [ -s "$CARD_TMP" ] || exit 0
   mv -f "$CARD_TMP" "$card" || exit 0

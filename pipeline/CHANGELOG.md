@@ -6,12 +6,13 @@ All notable changes to the `pipeline` plugin.
 
 ### Changed
 
-- **Each step of a run starts fewer programs.** A command asked `jq` several
-  small questions, one program each: whose lock it is, whether the state file is
-  valid, whether the run was abandoned. Questions that stand side by side are one
-  program now. A whole run of 178 commands starts about 3,040 programs where it
-  started 3,630. On Windows, where a program costs the most to start, that is
-  felt at every step. Every check, refusal and message is the same.
+- **A run starts fewer programs.** Most commands asked `jq` several small
+  questions, one program each: whose lock it is, whether the state file is valid,
+  whether the run was abandoned. Questions that stand side by side are one
+  program now. The run that was measured, 178 commands, starts about 3,040
+  programs where it started 3,630. On Windows, where a program costs the most to
+  start, that is felt at most steps. Every check, refusal and message is the
+  same.
 
 ### Fixed
 

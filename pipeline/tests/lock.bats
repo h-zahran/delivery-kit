@@ -162,22 +162,51 @@ starts() {
 
 # The lists are exact, so a program that comes back is seen, and so is a check
 # that is gone. In both: jq asks how the run stands, git whether the state folder
-# is tracked, jq whose lock it is and whether the state file is valid.
+# is tracked, jq whose lock it is and whether the state file is valid. A jq that
+# refuses -b, as 1.6 does off Windows, is asked twice before that is known, and
+# then answers without it: two programs more, and the same work.
 @test "a step of the run starts each program once for each thing it asks or writes" {
-  local write card
+  local card='git mkdir date mktemp jq mv rm rmdir ' more='' way
   passes one lock-take "$F" one
   passes one phase-start "$F" B
-  card='git mkdir mktemp date jq mv rm rmdir '
-  # The new state is made, and takes the old one's place, inside the guard.
-  starts one phase-done "$F" B
-  [ "$STARTED" = "jq git jq mkdir mktemp date jq mv rm rmdir $card" ] || { echo "phase-done: $STARTED"; false; }
-  # state-set reads its value before it asks for the state file, and looks at
-  # what gates holds now, twice, and at the file that it made.
-  starts one state-set "$F" gates '{}'
-  [ "$STARTED" = "jq git jq jq jq mkdir jq jq mktemp jq jq mv rm rmdir $card" ] || { echo "state-set: $STARTED"; false; }
-  # Nothing is written, so there is no guard and no card.
-  starts one get "$F" current_phase
-  [ "$STARTED" = 'jq jq ' ] || { echo "get: $STARTED"; false; }
+  jq -b -n 1 > /dev/null 2>&1 || more='jq jq '
+  for way in "the jq here:$more" 'a jq that refuses -b:jq jq '; do
+    more="${way#*:}"
+    # The new state is made, and takes the old one's place, inside the guard.
+    starts one phase-done "$F" B
+    [ "$STARTED" = "${more}jq git jq mkdir mktemp date jq mv rm rmdir $card" ] || { echo "${way%%:*}, phase-done: $STARTED"; false; }
+    # state-set reads its value before it asks for the state file, and looks at
+    # what gates holds now, twice, and at the file that it made.
+    starts one state-set "$F" gates '{}'
+    [ "$STARTED" = "${more}jq git jq jq jq mkdir jq jq mktemp jq jq mv rm rmdir $card" ] || { echo "${way%%:*}, state-set: $STARTED"; false; }
+    # Nothing is written, so there is no guard and no card.
+    starts one get "$F" current_phase
+    [ "$STARTED" = "${more}jq jq " ] || { echo "${way%%:*}, get: $STARTED"; false; }
+    printf '#!/bin/sh\necho jq >> "$STARTS"\nfor a in "$@"; do [ "$a" != -b ] || exit 2; done\nexec "%s" "$@"\n' "$(command -v jq)" > shims/jq
+  done
+}
+
+# A lock file holds one lock. Two of them, or a list that holds one, say nothing
+# about whose the run is, even where each one is this session's.
+@test "a lock file that is not one lock lets no session write, and changes no card" {
+  local shape card=.delivery-kit/cards/pipeline.json
+  passes one lock-take "$F" one
+  passes one phase-start "$F" B
+  cp "$LOCK" mine; cp "$card" card; cp "$SF" state
+  for shape in two list text empty; do
+    case "$shape" in
+      two) cat mine mine > "$LOCK" ;;
+      list) jq -s . mine > "$LOCK" ;;
+      text) echo mine > "$LOCK" ;;
+      empty) : > "$LOCK" ;;
+    esac
+    writes_nothing 'lock' one phase-start "$F" C || { echo "with $shape"; false; }
+    # abandon ends a run whoever holds the lock: it writes, and the card stays.
+    passes one abandon "$F"
+    [ "$(jq -r '.abandoned.phase' "$SF")" = B ]
+    cmp "$card" card || { echo "$shape: the card was changed"; false; }
+    cp mine "$LOCK"; cp state "$SF"
+  done
 }
 
 # meddle <program> <word> <file> — in shims/, a <program> that works as always,
@@ -228,7 +257,7 @@ SH
   meddle git rev-parse state.sh
   PATH="$PWD/shims:$PATH" as one snapshot "$F" piece
   [ -e met ]
-  [ "$status" -eq 1 ] && [[ "$stderr" == *'missing required key'* ]] || { echo "exit $status: $stderr"; false; }
+  [ "$status" -eq 1 ] && [[ "$stderr" == *"$SF is missing required key 'gates'"* ]] || { echo "exit $status: $stderr"; false; }
 }
 
 # state-set reads its value first, and a large file takes its time.
@@ -239,7 +268,36 @@ SH
   meddle jq -c state.sh
   PATH="$PWD/shims:$PATH" as one state-set "$F" last_task --json-file value.json
   [ -e met ]
-  [ "$status" -eq 1 ] && [[ "$stderr" == *'missing required key'* ]] || { echo "exit $status: $stderr"; false; }
+  [ "$status" -eq 1 ] && [ "$stderr" = "progress.sh: $SF is missing required key 'gates'" ] || { echo "exit $status: $stderr"; false; }
+}
+
+# So does evidence: a reason that is not plain ASCII is read by jq, twice.
+@test "evidence judges the state file after it has read its reason" {
+  passes one lock-take "$F" one
+  printf 'jq "del(.gates)" %s > new.json && mv new.json %s\n' "$SF" "$SF" > state.sh
+  meddle jq -jn state.sh
+  PATH="$PWD/shims:$PATH" as one evidence "$F" analyzer failed 'فشل التحليل'
+  [ -e met ]
+  [ "$status" -eq 1 ] && [ "$stderr" = "progress.sh: $SF is missing required key 'gates'" ] || { echo "exit $status: $stderr"; false; }
+}
+
+# The card's jq opens the lock itself, so the lock is looked at right before: a
+# pipe that took its place would hold the command, and the card's guard, for ever.
+@test "a lock that becomes a pipe while the card is made does not hold the command" {
+  local pid tries=0
+  passes one lock-take "$F" one
+  mkfifo pipe 2> /dev/null || mkdir pipe
+  printf 'rm %s && mv pipe %s\n' "$LOCK" "$LOCK" > pipe.sh
+  meddle mktemp .delivery-kit/cards/pipeline.json.XXXXXX pipe.sh
+  PATH="$PWD/shims:$PATH" CLAUDE_CODE_SESSION_ID=one bash "$PROG" phase-start "$F" B > /dev/null 2>&1 3>&- &
+  pid=$!
+  while kill -0 "$pid" 2> /dev/null && [ "$tries" -lt 200 ]; do sleep 0.1; tries=$((tries + 1)); done
+  if [ "$tries" -ge 200 ]; then : > "$LOCK" & wait "$pid" || true; echo "the command waited at the pipe"; false; fi
+  wait "$pid"
+  [ -e met ] && [ ! -f "$LOCK" ]
+  [ "$(jq -r .current_phase "$SF")" = B ]
+  [ ! -e .delivery-kit/cards/pipeline.json.lock ]
+  [ "$(find .delivery-kit/cards -name 'pipeline.json.*' | grep -c .)" -eq 0 ]
 }
 
 # A jq that fails says nothing, whatever it printed first: each check then asks
@@ -258,25 +316,46 @@ SH
 }
 
 # look_once's list is a promise about the commands on it: the first thing that
-# each starts is the check of the state file. A command that starts something
-# before it, or that never asks, does not belong there.
-@test "each command that is looked at once validates before it starts another program" {
-  local c n=0 before scripts="$ROOT/pipeline/scripts"
+# each starts is the check of the state file. So each is run, with a copy of the
+# script that says when it comes to that check, and stops there. Words that a
+# person writes are Arabic here: to read those, a command starts jq.
+@test "each command that is looked at once asks for the state before it starts another program" {
+  local c n=0 real
+  passes one lock-take "$F" one
+  starts one get "$F" feature
+  real="$(command -v jq)"
+  printf '#!/bin/sh\ncase " $* " in *" lock "*) echo look ;; *) echo jq ;; esac >> "$STARTS"\nexec "%s" "$@"\n' "$real" > shims/jq
+  cp -R "$ROOT/pipeline/scripts" copy
+  awk '{ print } $0 == "valid_state() {" { print "  echo asked >> \"$STARTS\"; exit 0"; n++ } END { exit n != 1 }' "$PROG" > copy/progress.sh
+  PROG="$PWD/copy/progress.sh"
   for c in $(listed LOOK_ONCE); do
     n=$((n + 1))
-    before="$(awk -v f="cmd_$(printf '%s' "$c" | tr - _)() {" '
-      $0 == f { on = 1; next } !on { next }
-      /^  valid_state "\$feature"$/ { print "asked"; exit } /^}/ { exit }
-      /^ *#/ { next } { print }' "$scripts/progress.sh" "$scripts/people.sh")"
-    [ "${before##*$'\n'}" = asked ] || { echo "$c never asks valid_state"; false; }
-    # Arithmetic is no program, and a late phase's kind comes from a case statement.
-    before="$(printf '%s\n' "$before" | sed 's/\$((//g; s/\$(kind_of_phase "\$phase")//')"
-    case "$before" in *'$('*|*'`'*) echo "$c starts something first: $before"; false ;; esac
-    ! printf '%s\n' "$before" | grep -E '(^|[;|&({] *)(jq|jqs|git|awk|date|now|cat|mkdir|need_git_top|state_lock) ' || { echo "$c starts a program first"; false; }
+    case "$c" in
+      phase-start) set -- B --حتى ;;
+      phase-done) set -- B ;;
+      i-measure) set -- skip simplify small ;;
+      question) set -- shown commit ;;
+      snapshot) set -- مرحلة ;;
+      piece-commit) set -- رسالة.txt ;;
+      late-commit) set -- J رسالة.txt --record ;;
+      remainder-commit) set -- رسالة.txt --kind other ;;
+      show-message) set -- رسالة.txt --record ;;
+      record-branch|drop-stale|commit-list) set -- فرع ;;
+      guide) set -- فرع --parts ;;
+      review-mode) set -- commits ;;
+      ask-later) set -- B سؤال.txt ;;
+      answer) set -- P1 جواب.txt ;;
+      get) set -- .مفتاح ;;
+      where) set -- --auto ;;
+      spec-commit|pending|pending-check|metrics|board|piece-next) set -- ;;
+      *) echo "$c is new on the list: say here how it is called"; false ;;
+    esac
+    starts one "$c" "$F" "$@"
+    [[ " $STARTED" == *' look asked ' ]] || { echo "$c starts something else first, or never asks: $STARTED"; false; }
   done
-  [ "$n" -ge 20 ] || { echo "only $n commands were read"; false; }
-  # And nothing else trusts an answer that it was not given.
-  [ "$(cat "$scripts"/*.sh | grep -c '^  valid_state "\$feature"$')" -eq "$n" ]
+  [ "$n" -ge 20 ] || { echo "only $n commands were run"; false; }
+  # And no command that is not on the list trusts the answer.
+  [ "$(cat "$ROOT"/pipeline/scripts/*.sh | grep -c '^ *valid_state ')" -eq "$n" ]
 }
 
 @test "phase-done DONE closes a finished run while another run holds the lock" {

@@ -2331,3 +2331,46 @@ board_vs_lock_take() {
   run --separate-stderr bash "$PROG" state-set 002-demo gates C '"x"'
   [ "$status" -eq 0 ] || { echo "$stderr"; false; }
 }
+
+# git names the entries, awk judges them, and no other program stands between:
+# the first entry is judged, the last is, and none gets by where a program is
+# broken. git names one bad entry in the refusal, the first.
+@test "a tracked link is found at each place in git's list, whatever else is broken" {
+  local real t at want
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  git init -q .
+  bash "$PROG" init 001-demo b main web > /dev/null
+  real="$(command -v git)"
+  mkdir -p bin
+  # The list is planted, so that an entry stands where the test says.
+  printf '#!/usr/bin/env bash\ncase " $* " in *" ls-files -s "*) cat_list() { while IFS= read -r l; do printf "%%s\\n" "$l"; done; }; cat_list < "%s"; exit "$(< "%s")" ;; esac\nexec "%s" "$@"\n' "$PWD/list" "$PWD/rc" "$real" > bin/git
+  # A cat, head, sed and tr that say nothing and are content.
+  for t in cat head sed tr; do printf '#!/bin/sh\nexit 0\n' > "bin/$t"; done
+  chmod +x bin/*
+  ok='100644 0000000000000000000000000000000000000000 0\t.delivery-kit/a\n'
+  for at in first last both; do
+    case "$at" in
+      first) printf "120000 0 0\\t.delivery-kit/x\\n$ok$ok" > list; want=x ;;
+      last) printf "$ok${ok}160000 0 0\\t.delivery-kit/y\\n" > list; want=y ;;
+      both) printf "${ok}120000 0 0\\t.delivery-kit/x\\n${ok}120000 0 0\\t.delivery-kit/y\\n" > list; want=x ;;
+    esac
+    echo 0 > rc
+    PATH="$PWD/bin:$PATH" run --separate-stderr bash "$PROG" phase-start 001-demo B
+    [ "$status" -eq 1 ] && [[ "$stderr" == *"'.delivery-kit/$want' is tracked in git"* ]] || { echo "$at: exit $status: $stderr"; false; }
+  done
+  # git that fails is never taken for a list, with entries or without one.
+  for at in "$ok" ''; do
+    printf "$at" > list; echo 1 > rc
+    PATH="$PWD/bin:$PATH" run --separate-stderr bash "$PROG" phase-start 001-demo B
+    [ "$status" -eq 1 ] && [[ "$stderr" == *'the index could not be read'* ]] || { echo "git failed: exit $status: $stderr"; false; }
+  done
+  # And an awk that fails judges nothing.
+  printf "$ok" > list; echo 0 > rc
+  printf '#!/bin/sh\nexit 2\n' > bin/awk; chmod +x bin/awk
+  PATH="$PWD/bin:$PATH" run --separate-stderr bash "$PROG" phase-start 001-demo B
+  [ "$status" -eq 1 ] && [[ "$stderr" == *'the index could not be read'* ]] || { echo "awk failed: exit $status: $stderr"; false; }
+  # Harmless entries alone: the command goes on.
+  rm bin/awk
+  PATH="$PWD/bin:$PATH" run --separate-stderr bash "$PROG" phase-start 001-demo B
+  [ "$status" -eq 0 ] || { echo "harmless: exit $status: $stderr"; false; }
+}
