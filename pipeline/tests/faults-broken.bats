@@ -124,6 +124,11 @@ kept() {
   ends 1
   [[ "$(cat "$ERR")" == *"faults-tests.results.json could not be read"* ]]
   [ "$(cat "$RES")" = '[' ]
+  # Two of them are none that can be read, too.
+  cat "$BATS_TEST_TMPDIR/before" "$BATS_TEST_TMPDIR/before" > "$RES"
+  fr
+  ends 1
+  [[ "$(cat "$ERR")" == *"faults-tests.results.json could not be read"* ]]
 }
 
 @test "a copy that could not be made beside another is made when that one is gone" {
@@ -220,6 +225,15 @@ exit 2
 SH
   chmod +x "$BATS_TEST_TMPDIR/bin/tar"
   refused 'the copy is not whole'
+  # The runner runs this one only when it may, and says nothing else.
+  printf '. ./src/lib.sh\n[ "$LIMIT" = 10 ] || { echo "not ok 2 edge"; exit 1; }\necho "ok 2 edge"\n' > edge.sh
+  chmod +x edge.sh
+  printf 'echo "ok 1 low"\n[ ! -x edge.sh ] || bash edge.sh\n' > some.sh
+  list "$(only A "$(L11)" '' some.sh | jq -c 'del(.test)')"
+  printf '#!/bin/bash\n"%s" "$@" || exit\ncase " $* " in *" -xf "*) chmod -x "${!#}/edge.sh"; exit 2 ;; esac\n' "$real" > "$BATS_TEST_TMPDIR/bin/tar"
+  # On Windows no such file may run, so there is nothing to lose.
+  [ ! -x edge.sh ] || refused 'the copy is not whole'
+  list "$(fault A "$(L11)")"
   # A tar that only warns, such as of an owner that it could not set, is no reason to stop.
   printf '#!/bin/sh\n"%s" "$@"\nexit 2\n' "$real" > "$BATS_TEST_TMPDIR/bin/tar"
   fr
@@ -264,24 +278,51 @@ SH
   list "$(fault A "$(L11)")"
   fr
   ends 0
-  log="$(jq -r '.results[0].log // .results[0].runs[0].log' "$RES")"
+  log="$(jq -r '.results[0].runs[0].log' "$RES")"
   echo 'the old one' > "$log"
   # A finished list with a setup starts again, and this time the setup fails.
   : > .delivery-kit/stop
   fr
   ends 1
   [ "$(cat "$log")" = 'the old one' ]
-  # One that was killed in the middle could not put them back: the next one does.
-  mv "$RD/faults-tests.logs" "$RD/faults-tests.logs.old"
-  mkdir "$RD/faults-tests.logs"
-  fr
-  ends 1
-  [ "$(cat "$log")" = 'the old one' ]
+  # What a call that was killed left is no log of the new results.
   rm .delivery-kit/stop
+  mkdir -p "$RD/faults-tests.logs/2"
+  : > "$RD/faults-tests.logs/2/left"
   fr
   ends 0
-  [ "$(cat "$log")" != 'the old one' ]
-  [ ! -e "$RD/faults-tests.logs.old" ]
+  [ ! -e "$log" ]
+  log="$(jq -r '.results[0].runs[0].log' "$RES")"
+  [ -s "$log" ]
+  [ "$(find "$RD/faults-tests.logs" -type f)" = "$log" ]
+  # Killed after the record had its place: the next call keeps the logs that it names.
+  mkdir "$RD/faults-tests.logs/1"
+  echo 'the new one' > "$log"
+  fr --again A
+  ends 0
+  [ "$(cat "$log")" = 'the new one' ]
+  [ ! -e "$RD/faults-tests.logs/1" ]
+}
+
+@test "logs of results that an older version recorded stay until new ones are recorded" {
+  list "$(fault A "$(L11)")"
+  fr
+  ends 0
+  log="$(jq -r '.results[0].runs[0].log' "$RES")"
+  old="$RD/faults-tests.logs/${log##*/}"
+  mv "$log" "$old"
+  jq --arg l "$old" 'del(.logs) | .results[0].runs[0].log = $l' "$RES" > "$BATS_TEST_TMPDIR/before"
+  cp "$BATS_TEST_TMPDIR/before" "$RES"
+  fr --again A
+  ends 0
+  [ -s "$old" ]
+  [ -s "$(jq -r '.results[0].runs[1].log' "$RES")" ]
+  # A changed list starts again.
+  list "$(fault B "$(L11)")"
+  fr
+  ends 0
+  [ ! -e "$old" ]
+  [ -s "$(jq -r '.results[0].runs[0].log' "$RES")" ]
 }
 
 @test "a log that could not be kept is not left out without a word" {
