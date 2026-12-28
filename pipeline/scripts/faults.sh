@@ -1089,13 +1089,14 @@ bad_link() {
 # file of that name. A folder that may not be entered, such as one that a database in a
 # container made, is passed over: a search fails at it with nothing wrong, and no test gets
 # through it. That second search starts a program for each folder, so it comes only then.
+# Where that program fails the folder is not passed over.
 look() {
   local to="$1" what
   shift
   what=(-type l)
   if [ "$to" = hard ]; then what=(-type f -links +1); fi
   if command find "$@" "${what[@]}" -print0 > "$work/$to"; then return 0; fi
-  command find "$@" -type d ! -exec test -x {} \; -prune -o "${what[@]}" -print0 > "$work/$to" 2> /dev/null || lost
+  command find "$@" -type d -exec sh -c '[ ! -x "$1" ]' _ {} \; -prune -o "${what[@]}" -print0 > "$work/$to" 2> /dev/null || lost
 }
 # each <program> <file of paths> — what it says of each. Some take one path at a time.
 each() {
