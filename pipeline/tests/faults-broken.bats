@@ -204,6 +204,18 @@ kept() {
   fi
 }
 
+# closes <mode> <-r|-x> — whether that mode takes that right from a folder here. The folder is
+# opened again: the rm of macOS cannot take away a closed one, and bats then ends with 1.
+closes() {
+  local d="$BATS_TEST_TMPDIR/closes" rc=0
+  mkdir "$d"
+  chmod "$1" "$d"
+  if [ "$2" "$d" ]; then rc=1; fi
+  chmod 755 "$d"
+  rmdir "$d"
+  return "$rc"
+}
+
 @test "a folder that nobody may look into does not stop the call" {
   # Such as one that a database in a container made in FAULT_SHARED. A search fails at it.
   printf '{"runner":"tap","setup":["bash","-c","mkdir \\"$FAULT_SHARED/shut\\"; echo > \\"$FAULT_SHARED/shut/f\\"; chmod 000 \\"$FAULT_SHARED/shut\\""]}\n' > "$RD/fault-setup.json"
@@ -226,7 +238,7 @@ kept() {
   refused 'leads back into the project'
   broken test '*'
   refused 'leads back into the project'
-  if mkdir "$BATS_TEST_TMPDIR/shut" && chmod 000 "$BATS_TEST_TMPDIR/shut" && [ ! -x "$BATS_TEST_TMPDIR/shut" ]; then
+  if closes 000 -x; then
     broken sh '*'
     refused "$NOT_WHOLE"
     met
@@ -235,9 +247,8 @@ kept() {
   cp "$BATS_TEST_TMPDIR/shut.json" "$RD/fault-setup.json"
   # One that gives no list and lets a known name through can hide a link into the project.
   sed -i.x 's/chmod 000/chmod 111/' "$RD/fault-setup.json"
-  mkdir "$BATS_TEST_TMPDIR/no" && chmod 111 "$BATS_TEST_TMPDIR/no"
   # On Windows each folder gives its list.
-  if [ ! -r "$BATS_TEST_TMPDIR/no" ]; then refused "$NOT_WHOLE"; fi
+  if closes 111 -r; then refused "$NOT_WHOLE"; fi
 }
 
 @test "what fails in the middle of a look at a test that still runs stops nothing" {
