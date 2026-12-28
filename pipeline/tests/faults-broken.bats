@@ -342,7 +342,7 @@ SH
   ends 1
   [ -s "$(jq -r '.results[0].runs[0].log' "$RES")" ]
   # A bash that does not list files cannot see which numbers are used.
-  rm "$BATS_TEST_TMPDIR/bin/mv"
+  rm -r "$BATS_TEST_TMPDIR/bin/mv" "$RES" "$RD/faults-tests.logs"
   fr
   ends 0
   FS=0
