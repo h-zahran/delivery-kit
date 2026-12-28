@@ -468,6 +468,98 @@ probe() {
 # shellcheck disable=SC2034,SC2016 # read by the suites that load this file; a program
 INT_PROBE='r=ignored; trap "r=caught" INT; kill -INT $$; sleep 0.1; printf "%s\n" "$r"'
 
+# A START PROJECT, BUILT ONCE FOR EACH FILE. Many suites begin nearly every test
+# with the same project: a repository, a run in it, sometimes a pull request.
+# Built anew each time that was up to 205 programs, and on Windows a program
+# costs about 33 ms to start. So the suite's own builder, with the same real
+# commands, runs once, and each test takes a copy.
+#
+# start_ready <builder> — the last command of a suite's setup, on a line of its
+# own. The first test of the file builds the project there, before its body has
+# changed a variable or a clock, and under the time limit that bats gives a test.
+# A builder that fails leaves nothing kept, so every test of the file is red, as
+# when each built its own. In a condition (after &&, before ||) bash would go on
+# after a command of the builder that failed: tests/layout.bats looks for that.
+#
+# Nothing kept may name the folder it was built in: a copy that did would read or
+# write the project of all the others. The name of this bats run is what is looked
+# for, because git on Windows writes the same folder in another form.
+start_ready() {
+  local d="$BATS_FILE_TMPDIR/start.$BATS_SUITE_TEST_NUMBER" p rc
+  [ ! -f "$BATS_FILE_TMPDIR/start" ] || return 0
+  mkdir -p "$d/work"
+  # shellcheck disable=SC2030 # the builder's own; a suite's WORK stays as it is
+  ( cd "$d/work" || exit; WORK="$d/work"; "$1" )
+  # The samples that git puts beside its hooks are 14 files that nothing runs.
+  rm -f "${d:?}"/work/.git/hooks/*.sample "${d:?}"/*.git/hooks/*.sample
+  for p in "$d"/*; do
+    rc=0; grep -rlF -- "${BATS_RUN_TMPDIR##*/}" "$p" || rc=$?
+    [ "$rc" -eq 1 ] || { echo "the start project names the folder it was built in, or could not be read (grep: $rc)"; return 1; }
+  done
+  printf '%s\n' "$d" > "$d.path"
+  mv "$d.path" "$BATS_FILE_TMPDIR/start"
+}
+
+# start_copy [<folder>...] — the project in the working folder, and each named
+# folder beside it. git keeps the inode and the times of every file it knows, so
+# after a copy it is told to look again: without that a clean tree reads as
+# changed to `git diff-files`.
+start_copy() {
+  local from d
+  read -r from < "$BATS_FILE_TMPDIR/start"
+  cp -R "$from/work/." .
+  for d in "$@"; do cp -R "$from/$d" "../$d"; done
+  [ ! -d .git ] || git update-index -q --refresh
+}
+
+# start_same <copier> <builder> — a test: a copy and a fresh build are the same
+# project. Two builds never share a time, a length of time or a commit id, so each
+# becomes a word; the word of a commit is its tree and its subject. Ids of trees
+# and files stay, and so does every path.
+start_same() {
+  local way of
+  for way in copy fresh; do
+    if [ "$way" = copy ]; then of="$1"; else of="$2"; fi
+    mkdir -p "$BATS_TEST_TMPDIR/$way/work"
+    # shellcheck disable=SC2030
+    ( cd "$BATS_TEST_TMPDIR/$way/work" || exit; WORK="$PWD"; "$of"; start_seen > ../../"$way.raw"
+      if [ -d .git ]; then git log --all --format='s/%H/COMMIT-%T-%f/g'; fi > ../../"$way.sed" )
+    sed -E -f "$BATS_TEST_TMPDIR/$way.sed" "$BATS_TEST_TMPDIR/$way.raw" \
+      | sed -E -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z/TIME/g' -e 's/(Seconds": )[0-9]+/\1SOME/g' > "$BATS_TEST_TMPDIR/$way.seen"
+  done
+  [ -s "$BATS_TEST_TMPDIR/copy.seen" ] || { echo "nothing was seen of the project"; return 1; }
+  diff -a "$BATS_TEST_TMPDIR/fresh.seen" "$BATS_TEST_TMPDIR/copy.seen"
+}
+
+# start_seen — all that can be seen of the project here and of each bare
+# repository beside it. diff-files comes first: status looks at each file again,
+# and would hide that the index is out of date.
+start_seen() {
+  local d f
+  set -- .
+  for d in ../*.git; do [ ! -d "$d" ] || set -- "$@" "$d"; done
+  for d in "$@"; do
+    printf '== %s\n' "$d"
+    if [ "$d" = . ]; then
+      [ -d .git ] || continue
+      git diff-files --raw
+      git ls-files -s
+      git status --porcelain=v1 --ignored --untracked-files=all
+    fi
+    git -C "$d" symbolic-ref HEAD
+    git -C "$d" for-each-ref --format='%(refname) %(objectname)'
+    git -C "$d" log --all --format='%H %P %an %ae %s'
+    git -C "$d" config --local --list
+  done
+  find "$@" \( -path '*/objects' -o -name '*.sample' \) -prune -o -print | LC_ALL=C sort
+  echo '== may be run'
+  find "$@" \( -path '*/objects' -o -name '*.sample' \) -prune -o -type f -perm -100 -print | LC_ALL=C sort
+  find . -path ./.git -prune -o -type f -print | LC_ALL=C sort | while IFS= read -r f; do
+    printf -- '== %s\n' "$f"
+    cat "$f"
+  done
+}
+
 # ci_matrix [workflow] — the CI test job's shards, read from ci.yml, one line
 # each: `S <name>` for each entry of the one `suite: [...]` line, in its
 # order, then `P <name> <path>...` for each `include:` entry that gives a

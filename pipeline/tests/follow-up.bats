@@ -13,13 +13,17 @@ bats_require_minimum_version 1.5.0
 load ../../tests/helper
 load follow-up-helper
 
-setup() { follow_up_setup; }
+setup() { follow_up_setup; start_ready ended_fresh; }
 
 # --- the start -----------------------------------------------------------------------
 
+@test "the project that each test copies is the one a fresh build gives" {
+  start_same ended ended_fresh
+}
+
 @test "a follow-up opens a record of its own and holds the lock as a live run does" {
   local head
-  ended
+  ended_fresh
   head="$(git rev-parse HEAD)"
   cp "$SF" "$BATS_TEST_TMPDIR/run.json"
   run bash "$PROG" follow-up-start "$F" me
