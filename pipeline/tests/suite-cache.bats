@@ -35,6 +35,7 @@ setup() {
   TAP=".delivery-kit/runs/$F/suite.tap"
   OUT="$BATS_TEST_TMPDIR/out.txt"
   ERR="$BATS_TEST_TMPDIR/err.txt"
+  start_ready repo_fresh
 }
 
 # repo — a committed tree (README.md, src/keep.sh, a .gitignore that ignores
@@ -42,13 +43,17 @@ setup() {
 # and the key must leave it out by itself), and a state file for $F whose
 # config.testCommand is "run-the-suite".
 repo() {
+  start_copy
+  git config core.hooksPath "$BATS_TEST_TMPDIR/hooks"
+}
+
+repo_fresh() {
   git init -q .
   git symbolic-ref HEAD refs/heads/main
   git config user.name test
   git config user.email test@example.invalid
   git config commit.gpgsign false
   git config core.autocrlf false
-  git config core.hooksPath "$BATS_TEST_TMPDIR/hooks"
   mkdir -p src
   printf 'base\n' > README.md
   printf 'keep\n' > src/keep.sh
@@ -117,6 +122,10 @@ reuse() {
   local sf=".delivery-kit/runs/${2:-$F}/progress.json"
   jq --arg m "$1" '.config.suiteReuse = $m' "$sf" > "$BATS_TEST_TMPDIR/t.json"
   mv "$BATS_TEST_TMPDIR/t.json" "$sf"
+}
+
+@test "the project that each test copies is the one a fresh build gives" {
+  start_same start_copy repo_fresh
 }
 
 @test "suite-key prints one key on a clean tree, the same key each time" {

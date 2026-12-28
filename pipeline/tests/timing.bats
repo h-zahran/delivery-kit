@@ -32,6 +32,7 @@ STUB
   chmod +x "$STUBS/date"
   export PATH="$STUBS:$PATH"
   at 10:00:00
+  start_ready begun_fresh
 }
 
 # at <hh:mm:ss> — the time every stamp reads from now on.
@@ -39,8 +40,14 @@ at() { printf '2026-12-25T%sZ\n' "$1" > "$CLOCK"; }
 
 p() { bash "$PROG" "$@" > /dev/null || { echo "refused: $*"; return 1; }; }
 
-# begun [<init's last arguments>] — a run whose state file is made at 10:00:00.
+# begun [<init's last arguments>] — a run whose state file is made at 10:00:00: a
+# copy of the one that was built for this file, or one of its own with arguments.
+# begun_fresh — always one of its own, for a run with another name.
 begun() {
+  if [ $# -eq 0 ]; then start_copy; else begun_fresh "$@"; fi
+}
+
+begun_fresh() {
   p init "$F" "$F" main other "$@"
   p state-set "$F" test_baseline '"12 ok, 0 not ok"'
   p state-set "$F" gates G '{"answer":"handoff"}'
@@ -449,7 +456,7 @@ metrics() { p metrics "$F"; }
   is "$MF" '[.timing.gaps[] | select(test("clock moved"))] | length' 1
   F=002-back RD=.delivery-kit/runs/002-back
   SF="$RD/progress.json" MF="$RD/pipeline-run.json"
-  at 10:00:00; begun
+  at 10:00:00; begun_fresh
   p phase-start "$F" C
   p phase-done "$F" C
   at 09:00:00; p phase-start "$F" DONE

@@ -26,12 +26,16 @@ setup() {
   SF="$RUN/progress.json"
   LAST="$RUN/last-suite.json"
   PR=https://github.com/acme/app/pull/12
+  start_ready begun_fresh
 }
 
 p() { bash "$PROG" "$@" > /dev/null || { echo "refused: $*"; return 1; }; }
 
-# begun — a repository on the run's branch, with a run in it.
-begun() {
+# begun — a repository on the run's branch, with a run in it: a copy of the one
+# that begun_fresh built for this file.
+begun() { start_copy; }
+
+begun_fresh() {
   git init -q .
   git symbolic-ref HEAD refs/heads/main
   git config commit.gpgsign false
@@ -110,6 +114,10 @@ CHANGED='The files are not the same now.'
 UNKNOWN='Whether it is of the files as they are now is not known.'
 
 # --- the last run of the suite ------------------------------------------------
+
+@test "the project that each test copies is the one a fresh build gives" {
+  start_same begun begun_fresh
+}
 
 @test "suite-record leaves the last result in the run's folder, with its phase and attempt" {
   begun

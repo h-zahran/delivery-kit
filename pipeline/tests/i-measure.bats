@@ -33,6 +33,12 @@ STUB
   chmod +x "$STUBS/date"
   export PATH="$STUBS:$PATH"
   printf '1000\n' > "$CLOCK"
+  start_ready measured
+  start_copy
+}
+
+# measured — the run that every test here begins with, made at second 1000.
+measured() {
   bash "$PROG" init "$F" "$F" main other > /dev/null
   # What a run has recorded by phase I: phase-start refuses I without them.
   bash "$PROG" state-set "$F" test_baseline '"12 ok, 0 not ok"'

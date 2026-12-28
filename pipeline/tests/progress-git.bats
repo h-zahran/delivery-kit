@@ -40,19 +40,24 @@ setup() {
   MSG="$BATS_TEST_TMPDIR/msg.txt"
   OUT="$BATS_TEST_TMPDIR/out.txt"
   ERR="$BATS_TEST_TMPDIR/err.txt"
+  start_ready repo_fresh
 }
 
 # repo — a repository whose main holds README.md and src/keep.sh, checked out
 # on branch 001-demo, with an uncommitted spec directory and a state file that
 # records the spec, the tasks file, base main and codeRoots ["src"].
 repo() {
+  start_copy
+  git config core.hooksPath "$BATS_TEST_TMPDIR/hooks"
+}
+
+repo_fresh() {
   git init -q .
   git symbolic-ref HEAD refs/heads/main
   git config user.name test
   git config user.email test@example.invalid
   git config commit.gpgsign false
   git config core.autocrlf false
-  git config core.hooksPath "$BATS_TEST_TMPDIR/hooks"
   mkdir -p src specs/001-demo
   printf 'base\n' > README.md
   printf 'keep\n' > src/keep.sh
@@ -120,6 +125,10 @@ commit_by_hand() {
 }
 
 # --- snapshot -----------------------------------------------------------------
+
+@test "the project that each test copies is the one a fresh build gives" {
+  start_same start_copy repo_fresh
+}
 
 @test "snapshot piece saves the heading piece-next names and every path git status lists" {
   repo

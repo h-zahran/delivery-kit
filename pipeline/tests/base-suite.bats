@@ -40,6 +40,7 @@ setup() {
   GREEN="printf '1..1\\nok 1 a\\n'"
   RED="printf '1..1\\nnot ok 1 a\\n'; exit 1"
   OWN=()
+  start_ready repo_fresh
 }
 
 # teardown — stops the runner and its child by the ids the run recorded, and
@@ -67,22 +68,28 @@ teardown() {
 
 # repo [<command>] — a committed tree, a state file for $F whose
 # config.testCommand is the command ($GREEN when none is given), and the
-# run's untracked spec directory recorded as artifacts.spec, as B leaves it.
+# run's untracked spec directory recorded as artifacts.spec, as B leaves it: a
+# copy of the one that repo_fresh built for this file.
 repo() {
+  start_copy
+  git config core.hooksPath "$BATS_TEST_TMPDIR/hooks"
+  [ $# -eq 0 ] || edit_state '.config.testCommand = $c' --arg c "$1"
+}
+
+repo_fresh() {
   git init -q .
   git symbolic-ref HEAD refs/heads/main
   git config user.name test
   git config user.email test@example.invalid
   git config commit.gpgsign false
   git config core.autocrlf false
-  git config core.hooksPath "$BATS_TEST_TMPDIR/hooks"
   mkdir -p src
   printf 'base\n' > README.md
   printf 'keep\n' > src/keep.sh
   printf '*.log\n' > .gitignore
   git add README.md src/keep.sh .gitignore
   git commit -q -m base
-  state "$F" "${1:-$GREEN}" specs/001-demo
+  state "$F" "$GREEN" specs/001-demo
 }
 
 # state <feature> <command> <spec dir> — the run's state file and its
@@ -157,6 +164,10 @@ outcome_wait() {
 
 # others — how many worktrees git lists besides the main one.
 others() { git worktree list --porcelain | grep -c '^worktree ' | awk '{ print $1 - 1 }'; }
+
+@test "the project that each test copies is the one a fresh build gives" {
+  start_same start_copy repo_fresh
+}
 
 @test "start records a green result F.5's --base lookup finds" {
   # Mutation: record under the main tree's key (with the spec directory) or
