@@ -102,10 +102,28 @@ esac
 # output) keeps a native Windows jq from ending every line with CR, and
 # every jq 1.7 or later takes it on every system; jq 1.6 takes it only on
 # Windows, and refuses it elsewhere as an unknown option, where jq writes LF
-# without it. So it is probed, once per process, by the dispatch below —
-# never assumed. validate and read do not use it and spawn no probe.
-JQB=''
-jq_b_probe() { if jq -b -n 1 >/dev/null 2>&1; then JQB=-b; else JQB=''; fi; }
+# without it. So it is asked, once per process, by the dispatch below —
+# never assumed. validate and read do not use it and ask nothing.
+# JQB_ASKED is 1 once it is known.
+JQB='' JQB_ASKED=''
+jq_b_probe() { if jq -b -n 1 >/dev/null 2>&1; then JQB=-b; else JQB=''; fi; JQB_ASKED=1; }
+# jq_first <jq arguments...> — jq's raw answer in FIRST, for the first jq of a
+# command: it is asked with -b, and an answer shows that this jq takes -b, so
+# no program is started only to learn that. A jq that fails, for this or any
+# other reason, gives status 1 and no answer. Then the probe says what is so,
+# and the caller asks again the way it always did.
+FIRST=''
+jq_first() {
+  local b="$JQB"
+  [ -n "$JQB_ASKED" ] || b=-b
+  if FIRST="$(jq ${b:+"$b"} -r "$@" 2>/dev/null)"; then
+    JQB="$b"; JQB_ASKED=1; FIRST="${FIRST//$'\r'/}"
+    return 0
+  fi
+  FIRST=''
+  [ -n "$JQB_ASKED" ] || jq_b_probe
+  return 1
+}
 
 # Feature names come from the spec tool (NNN-slug). Anything else could
 # escape the runs directory, so the shape is enforced, loudly, everywhere.
@@ -337,7 +355,7 @@ cmd_question() {
     2:answered) ;;
     *) warn "$usage"; return 0 ;;
   esac
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   state_lock "$sf"
   open="$(jqs "$TIMING_DEFS"' if ('"$RUN_END_JQ"') == "follow-up" then "none" else [clocks | .waits[] | select(.outcome == "open")] | length end' "$sf")" || die "$sf could not be read"
   # The run has ended, and its clocks with it.
@@ -497,7 +515,7 @@ cmd_review_mode() {
   feature="$1"
   [ $# -eq 2 ] || die "usage: review-mode <feature> <commits|pauses>"
   case "$mode" in commits|pauses) ;; *) die "--review-mode takes commits or pauses, and nothing else" ;; esac
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   state_lock "$sf"
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
   how="$(jqs '.gates.G as $g | ($g | type) as $t
@@ -581,7 +599,7 @@ cmd_phase_start() {
   phase_known "$phase" || die "unknown phase '$phase' (legal:${PHASES% })"
   shift 2
   where_flags "$@" || { where=false; warn "phase-start takes --auto, --auto-release, --until <phase> and --dry-run after the phase: the line that says where the run is is left out"; }
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   # Its rules first: a phase whose rules cannot be read is not started.
   if ! word_in "$phase" "$RULES_FIRST"; then rules_read "$phase"; fi
   # Written at the START of the phase, so a crash still records which phase
@@ -622,7 +640,7 @@ cmd_phase_done() {
   feature="$1"; phase="${2:-}"
   [ -n "$phase" ] || die "phase-done needs a phase"
   phase_known "$phase" || die "unknown phase '$phase'"
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   state_lock "$sf"
   if [ "$phase" = I ]; then i_gate "$sf" "$feature"; fi
   tmp="$(mktemp "$sf.XXXXXX")" || die "could not make a temporary file beside $sf — the state file is unchanged"
@@ -867,7 +885,7 @@ PIECES_JQ='
 
 cmd_piece_next() {
   feature="$1"
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   tf="$(jq -r '.artifacts.tasks // empty' "$sf")"
   [ -n "$tf" ] || die "$sf records no tasks file (artifacts.tasks) — the tasks phase has not run"
   [ -f "$tf" ] || die "tasks file not found: $tf (recorded in $sf)"
@@ -929,11 +947,11 @@ RUN_END_JQ='if (.abandoned // false) != false then "abandoned" elif .current_pha
 # which names the fault.
 ABANDONED_OK=" read validate get board where summary follow-up-show metrics abandon lock-release piece-next show-message guide commit-list pending pending-check suite-key suite-record suite-lookup suite-base suite-base-run "
 not_abandoned() {
-  local sf c
+  local sf="$STATE_ROOT/runs/$1/progress.json" c
   for c in $ABANDONED_OK; do [ "$c" = "$cmd" ] && return 0; done
-  sf="$(state_file "$1")"
   [ -f "$sf" ] || return 0
-  [ "$(jqs "$RUN_END_JQ" "$sf" 2>/dev/null || true)" != abandoned ] \
+  jq_first "$RUN_END_JQ" "$sf" || FIRST="$(jqs "$RUN_END_JQ" "$sf" 2>/dev/null || true)"
+  [ "$FIRST" != abandoned ] \
     || die "run '$1' was abandoned: an abandoned run is ended, and $cmd is refused on it — start a new run under another name"
 }
 
@@ -1002,9 +1020,56 @@ last_word() {
   [ "$2:${3:-}" = phase-done:DONE ] || return 1
   [ "$(jqs "$RUN_END_JQ" "$(state_file "$1")" 2>/dev/null || true)" = "done" ]
 }
+# LOCK_OURS_JQ — over the documents of the lock file: is it one lock, of the run
+# $f, and of the session $me where there is one?
+# shellcheck disable=SC2016 # a jq program: its $ names are jq's
+LOCK_OURS_JQ='(length == 1 and (.[0] | type == "object" and .feature == $f and ($me == "" or .session == $me)))'
+
+# look_once <feature> <command> — nearly every command asks whose lock it is and
+# then, as its first act, whether the state file is valid. One jq answers both,
+# and each "yes" is remembered for the one who asks next: LOCK_YES for
+# lock_ours, STATE_YES for valid_state. Only a yes: for any other answer, and
+# where jq fails, both ask for themselves as before, so each refusal has its old
+# words and its old place. A yes is used once, so a later look is a new one.
+# LOOK_ONCE: the commands that validate before they start any other program. One
+# that reads a value, a commit or git first is not on the list: its state file
+# could change in that time.
+LOOK_ONCE=" phase-start phase-done evidence i-measure question snapshot spec-commit piece-commit late-commit remainder-commit show-message record-branch drop-stale guide commit-list review-mode ask-later answer pending pending-check metrics get board where piece-next "
+LOCK_YES='' STATE_YES=''
+# The words are this program's own, so no text of either file can be one.
+# shellcheck disable=SC2016 # a jq program: its $ names are jq's
+LOOK_JQ='(if $lock == null then "free" elif ($lock | '"$LOCK_OURS_JQ"') then "ours" else "ask" end)
+  + (('"$VALIDATE_JQ"') as $v
+     | if any($phases | split(" ")[] | select(. != ""); "phase\u001f" + . == $v) then " valid" else " ask" end)'
+look_once() {
+  local sf="$STATE_ROOT/runs/$1/progress.json"
+  local -a lock=(--argjson lock null)
+  word_in "$2" "$LOOK_ONCE" || return 0
+  [ -f "$sf" ] || return 0
+  if ! word_in "$2" "$LOCK_FREE"; then
+    # Only a file is read: a pipe would hold this command for ever.
+    [ -f "$STATE_ROOT/lock" ] || return 0
+    lock=(--slurpfile lock "$STATE_ROOT/lock")
+  fi
+  # shellcheck disable=SC2086 # REQUIRED_KEYS is split into words on purpose
+  jq_first -s "${lock[@]}" --arg f "$1" --arg me "${CLAUDE_CODE_SESSION_ID:-}" --arg phases "$PHASES" \
+    "$LOOK_JQ" "$sf" --args $REQUIRED_KEYS || return 0
+  case "$FIRST" in 'ours valid'|'ours ask') LOCK_YES=1 ;; esac
+  case "$FIRST" in 'ours valid'|'free valid') STATE_YES="$1" ;; esac
+}
+# valid_state <feature> — sf="$(cmd_validate <feature>)", and no program where
+# look_once has just had the answer.
+valid_state() {
+  local yes="$STATE_YES"
+  STATE_YES=''
+  if [ -n "$yes" ] && [ "$yes" = "$1" ]; then sf="$STATE_ROOT/runs/$1/progress.json"; return 0; fi
+  sf="$(cmd_validate "$1")"
+}
+
 lock_ours() {
   local me="${CLAUDE_CODE_SESSION_ID:-}" lf f whose holder holder_s sess_s taken_s way
   ! word_in "$2" "$LOCK_FREE" || return 0
+  if [ -n "$LOCK_YES" ]; then LOCK_YES=''; return 0; fi
   lf="$STATE_ROOT/lock"
   if [ ! -e "$lf" ]; then
     { [ -n "$me" ] && ! word_in "$2" "$LOCK_OTHERS"; } || return 0
@@ -1019,8 +1084,7 @@ lock_ours() {
   # Nearly every call: this run's lock, and this session's where it has an id.
   # One program answers that. What follows is for a refusal and the odd shapes.
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
-  if jq -e -s --arg f "$1" --arg me "$me" 'length == 1 and (.[0] | type == "object" and .feature == $f
-      and ($me == "" or .session == $me))' "$lf" > /dev/null 2>&1; then return 0; fi
+  if jq -e -s --arg f "$1" --arg me "$me" "$LOCK_OURS_JQ" "$lf" > /dev/null 2>&1; then return 0; fi
   holder="$(lock_holder "$lf")"; shown holder_s "$holder"
   # Two spellings can name one state file, as where letter case is ignored.
   f="$1"
@@ -1178,7 +1242,7 @@ cmd_get() {
   { [ $# -eq 2 ] && [ -n "$q" ]; } || die "usage: get <feature> <key-or-jq-filter>"
   # A filter is never an option: one starting with a dash would reach jq as one.
   case "$q" in -*) die "get: '$q' starts with a dash, which jq would read as an option" ;; esac
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   case "$q" in
     [A-Za-z_]*) case "$q" in *[!A-Za-z0-9_]*) ;; *) jq ${JQB:+"$JQB"} -r --arg k "$q" '.[$k]' "$sf"; return ;; esac ;;
   esac
@@ -1246,7 +1310,7 @@ cmd_board() {
   local lf lk=null holder run stale
   feature="$1"
   [ $# -eq 1 ] || die "usage: board <feature>"
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   lf="$(lock_file)"
   if [ -e "$lf" ]; then
     holder="$(lock_holder "$lf")"
@@ -2164,7 +2228,7 @@ late_paths() {
 # its list all the same.
 cmd_snapshot() {
   feature="$1"; what="${2:-}"
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   need_git_top
   RD="$(run_dir "$feature")"
   local rec p n=0 phase fresh
@@ -2253,7 +2317,7 @@ cmd_snapshot() {
 cmd_spec_commit() {
   feature="$1"
   [ $# -eq 1 ] || die "usage: spec-commit <feature>"
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   need_git_top
   RD="$(run_dir "$feature")"
   commits_ok "$sf"
@@ -2323,7 +2387,7 @@ cmd_spec_commit() {
 cmd_piece_commit() {
   feature="$1"; local mf="${2:-}"
   if [ $# -ne 2 ] || [ -z "$mf" ]; then die "usage: piece-commit <feature> <message-file|--list>"; fi
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   need_git_top
   RD="$(run_dir "$feature")"
   commits_ok "$sf"
@@ -2395,7 +2459,7 @@ cmd_late_commit() {
   case "$flag" in ''|--record) ;; *) die "unknown option '$flag' (only --record)" ;; esac
   if [ -n "$flag" ] && [ "$phase" != J ]; then die "--record makes J's empty record commit: it is for phase J only"; fi
   if [ -n "$flag" ] && [ "$mf" = --list ]; then die "--record makes a commit; it does not go with --list"; fi
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   need_git_top
   RD="$(run_dir "$feature")"
   commits_ok "$sf"
@@ -2490,7 +2554,7 @@ cmd_late_commit() {
 cmd_record_branch() {
   feature="$1"
   [ $# -le 2 ] || die "usage: record-branch <feature> [<base>]"
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   need_git_top
   RD="$(run_dir "$feature")"
   commits_ok "$sf"
@@ -2616,7 +2680,7 @@ cmd_guide() {
     esac
     shift
   done
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   need_git_top
   RD="$(run_dir "$feature")"
   commits_ok "$sf"
@@ -2675,7 +2739,7 @@ cmd_guide() {
 cmd_drop_stale() {
   feature="$1"
   [ $# -le 2 ] || die "usage: drop-stale <feature> [<base>]"
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   need_git_top
   RD="$(run_dir "$feature")"
   commits_ok "$sf"
@@ -2708,7 +2772,7 @@ cmd_drop_stale() {
 cmd_commit_list() {
   feature="$1"
   [ $# -le 2 ] || die "usage: commit-list <feature> [<base>]"
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   need_git_top
   RD="$(run_dir "$feature")"
   base="$(base_of "$sf" "${2:-}")"
@@ -2791,7 +2855,7 @@ cmd_remainder_commit() {
   done
   [ -n "$mf" ] || die "$use"
   case "$k" in other|constitution) ;; *) die "unknown kind '$k': remainder-commit makes kind other or constitution" ;; esac
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   need_git_top
   RD="$(run_dir "$feature")"
   commits_ok "$sf"
@@ -2860,7 +2924,7 @@ cmd_show_message() {
     *) die "usage: show-message <feature> <message-file> [--record]" ;;
   esac
   [ -n "$2" ] || die "usage: show-message <feature> <message-file> [--record]"
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   need_git_top
   RD="$(run_dir "$feature")"
   msg_body "$2"
@@ -2995,7 +3059,7 @@ METRICS_JQ="$METRICS_DEFS"'
 cmd_metrics() {
   feature="$1"
   [ $# -eq 1 ] || die "usage: metrics <feature>"
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   metrics_write "$feature" "$sf"
   printf '%s\n' "$MF_PATH"
 }
@@ -3188,7 +3252,7 @@ cmd_i_measure() {
     word_in "$part" "$I_SKIPPABLE" || die "$part is never skipped: no rule leaves it out. Use unmeasured $part if it has no number"
     i_reason_ok "$reason" || die "a reason is 1 to 40 of a to z, digits and dash"
   fi
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   case "$verb" in
     findings) i_findings_read "$feature" ;;
     # The run writes to this name next, with a file tool that would follow a link.
@@ -3453,7 +3517,7 @@ cmd_ask_later() {
   # pending-check runs before L pushes, and nothing after L checks again: a
   # question raised at M, N, N.5 or O would never meet it.
   case "$phase" in M|N|N.5|O) die "after L, a question cannot wait: phase $phase stops the run to ask it now" ;; esac
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   text_file "$qf" question; qtext="$TEXT"
   # Held from the first read to the write: two calls at once never mint one
   # id twice, nor lose a question.
@@ -3482,7 +3546,7 @@ cmd_ask_later() {
 cmd_pending() {
   feature="$1"; local out
   [ $# -eq 1 ] || die "usage: pending <feature>"
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   pending_ok "$sf"
   out="$(jqs '[(.gates.pending? // [])[] | select(has("answer") | not) | "\(.id) (raised at \(.phase), \(.askedAt // "time not recorded")):\n\(.question)\n"] | join("\n")' "$sf")" \
     || die "$sf could not be read for gates.pending"
@@ -3496,7 +3560,7 @@ cmd_answer() {
   [ $# -eq 3 ] || die "usage: answer <feature> <id> <answer-file>"
   case "$id" in P[1-9]|P[1-9]*[0-9]) ;; *) die "'$id' is not a question id (P1, P2, ...)" ;; esac
   case "${id#P}" in *[!0-9]*) die "'$id' is not a question id (P1, P2, ...)" ;; esac
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   state_lock "$sf"
   pending_ok "$sf"
   # shellcheck disable=SC2016 # a jq program: its $ names are jq's
@@ -3523,7 +3587,7 @@ cmd_answer() {
 cmd_pending_check() {
   feature="$1"; local open n
   [ $# -eq 1 ] || die "usage: pending-check <feature>"
-  sf="$(cmd_validate "$feature")"
+  valid_state "$feature"
   pending_ok "$sf"
   n="$(jqs '[(.gates.pending? // [])[] | select(has("answer") | not)] | length' "$sf")" \
     || die "$sf could not be read for gates.pending"
@@ -5450,12 +5514,13 @@ if [ "$cmd" = question ] && [ $# -eq 4 ] && [ "$3" = shown ] && kind_ok "$4" && 
 [ $# -ge 2 ] || usage
 feature_arg="$2"
 need_feature "$feature_arg"
-case "$cmd" in validate|read) ;; *) jq_b_probe ;; esac
 not_abandoned "$feature_arg"
 # Every command that may write under the state directory asks first whether
 # git tracks a link or a submodule there (state_root_untracked). Only the
 # ones that write nothing skip it.
 case "$cmd" in read|validate|get|board|where|summary|piece-next) ;; *) state_root_untracked ;; esac
+look_once "$feature_arg" "$cmd"
+case "$cmd" in validate|read) ;; *) [ -n "$JQB_ASKED" ] || jq_b_probe ;; esac
 lock_ours "$feature_arg" "$cmd" "${3:-}"
 case "$cmd" in
   init)          shift 2; cmd_init "$feature_arg" "$@" ;;
