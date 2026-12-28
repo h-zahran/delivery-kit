@@ -32,6 +32,13 @@ set -u
 
 roots='tests handoff/tests pipeline/tests team/tests'
 
+# These files start before the others, because they take longest: one of them that
+# starts late runs alone at the end while the other workers have nothing to do. It
+# is only an order: a name that is not in the run is passed over, every file still
+# runs once, and the report keeps its own order. Times of 2026-12-28, 8 at once:
+# 76 to 121 s each, and every other file 64 s or less.
+first='pipeline/tests/base-suite.bats pipeline/tests/suite-cache.bats pipeline/tests/faults-time.bats pipeline/tests/progress-git.bats pipeline/tests/progress.bats pipeline/tests/faults-again.bats pipeline/tests/preflight.bats team/tests/team.bats'
+
 bin="${BATS_BIN:-${HOME:-}/bats/bin/bats}"
 
 # One file, called by xargs as: run-suite.sh --run-one <work> <index>. The status
@@ -222,7 +229,8 @@ trap stop TERM INT HUP
 
 # The files bats -r would find: on disk, so a new test file not yet committed
 # runs. A walk over tracked files would skip it in silence.
-: > "$work/indexes"
+: > "$work/early"
+: > "$work/late"
 for r in "$@"; do
   find -L "$r" -type f -name '*.bats' > "$work/found" 2> /dev/null || {
     say "$r: could not be read"
@@ -237,9 +245,13 @@ for r in "$@"; do
     n=$((n + 1))
     names[n]="$f"
     printf '%s\n' "$f" > "$work/$n.name"
-    printf '%s\n' "$n" >> "$work/indexes"
+    case " $first " in
+      *" $f "*) printf '%s\n' "$n" >> "$work/early" ;;
+      *) printf '%s\n' "$n" >> "$work/late" ;;
+    esac
   done < "$work/sorted"
 done
+cat "$work/early" "$work/late" > "$work/indexes"
 
 # Half the CPUs, at least 2 and at most 8: 8 on 16 CPUs is what was measured
 # green, and CI's comment warns that load pushes tests toward their 60 s timeout.
