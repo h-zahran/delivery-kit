@@ -118,16 +118,13 @@ case "\${to##*/}" in
     ;;
   *.why)
     : > "$BATS_TEST_TMPDIR/asked/\${to##*/}"
+    both() { set -- "$BATS_TEST_TMPDIR/asked"/*; [ "\$#" -eq 2 ]; }
     n=0
-    while [ "\$n" -lt 100 ]; do
-      set -- "$BATS_TEST_TMPDIR/asked"/* -- "\$@"
-      if [ "\$2" != -- ]; then break; fi
-      shift 2
-      sleep 0.2
+    until both; do
       n=\$((n + 1))
+      if [ "\$n" -gt 100 ]; then echo 'the two did not meet' >&2; exit 1; fi
+      sleep 0.2
     done
-    while [ "\$1" != -- ]; do shift; done
-    shift
     ;;
 esac
 exec "$real" "\$@"
@@ -141,6 +138,121 @@ SH
   ends 0
   verdict A SURVIVED "with no fault it failed: second"
   verdict B SURVIVED "with no fault it failed: second"
+}
+
+# flaky <whole> [<words>] — two faults that share a focus. Worker 0 sees it pass with no
+# fault. Worker 1 asked before that answer was there, and sees it fail when worker 0 has
+# its verdict. <whole> is what the whole file does; <words> is printed by a focus that fails.
+flaky() {
+  cat > flaky.sh <<SH
+. ./src/lib.sh
+till() { n=0; until [ -e "\$1" ] || [ -e "\${2:-\$1}" ] || [ "\$n" -ge 50 ]; do sleep 0.2; n=\$((n + 1)); done; }
+if [ -z "\${1:-}" ]; then
+  $1
+  echo "ok 1 low"
+  exit 0
+fi
+if [ "\$LIMIT\$UNREAD" = 101 ]; then
+  up="\$(dirname "\$PWD")"
+  case "\$PWD" in
+    *.by0.d) till "\${PWD%0.d}1.d"; echo "ok 1 low"; exit 0 ;;
+    *.by1.d) till "\$up/r0" "\$up/w0" ;;
+  esac
+fi
+echo "not ok 1 low${2:-}"
+exit 1
+SH
+  git add -A && git commit -qm flaky
+  o() { fault "$1" "$2" low x | jq -c '.whole = ["bash", "flaky.sh"] | .focus = ["bash", "flaky.sh", "low"]'; }
+  list "$(o A "$(L11)"),$(o B "$(edit UNREAD=1 UNREAD=2)")"
+}
+
+@test "a catch does not stand on a focus that another worker then saw fail with no fault" {
+  # The whole file does not see the fault.
+  flaky :
+  fr
+  verdict A INCONCLUSIVE 'two runs disagree. First: CAUGHT'
+  [ "$(runs A)" = "beside:focus alone:whole" ]
+  verdict B SURVIVED 'Its focus was not used: with no fault it failed: low'
+}
+
+# late — the script, with its time up when the whole file would run for one fault alone.
+late() {
+  cp -R "$ROOT/pipeline/scripts" "$BATS_TEST_TMPDIR/scripts"
+  sed 's/^  # --- alone: what a neighbour could have caused.*/  HARD=0/' "$FR" > "$BATS_TEST_TMPDIR/scripts/faults.sh"
+  FR="$BATS_TEST_TMPDIR/scripts/faults.sh"
+  [ "$(grep -c '^  HARD=0$' "$FR")" -eq 1 ]
+}
+
+@test "such a catch is not proven when the call has no time to run the whole file" {
+  flaky :
+  late
+  fr
+  verdict A INCONCLUSIVE 'its focus failed with the fault, and in another run with no fault too'
+}
+
+@test "nor is one that waits for a run alone, when the call has no time to run the whole file" {
+  late
+  # A time limit stopped it, or something beside it could be the reason.
+  flaky : ' # timeout after 60s'
+  fr
+  verdict A INCONCLUSIVE 'its focus failed with the fault, and in another run with no fault too'
+  rm "$RES"
+  flaky : '
+# EADDRINUSE'
+  fr
+  verdict A INCONCLUSIVE 'its focus failed with the fault, and in another run with no fault too'
+}
+
+# broken <program> <pattern of its arguments> [<file rule>] — it fails on these, where the
+# rule holds for its last argument, and works on the others.
+broken() {
+  local real
+  rm -f "$BATS_TEST_TMPDIR/bin/mv" "$BATS_TEST_TMPDIR/bin/jq" "$BATS_TEST_TMPDIR/met"
+  hash -r
+  real="$(command -v "$1")"
+  cat > "$BATS_TEST_TMPDIR/bin/$1" <<SH
+#!/bin/bash
+case " \$* " in
+  $2) if [ ${3:--n} "\${!#}" ]; then : > "$BATS_TEST_TMPDIR/met"; exit 2; fi ;;
+esac
+exec "$real" "\$@"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/bin/$1"
+  hash -r
+}
+
+@test "a catch that cannot be taken back, or a lost answer about a focus, records nothing" {
+  flaky :
+  # Only where r0 is there already.
+  broken mv '*"/r0 "' -e
+  refused 'could not be written'
+  broken mv '*".by1.why "'
+  refused 'could not be written'
+  [ -e "$BATS_TEST_TMPDIR/met" ]
+}
+
+@test "evidence that cannot be written or read records nothing" {
+  flaky :
+  broken jq '*" --arg level focus --arg how beside --arg v CAUGHT "*'
+  refused 'could not be written'
+  [ -e "$BATS_TEST_TMPDIR/met" ]
+  broken jq '*" -se last "*'
+  refused 'could not be read'
+}
+
+@test "a last run with no fault that cannot be written records nothing" {
+  list "$(fault A "$(L11)" "at the limit")"
+  broken mv '*".z.why "'
+  refused 'could not be written'
+  [ -e "$BATS_TEST_TMPDIR/met" ]
+}
+
+@test "a focus that a time limit stopped, and that fails with no fault, leaves it to the whole file" {
+  flaky 'if [ "$LIMIT" = 11 ]; then echo "not ok 1 low"; exit 1; fi' ' # timeout after 60s'
+  fr
+  verdict A CAUGHT
+  [ "$(runs A)" = "beside:focus alone:whole" ]
 }
 
 # answers — focus_control as the script has it, for focus 1 and fault 2, on the files here.
