@@ -3319,11 +3319,9 @@ cmd_state_set() {
       || die "$file_s does not hold one JSON document"
     vt="$(printf '%s\n' "$json" | jqs type)" || die "$file_s does not hold one JSON document"
   else
-    if ! jq -n --argjson v "$json" '$v' >/dev/null 2>&1; then
-      die "the value is not one valid JSON document: $json"
-    fi
+    # jq takes the value only when it is one JSON document, so its type is the proof.
     # shellcheck disable=SC2016 # a jq program: its $ names are jq's
-    vt="$(jqs -n --argjson v "$json" '$v | type')"
+    vt="$(jqs -n --argjson v "$json" '$v | type' 2>/dev/null)" || die "the value is not one valid JSON document: $json"
   fi
   if [ -z "$sub" ]; then
     [ "$vt" = "$want" ] || die "'$key' must be a JSON $want"
