@@ -974,9 +974,10 @@ for f in "$ALL_LOGS"/*; do
   if [ "$f" -gt "$n" ]; then n="$f"; fi
 done
 LOGS="$ALL_LOGS/$((n + 1))"
+[ -d "$ALL_LOGS" ] || mkdir "$ALL_LOGS"
+# Not one that is there already: it would be taken away with what it holds.
+mkdir "$LOGS" || die "$LOGS could not be made"
 NEW_LOGS="$LOGS"
-mkdir -p "$LOGS"
-[ -w "$LOGS" ] || die "$LOGS cannot be written"
 
 # --- what there is to do ---------------------------------------------------
 
@@ -1388,12 +1389,9 @@ if [ "${#again[@]}" -gt 0 ]; then
 fi
 sound
 rm -rf -- "$RESULTS.part"
-# First, as the call can be stopped when the record has its place.
+# First, as the call or its mv can be stopped when the record has its place.
 if [ "$ran" = 1 ]; then NEW_LOGS=''; fi
-if ! cat "$work/results.json" > "$RESULTS.part" || ! mv "$RESULTS.part" "$RESULTS"; then
-  NEW_LOGS="$LOGS"
-  die "$RESULTS could not be written"
-fi
+if ! cat "$work/results.json" > "$RESULTS.part" || ! mv "$RESULTS.part" "$RESULTS"; then die "$RESULTS could not be written"; fi
 if [ -z "$held" ]; then
   for f in "$ALL_LOGS"/*; do
     if [ "$f" != "$LOGS" ]; then rm -rf -- "$f"; fi
