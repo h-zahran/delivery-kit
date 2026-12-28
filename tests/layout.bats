@@ -122,3 +122,37 @@ load_helper_with() {
   [ "$status" -eq 0 ] || { echo "the child failed: $output"; false; }
   [ "$output" = "left:" ] || { echo "setup left these set: $output"; false; }
 }
+
+# kept <the builder's body> — start_ready with that builder, in a bash that stops
+# at a failed command, as a test does. True when the project was kept.
+kept() {
+  local run d
+  run="$(mktemp -d "$BATS_TEST_TMPDIR/run.XXXXXX")"; d="$run/file"
+  mkdir "$d"
+  run env BATS_FILE_TMPDIR="$d" BATS_SUITE_TEST_NUMBER=1 BATS_RUN_TMPDIR="$run" \
+    "$BASH_ABS" -e -c "$(declare -f start_ready); built() { $1; }; start_ready built; echo kept"
+  [ "$status" -eq 0 ] && [ "$output" = kept ] && [ -f "$d/start" ]
+}
+
+@test "a start project is kept only when all of its builder worked, and when no copy leads back to it" {
+  kept 'echo right > state' || { echo "$output"; false; }
+  kept 'echo right > state; mkdir ../origin.git; echo right > ../origin.git/config' || { echo "$output"; false; }
+  # The state is right and complete, and the command that made it failed.
+  if kept 'echo right > state; false; echo more > other'; then echo "a builder that failed was kept"; false; fi
+  if kept 'echo right > state; (exit 3)'; then echo "a builder that ended with 3 was kept"; false; fi
+  # With a repository beside it and with none: the search has another exit then.
+  if kept 'pwd > state'; then echo "a project that names its folder was kept"; false; fi
+  if kept 'mkdir ../origin.git; pwd > state'; then echo "a project that names its folder was kept, beside a repository"; false; fi
+  if kept 'mkdir ../origin.git; pwd > ../origin.git/config'; then echo "a repository that names its folder was kept"; false; fi
+}
+
+@test "start_ready stands on its own in every suite, where a failed command still stops the builder" {
+  local f line n=0 alone='^(  |setup\(\) \{ [a-z_]+; )start_ready [a-z_]+(; \})?$'
+  while IFS= read -r f; do
+    while IFS= read -r line; do
+      n=$((n + 1)); line="${line%$'\r'}"
+      [[ "$line" =~ $alone ]] || { echo "$f: $line"; false; }
+    done < <(grep -E '^[^#]*start_ready [a-z]' "$ROOT/$f" || true)
+  done < <(git -C "$ROOT" ls-files -- 'pipeline/tests/*.bats' 'team/tests/*.bats' 'handoff/tests/*.bats')
+  [ "$n" -ge 10 ] || { echo "only $n suites use a start project: this test looks in the wrong place"; false; }
+}

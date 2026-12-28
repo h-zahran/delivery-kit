@@ -18,7 +18,9 @@ follow_up_setup() {
   SF="$RUN/progress.json"
   LOCK=.delivery-kit/lock
   PR=https://github.com/acme/app/pull/12
-  ORIGIN="$BATS_TEST_TMPDIR/origin.git"
+  # As git reads it from $WORK, where every test stands. The run keeps a hash of
+  # it, so it must be the same words in the project that is copied and in a copy.
+  ORIGIN=../origin.git
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
 }
 
@@ -54,8 +56,14 @@ G
 }
 
 # ended — a run that reached DONE, with its pull request open and its commits
-# pushed.
+# pushed: a copy of the one that ended_fresh built for this file. gh is made anew,
+# because its stub names the test's own folder.
 ended() {
+  start_copy origin.git
+  github open true
+}
+
+ended_fresh() {
   git init -q .
   git symbolic-ref HEAD refs/heads/main
   git config commit.gpgsign false

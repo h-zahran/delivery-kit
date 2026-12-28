@@ -11,7 +11,7 @@ bats_require_minimum_version 1.5.0
 load ../../tests/helper
 load follow-up-helper
 
-setup() { follow_up_setup; }
+setup() { follow_up_setup; start_ready ended_fresh; }
 
 # --- what is shown, and the yes ------------------------------------------------------
 
