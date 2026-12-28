@@ -294,7 +294,8 @@ SH
   while kill -0 "$pid" 2> /dev/null && [ "$tries" -lt 200 ]; do sleep 0.1; tries=$((tries + 1)); done
   if [ "$tries" -ge 200 ]; then : > "$LOCK" & wait "$pid" || true; echo "the command waited at the pipe"; false; fi
   wait "$pid"
-  [ -e met ] && [ ! -f "$LOCK" ]
+  [ -e met ]
+  [ ! -f "$LOCK" ]
   [ "$(jq -r .current_phase "$SF")" = B ]
   [ ! -e .delivery-kit/cards/pipeline.json.lock ]
   [ "$(find .delivery-kit/cards -name 'pipeline.json.*' | grep -c .)" -eq 0 ]
@@ -318,13 +319,14 @@ SH
 # look_once's list is a promise about the commands on it: the first thing that
 # each starts is the check of the state file. So each is run, with a copy of the
 # script that says when it comes to that check, and stops there. Words that a
-# person writes are Arabic here: to read those, a command starts jq.
+# person writes are Arabic here: to read those, a command starts jq. This jq takes
+# -b whatever the one below it does, as a refusal is asked about in between.
 @test "each command that is looked at once asks for the state before it starts another program" {
   local c n=0 real
   passes one lock-take "$F" one
   starts one get "$F" feature
   real="$(command -v jq)"
-  printf '#!/bin/sh\ncase " $* " in *" lock "*) echo look ;; *) echo jq ;; esac >> "$STARTS"\nexec "%s" "$@"\n' "$real" > shims/jq
+  printf '#!/bin/sh\ncase " $* " in *" lock "*) echo look ;; *) echo jq ;; esac >> "$STARTS"\n[ "$1" != -b ] || shift\nexec "%s" "$@"\n' "$real" > shims/jq
   cp -R "$ROOT/pipeline/scripts" copy
   awk '{ print } $0 == "valid_state() {" { print "  echo asked >> \"$STARTS\"; exit 0"; n++ } END { exit n != 1 }' "$PROG" > copy/progress.sh
   PROG="$PWD/copy/progress.sh"
