@@ -2,6 +2,14 @@
 
 All notable changes to the `pipeline` plugin.
 
+## [Unreleased]
+
+### Fixed
+
+- **A very long trailer no longer slows each commit.** The check of a trailer of
+  20,000 characters took about one second, and takes a tenth of that now. What
+  it accepts and refuses is the same.
+
 ## [1.16.0] - 2026-12-27
 
 ### Added

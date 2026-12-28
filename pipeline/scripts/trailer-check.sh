@@ -44,7 +44,8 @@ case "$here" in */*) here="${here%/*}" ;; *) here=. ;; esac
 # HIDDEN_CHARS; else `ok`, the trailer and its lower-case form. tojson
 # escapes C0 and DEL; every C1 or HIDDEN_CHARS character is escaped here
 # too, as \uXXXX (a surrogate pair above U+FFFF), so none reaches a
-# terminal. An `ok` trailer holds no tab, so the line splits cleanly.
+# terminal. An `ok` trailer holds no tab, and its lower-case form is as long as it
+# is, so the line is cut in the middle.
 # shellcheck disable=SC2016 # a jq program: its $ names are jq's
 out="$(jq -j -n --argjson s "$1" '
   def hex4: [(. / 4096 | floor) % 16, (. / 256 | floor) % 16, (. / 16 | floor) % 16, . % 16]
@@ -76,7 +77,10 @@ case "$kind" in
   ok)     ;;
   *)      printf 'trailer-check.sh: jq gave no verdict\n' >&2; exit 2 ;;
 esac
-t="${rest%$'\t'*}"; lc="${rest##*$'\t'}"
+# By length: a pattern that looks for the tab from the far end reads the rest again
+# at every step, which took most of a second on a trailer of 20,000 characters.
+half=$(( (${#rest} - 1) / 2 ))
+t="${rest:0:half}"; lc="${rest:half+1}"
 shown="'$t'"
 # A person may type a trailer into a shell command (preflight.sh --trailer),
 # so the shell would read a quote, a dollar sign or a backtick before any
