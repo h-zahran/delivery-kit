@@ -10,8 +10,9 @@ bats_require_minimum_version 1.5.0
 # Every runner here is a stub that prints what the real one printed (Node 24, pytest 9,
 # Go, bats 1.11), captured and not remembered. A real one would be a skip in CI.
 #
-# faults-time.bats, faults-again.bats and faults-side.bats hold the rest: those wait on
-# the clock, and side by side they end much sooner than one after another.
+# faults-time.bats, faults-again.bats, faults-side.bats and faults-broken.bats hold the
+# rest: those wait on the clock, and side by side they end much sooner than one after
+# another.
 
 load ../../tests/helper
 load faults-helper
@@ -204,48 +205,31 @@ late() {
   verdict A INCONCLUSIVE 'its focus failed with the fault, and in another run with no fault too'
 }
 
-# broken <program> <pattern of its arguments> [<file rule>] — it fails on these, where the
-# rule holds for its last argument, and works on the others.
-broken() {
-  local real
-  rm -f "$BATS_TEST_TMPDIR/bin/mv" "$BATS_TEST_TMPDIR/bin/jq" "$BATS_TEST_TMPDIR/met"
-  hash -r
-  real="$(command -v "$1")"
-  cat > "$BATS_TEST_TMPDIR/bin/$1" <<SH
-#!/bin/bash
-case " \$* " in
-  $2) if [ ${3:--n} "\${!#}" ]; then : > "$BATS_TEST_TMPDIR/met"; exit 2; fi ;;
-esac
-exec "$real" "\$@"
-SH
-  chmod +x "$BATS_TEST_TMPDIR/bin/$1"
-  hash -r
-}
-
 @test "a catch that cannot be taken back, or a lost answer about a focus, records nothing" {
   flaky :
   # Only where r0 is there already.
-  broken mv '*"/r0 "' -e
+  broken mv '*"/r0 "' there
   refused 'could not be written'
   broken mv '*".by1.why "'
   refused 'could not be written'
-  [ -e "$BATS_TEST_TMPDIR/met" ]
+  met
 }
 
 @test "evidence that cannot be written or read records nothing" {
   flaky :
   broken jq '*" --arg level focus --arg how beside --arg v CAUGHT "*'
   refused 'could not be written'
-  [ -e "$BATS_TEST_TMPDIR/met" ]
-  broken jq '*" -se last "*'
-  refused 'could not be read'
+  met
+  broken jq '*" -sr last | if "*'
+  refused 'could not be written'
+  met
 }
 
 @test "a last run with no fault that cannot be written records nothing" {
   list "$(fault A "$(L11)" "at the limit")"
   broken mv '*".z.why "'
   refused 'could not be written'
-  [ -e "$BATS_TEST_TMPDIR/met" ]
+  met
 }
 
 @test "a focus that a time limit stopped, and that fails with no fault, leaves it to the whole file" {

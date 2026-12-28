@@ -2,6 +2,26 @@
 
 All notable changes to the `pipeline` plugin.
 
+## [Unreleased]
+
+### Fixed
+
+- **`faults.sh` stops when a program that it uses fails in the middle.** With a
+  full disk or no memory, `jq`, `cat` or `awk` can give a part of its answer and
+  end. The script went on with that part. It could then say `CAUGHT` or
+  `SURVIVED` for a fault that was not tried as you wrote it, lose the new result
+  of `--again`, forget that two runs had disagreed, or end with 0 with no result
+  at all. Now it says that a program failed, ends with 1, and records nothing of
+  that call. What was recorded before stays.
+- **A command that hangs is stopped on a full disk too.** The mark that says so
+  needed a new file, and with no room for it the script waited for ever.
+
+### Changed
+
+- A results file that cannot be read stops `faults.sh`, which names the file. It
+  started the list again without a word, and the old results were gone. Remove
+  the file to start again.
+
 ## [1.16.1] - 2026-12-28
 
 ### Changed

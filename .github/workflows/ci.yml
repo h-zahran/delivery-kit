@@ -195,7 +195,7 @@ jobs:
           - suite: pipeline/tests-6
             paths: pipeline/tests/card.bats pipeline/tests/evals.bats pipeline/tests/faults.bats pipeline/tests/faults-time.bats
           - suite: pipeline/tests-7
-            paths: pipeline/tests/follow-up-yes.bats pipeline/tests/lock.bats pipeline/tests/progress.bats pipeline/tests/skills.bats
+            paths: pipeline/tests/faults-broken.bats pipeline/tests/follow-up-yes.bats pipeline/tests/lock.bats pipeline/tests/progress.bats pipeline/tests/skills.bats
     env:
       # bats-core v1.11.0.
       #
