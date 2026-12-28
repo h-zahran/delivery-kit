@@ -20,13 +20,15 @@ All notable changes to the `pipeline` plugin.
 - **`--again` with one fault named twice runs it once.** The second run did not
   know that the first one had disagreed, and could say `CAUGHT`.
 - **The logs of old results stay until new results are recorded.** A call that
-  failed in between left results that named logs which were gone.
+  failed in between left results that named logs which were gone. Each call has
+  a folder of its own now, such as `faults-tests.logs/2/`.
 
 ### Changed
 
 - A results file that cannot be read stops `faults.sh`, which names the file. It
   started the list again without a word, and the old results were gone. Remove
-  the file to start again.
+  the file to start again. A folder in its place is refused too: the new
+  results went into it.
 
 ## [1.16.1] - 2026-12-28
 
