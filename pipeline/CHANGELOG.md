@@ -11,8 +11,9 @@ All notable changes to the `pipeline` plugin.
   whether the run was abandoned. Questions that stand side by side are one
   program now. The run that was measured, 178 commands, starts about 3,040
   programs where it started 3,630. On Windows, where a program costs the most to
-  start, that is felt at most steps. Every check, refusal and message is the
-  same.
+  start, that is felt at most steps. The checks are the same. One refusal is
+  gone, and it was not true: where `awk` is broken and git tracks nothing in
+  `.delivery-kit/`, a command said that the index could not be read.
 
 ### Fixed
 
