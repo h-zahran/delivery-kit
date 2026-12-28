@@ -278,8 +278,12 @@ STATE_ROOT_AWK='!n { t = index($0, "\t"); if (t == 0) next; p = substr($0, t + 1
 state_root_untracked() {
   local hit rc=0 hit_s
   command -v git >/dev/null 2>&1 || return 0
-  hit="$(git --no-literal-pathspecs ls-files -s -- ":(literal,icase)$STATE_ROOT" 2>/dev/null \
-    | LC_ALL=C awk "$STATE_ROOT_AWK")" || rc=$?
+  hit="$(git --no-literal-pathspecs ls-files -s -- ":(literal,icase)$STATE_ROOT" 2>/dev/null | {
+      # Nearly every repository tracks nothing there, and then there is nothing
+      # to judge: awk is started at the first line, and gets that line too.
+      IFS= read -r line || [ -n "$line" ] || exit 0
+      { printf '%s\n' "$line"; cat; } | LC_ALL=C awk "$STATE_ROOT_AWK"
+    })" || rc=$?
   if [ "$rc" -ne 0 ]; then
     [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || return 0
     die "the index could not be read: git ls-files failed, so it cannot be told whether $STATE_ROOT is tracked; run git ls-files to see why"
