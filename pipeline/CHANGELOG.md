@@ -24,6 +24,12 @@ All notable changes to the `pipeline` plugin.
   `faults.sh` could leave one of them and say that time ran out, after a few
   seconds. The same command again gave the answer. Now each worker keeps its
   answer under a name of its own.
+- **A test that sometimes fails with no fault cannot say `CAUGHT` alone.** Where
+  one worker saw it pass and another, later, saw it fail, the first answer
+  stood. The whole test file decides now.
+- **A result that cannot be written is no longer passed over.** Where the disk is
+  full or a program fails in the middle, `faults.sh` stops, says so, and records
+  nothing of that call.
 
 ## [1.16.0] - 2026-12-27
 

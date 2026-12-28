@@ -284,9 +284,12 @@ control() {
   fi
   printf '%s\n' "$SECS" > "$work/$tag.secs"
   printf '%s\n' "$(($(now) - t0))" > "$work/$tag.cost"
-  printf '%s' "$why" > "$work/$tag.why.part"
-  mv "$work/$tag.why.part" "$work/$tag.why"
+  if ! printf '%s' "$why" > "$work/$tag.why.part" || ! mv "$work/$tag.why.part" "$work/$tag.why"; then lost; fi
 }
+
+# lost — what a run gave could not be written. That is not a run that had no time, and what
+# is there without it can say too much, so this call records nothing.
+lost() { : > "$work/lost"; }
 
 green() { [ -f "$work/$1.why" ] && [ ! -s "$work/$1.why" ]; }
 
@@ -469,7 +472,7 @@ evidence() {
   jqs -nc --arg level "$2" --arg how "$3" --arg v "$V" --arg why "$WHY" --arg log "$log" --argjson rc "$RC" \
     --argjson s "$SECS" --rawfile by "$work/$tag.by" \
     '{level: $level, how: $how, verdict: (if $v == "?" then "INCONCLUSIVE" else $v end), why: $why,
-      by: ($by | split("\n") | map(select(. != ""))), exit: $rc, seconds: $s, log: $log}' >> "$work/e$i"
+      by: ($by | split("\n") | map(select(. != ""))), exit: $rc, seconds: $s, log: $log}' >> "$work/e$i" || lost
 }
 
 # load <fault> — its commands and its test.
@@ -502,10 +505,10 @@ one_fault() {
 # settle <fault> <verdict> <why> [<disagree>] — the result of one fault, whole or not at all.
 settle() {
   # shellcheck disable=SC2016 # a jq program: its $ names are its own
-  jqs -s --slurpfile l "$work/list.json" --argjson i "$1" --arg v "$2" --arg why "$3" --argjson d "${4:-false}" \
+  if ! jqs -s --slurpfile l "$work/list.json" --argjson i "$1" --arg v "$2" --arg why "$3" --argjson d "${4:-false}" \
     '{id: $l[0][$i].id, verdict: (if $v == "?" then "INCONCLUSIVE" else $v end), why: $why,
       by: (last(.[] | select(.verdict == "CAUGHT") | .by) // []), disagree: $d, runs: .}' "$work/e$1" > "$work/r$1.part" \
-    && mv "$work/r$1.part" "$work/r$1"
+    || ! mv "$work/r$1.part" "$work/r$1"; then lost; fi
 }
 
 # stands <fault> <a|z> — a result stands only when the no-fault run after it is green.
@@ -1092,6 +1095,25 @@ if [ "${#todo[@]}" -gt 0 ]; then
     done
   fi
 
+  # A catch by a focus that failed in another worker's no-fault run, which ended later: the
+  # whole file has to say it too. Until it does, the catch is not proven, in this call and
+  # in the next.
+  for i in ${taken[@]+"${taken[@]}"}; do
+    if [ "${#again[@]}" -gt 0 ] || [ ! -s "$work/e$i" ]; then continue; fi
+    load "$i"
+    if [ "$FC" = - ]; then continue; fi
+    focus_answer
+    if [ -z "$FOCUS" ] || green "$FOCUS"; then continue; fi
+    # Settled, or waiting for a run alone: its last run says it.
+    rc=0
+    jqs -se 'last | .verdict == "CAUGHT" and .level == "focus"' "$work/e$i" > /dev/null 2>&1 || rc=$?
+    if [ "$rc" -eq 1 ]; then continue; fi
+    if [ "$rc" -ne 0 ]; then die "what a fault gave could not be read in $work"; fi
+    why="$(jqs -sr 'last | .why | gsub("\n"; " ")' "$work/e$i" | tr -d '\r')"
+    printf 'CAUGHT\n%s\nagain\n' "$why" > "$work/w$i"
+    settle "$i" '?' "its focus failed with the fault, and in another run with no fault too"
+  done
+
   # --- alone: what a neighbour could have caused, and what the reader asks for ---
   for i in ${taken[@]+"${taken[@]}"}; do
     if [ ! -f "$work/w$i" ]; then continue; fi
@@ -1130,7 +1152,10 @@ if [ "${#todo[@]}" -gt 0 ]; then
     load "$i"
     if ! green "k$WC.a"; then continue; fi
     if [ -f "$work/k$WC.z.why" ]; then stands "$i" z
-    else jqs '.open = true' "$work/r$i" > "$work/r$i.part" && mv "$work/r$i.part" "$work/r$i"; : > "$work/open$i"; fi
+    else
+      if ! jqs '.open = true' "$work/r$i" > "$work/r$i.part" || ! mv "$work/r$i.part" "$work/r$i"; then lost; fi
+      : > "$work/open$i"
+    fi
   done < "$work/ran"
 
   # One fault had a call of its own and did not finish: it must not hold up the others.
@@ -1142,6 +1167,7 @@ fi
 
 # --- the record, and what is said ------------------------------------------
 
+if [ -e "$work/lost" ]; then die "what a run gave could not be written in ${TMPDIR:-/tmp}, so nothing of this call is recorded"; fi
 : > "$work/new"
 unfinished=()
 for i in ${todo[@]+"${todo[@]}"}; do
