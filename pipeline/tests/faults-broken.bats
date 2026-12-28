@@ -335,6 +335,19 @@ SH
   [ "$FS" -gt 3 ]
   verdict A CAUGHT
   [ -s "$(jq -r '.results[0].runs[0].log' "$RES")" ]
+  # The same when it is mv that ends too early.
+  rm "$RES"
+  sed -i.x 's/kill -TERM "$PPID"; sleep 1/exit 1/' "$BATS_TEST_TMPDIR/bin/mv"
+  fr
+  ends 1
+  [ -s "$(jq -r '.results[0].runs[0].log' "$RES")" ]
+  # A bash that does not list files cannot see which numbers are used.
+  rm "$BATS_TEST_TMPDIR/bin/mv"
+  fr
+  ends 0
+  FS=0
+  bash -f "$FR" "$F" "$LIST" > "$OUT" 2> "$ERR" || FS=$?
+  [ -s "$(jq -r '.results[0].runs[0].log' "$RES")" ]
 }
 
 @test "logs of results that an older version recorded stay until new ones are recorded" {
