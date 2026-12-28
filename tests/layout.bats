@@ -147,12 +147,15 @@ kept() {
 }
 
 @test "start_ready stands on its own in every suite, where a failed command still stops the builder" {
-  local f line n=0 alone='^(  |setup\(\) \{ [a-z_]+; )start_ready [a-z_]+(; \})?$'
+  local f line n=0 rc list="$BATS_TEST_TMPDIR/suites" uses="$BATS_TEST_TMPDIR/uses" alone='^(  |setup\(\) \{ [a-z_]+; )start_ready [a-z_]+(; \})?$'
+  git -C "$ROOT" ls-files -- 'pipeline/tests/*.bats' 'team/tests/*.bats' 'handoff/tests/*.bats' > "$list"
   while IFS= read -r f; do
+    rc=0; grep -E '^[^#]*start_ready [a-z]' "$ROOT/$f" > "$uses" || rc=$?
+    [ "$rc" -le 1 ] || { echo "$f could not be read (grep: $rc)"; false; }
     while IFS= read -r line; do
       n=$((n + 1)); line="${line%$'\r'}"
       [[ "$line" =~ $alone ]] || { echo "$f: $line"; false; }
-    done < <(grep -E '^[^#]*start_ready [a-z]' "$ROOT/$f" || true)
-  done < <(git -C "$ROOT" ls-files -- 'pipeline/tests/*.bats' 'team/tests/*.bats' 'handoff/tests/*.bats')
+    done < "$uses"
+  done < "$list"
   [ "$n" -ge 10 ] || { echo "only $n suites use a start project: this test looks in the wrong place"; false; }
 }
