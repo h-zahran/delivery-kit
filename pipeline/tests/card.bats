@@ -25,19 +25,31 @@ setup() {
   mkdir -p "$HOME"
   export GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$HOME/.config" GIT_CONFIG_GLOBAL="$HOME/.gitconfig"
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-  git init -q .
-  printf '.delivery-kit/\n' > .gitignore
   F=001-demo
   SF=".delivery-kit/runs/$F/progress.json"
   CARD=.delivery-kit/cards/pipeline.json
+  empty_repository
+  start_ready first_run
 }
+
+empty_repository() {
+  git init -q .
+  printf '.delivery-kit/\n' > .gitignore
+}
+first_run() { empty_repository; started_fresh; }
 
 p() { bash "$PROG" "$@"; }
 
 # started [session] — run 001-demo, its state file made and its lock taken,
 # with the two records H and every later phase ask for: the test baseline and
-# G's answer.
+# G's answer: a copy of the run that was built for this file, or one of its own for
+# another session. started_fresh — always one of its own, for a test whose folder
+# is not the empty repository that setup makes.
 started() {
+  if [ $# -eq 0 ]; then start_copy; else started_fresh "$@"; fi
+}
+
+started_fresh() {
   p init "$F" "$F" main other > /dev/null
   state '.test_baseline = "1 ok" | .gates.G = {"answer": "handoff"}'
   p lock-take "$F" "${1:-session-one}"
@@ -74,6 +86,10 @@ no_leftovers() {
 gate_of() { p board "$F" | jq -c .gate; }
 
 # --- what the card says -------------------------------------------------------
+
+@test "the project that each test copies is the one a fresh build gives" {
+  start_same started first_run
+}
 
 @test "the card holds these fields and no other" {
   started
@@ -371,7 +387,7 @@ gates_are() {
 
 @test "no card where git does not ignore its place, and git status stays as it was" {
   printf 'nothing\n' > .gitignore
-  started
+  started_fresh
   p phase-start "$F" H
   [ ! -e .delivery-kit/cards ] || { echo "a card folder was made"; false; }
   # Ignored as a folder, but the card itself is tracked: still not written.
@@ -410,7 +426,7 @@ rules_end() { bash "$PROG" rules "$1" | tail -1; }
   mkdir "$BATS_TEST_TMPDIR/plain"
   cd "$BATS_TEST_TMPDIR/plain"
   export GIT_CEILING_DIRECTORIES="$BATS_TEST_TMPDIR"
-  started
+  started_fresh
   quiet '' phase-start "$F" H
   [ ! -e .delivery-kit/cards ] || { echo "a card folder was made"; false; }
 }
@@ -639,7 +655,7 @@ SH
   git checkout -q -b "$F"
   printf 'the spec\n' > specs/001-demo/spec.md
   printf '%s\n' '# Tasks' '' '## Phase 1: Setup' '' '- [ ] T001 first' > specs/001-demo/tasks.md
-  started
+  started_fresh
   state '.artifacts = {spec: "specs/001-demo/spec.md", tasks: "specs/001-demo/tasks.md"} | .config.codeRoots = ["src"]'
   p phase-start "$F" H
   mark_card

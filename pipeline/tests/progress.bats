@@ -14,6 +14,16 @@ setup() {
   WORK="$BATS_TEST_TMPDIR/work"
   mkdir -p "$WORK"
   cd "$WORK"
+  start_ready begun_fresh
+}
+
+# begun — the run that most tests here begin with: a copy of the one that
+# begun_fresh built for this file. A test about init runs init itself.
+begun() { start_copy; }
+begun_fresh() { bash "$PROG" init 001-demo b main web > /dev/null; }
+
+@test "the project that each test copies is the one a fresh build gives" {
+  start_same begun begun_fresh
 }
 
 @test "init creates a state file that validates and prints its path" {
@@ -45,7 +55,7 @@ setup() {
 }
 
 @test "validate reds on a missing required key, naming the key" {
-  bash "$PROG" init 001-demo b main web
+  begun
   jq 'del(.current_phase)' .delivery-kit/runs/001-demo/progress.json > t.json
   mv t.json .delivery-kit/runs/001-demo/progress.json
   run bash "$PROG" validate 001-demo
@@ -54,28 +64,28 @@ setup() {
 }
 
 @test "phase-start records the phase and a start timestamp at phase START" {
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" phase-start 001-demo B
   [ "$(jq -r '.current_phase' .delivery-kit/runs/001-demo/progress.json)" = "B" ]
   [ -n "$(jq -r '.timestamps.B.started // empty' .delivery-kit/runs/001-demo/progress.json)" ]
 }
 
 @test "phase-start rejects an unknown phase by name" {
-  bash "$PROG" init 001-demo b main web
+  begun
   run bash "$PROG" phase-start 001-demo X
   [ "$status" -ne 0 ]
   [[ "$output" == *"unknown phase 'X'"* ]]
 }
 
 @test "phase-done is idempotent: one completion, however many calls" {
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" phase-done 001-demo B
   bash "$PROG" phase-done 001-demo B
   [ "$(jq -r '[.completed_phases[] | select(. == "B")] | length' .delivery-kit/runs/001-demo/progress.json)" = "1" ]
 }
 
 @test "from-validate accepts the current phase and a completed one" {
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" phase-done 001-demo A
   bash "$PROG" phase-start 001-demo B
   run bash "$PROG" from-validate 001-demo B
@@ -85,7 +95,7 @@ setup() {
 }
 
 @test "from-validate refuses a phase whose artefact does not exist, naming it" {
-  bash "$PROG" init 001-demo b main web
+  begun
   run bash "$PROG" from-validate 001-demo D
   [ "$status" -ne 0 ]
   [[ "$output" == *"'spec' artefact"* ]]
@@ -98,7 +108,7 @@ setup() {
 }
 
 @test "lock-take refuses a live lock, naming the holder and the removal command" {
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" lock-take 001-demo session-one
   bash "$PROG" init 002-other b main web
   run bash "$PROG" lock-take 002-other session-two
@@ -110,7 +120,7 @@ setup() {
 @test "lock-take by the run and session that hold the lock succeeds quietly and leaves it as it is" {
   # A resume takes the lock at pre-flight and again in phase B. Mutation: drop
   # the holder check, and the second take stops on the run's own lock.
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" lock-take 001-demo session-one
   cp .delivery-kit/lock lock.before
   run --separate-stderr bash "$PROG" lock-take 001-demo session-one
@@ -140,7 +150,7 @@ setup() {
 }
 
 @test "a DONE state file makes its lock stale; release is idempotent and refuses strangers" {
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" lock-take 001-demo session-one
   bash "$PROG" phase-start 001-demo DONE
   bash "$PROG" init 002-other b main web
@@ -183,7 +193,7 @@ setup() {
 # phase-start and by validate. Both shapes are refused now, everywhere.
 @test "a run of adjacent phase names is refused by phase-start and by validate" {
   local sf=.delivery-kit/runs/001-demo/progress.json p
-  bash "$PROG" init 001-demo b main web
+  begun
   for p in 'C C.5' 'A B' ' A' 'A '; do
     run bash "$PROG" phase-start 001-demo "$p"
     [ "$status" -ne 0 ] || { echo "phase-start accepted '$p'"; false; }
@@ -226,7 +236,7 @@ setup() {
 }
 
 @test "stdout carries nothing even when stderr is talking" {
-  bash "$PROG" init 001-demo b main web
+  begun
   jq -n '{feature: "ghost", session: "dead", taken_at: "2026-01-01T00:00:00Z"}' > .delivery-kit/lock
   run --separate-stderr bash "$PROG" lock-take 001-demo session-one
   [ "$status" -eq 0 ]
@@ -241,7 +251,7 @@ setup() {
 # held by someone else makes lock-take wait, then refuse — and it must not
 # have touched the stale lock meanwhile, which is what the old code did.
 @test "lock-take and lock-release wait for the lock guard, then refuse and change nothing" {
-  bash "$PROG" init 001-demo b main web
+  begun
   jq -n '{feature: "ghost", session: "dead", taken_at: "2026-01-01T00:00:00Z"}' > .delivery-kit/lock
   cp .delivery-kit/lock before.json
   mkdir .delivery-kit/lock.lock
@@ -269,7 +279,7 @@ setup() {
 # Stale recovery still works at both levels: a guard left by a taker that
 # died is broken after a minute, and the stale lock under it is taken over.
 @test "a guard left by a dead taker is broken, and a stale lock is still taken over" {
-  bash "$PROG" init 001-demo b main web
+  begun
   jq -n '{feature: "ghost", session: "dead", taken_at: "2026-01-01T00:00:00Z"}' > .delivery-kit/lock
   mkdir .delivery-kit/lock.lock
   # POSIX -t, which GNU and BSD touch both read; years old, so far past a minute.
@@ -317,7 +327,7 @@ setup() {
 # ---------------------------------------------------------------------------
 
 @test "read puts pure JSON on stdout, and puts NOTHING there when the state is broken" {
-  bash "$PROG" init 001-demo b main web
+  begun
   sf=.delivery-kit/runs/001-demo/progress.json
 
   # BYTE-IDENTICAL to the file, not merely parseable. A parser accepts leading
@@ -344,7 +354,7 @@ setup() {
 }
 
 @test "read honours the documented CRLF contract" {
-  bash "$PROG" init 001-demo b main web
+  begun
   sf=.delivery-kit/runs/001-demo/progress.json
   # The condition is CONSTRUCTED, never waited for. It does not arise on every
   # machine, so a test that read whatever the file happened to hold would pass
@@ -424,14 +434,14 @@ setup() {
 # ---------------------------------------------------------------------------
 
 @test "phase-done refuses an unknown phase, naming it" {
-  bash "$PROG" init 001-demo b main web
+  begun
   run bash "$PROG" phase-done 001-demo ZZZ
   [ "$status" -ne 0 ]
   [[ "$output" == *"unknown phase 'ZZZ'"* ]]
 }
 
 @test "from-validate refuses E by naming the plan artefact" {
-  bash "$PROG" init 001-demo b main web
+  begun
   run bash "$PROG" from-validate 001-demo E
   [ "$status" -ne 0 ]
   [[ "$output" == *"'plan' artefact"* ]]
@@ -439,7 +449,7 @@ setup() {
 }
 
 @test "from-validate refuses the tasks group by naming the tasks artefact" {
-  bash "$PROG" init 001-demo b main web
+  begun
   # Every phase in that group shares this one branch. Driving one proves the
   # branch; driving the rest would prove the case statement, which is not what
   # is at risk — and a count written here would go stale the moment the group
@@ -450,7 +460,7 @@ setup() {
 }
 
 @test "from-validate's final refusal names the phase and all three reasons" {
-  bash "$PROG" init 001-demo b main web
+  begun
   run bash "$PROG" from-validate 001-demo O
   [ "$status" -ne 0 ]
   # The enumeration IS the useful part: it tells the reader which of three
@@ -491,7 +501,7 @@ no_start() {
 }
 
 @test "every phase from H to O needs the test baseline and G's answer, at phase-start and at from-validate" {
-  bash "$PROG" init 001-demo b main web
+  begun
   printf 'tasks' > tasks.md
   edit '.artifacts.tasks = "tasks.md" | .completed_phases = ["H.5","H.7","I","J","K","L","M","N","N.5","O"]'
   # The phases, from the script's own list, so one added later is asked too.
@@ -522,12 +532,12 @@ no_start() {
 }
 
 @test "phase-start DONE needs neither record, so a finished run can always close" {
-  bash "$PROG" init 001-demo b main web
+  begun
   starts DONE
 }
 
 @test "a blank baseline and an answer that is neither claude nor handoff are missing" {
-  bash "$PROG" init 001-demo b main web
+  begun
   ready 001-demo
   local v
   for v in '""' '"  \n"' 'null' '{}' '[]' '0' 'true'; do
@@ -544,7 +554,7 @@ no_start() {
 }
 
 @test "a suite that printed nothing cannot be recorded as a blank baseline" {
-  bash "$PROG" init 001-demo b main web
+  begun
   local v
   for v in '""' '" \n "'; do
     run bash "$PROG" state-set 001-demo test_baseline "$v"
@@ -557,7 +567,7 @@ no_start() {
 }
 
 @test "G's answer is read in any letter case" {
-  bash "$PROG" init 001-demo b main web
+  begun
   ready 001-demo
   edit '.gates.G = {answer: "Claude", reviewMode: "commits"}'
   starts H
@@ -566,7 +576,7 @@ no_start() {
 }
 
 @test "a run 1.13.3 left at preflight goes back in at the phase it had started" {
-  bash "$PROG" init 001-demo b main web
+  begun
   ready 001-demo
   edit '.current_phase = "preflight" | .completed_phases = ["H", "I"] | .timestamps.J = {started: "2026-12-01T10:00:00Z"}'
   bash "$PROG" from-validate 001-demo J
@@ -579,7 +589,7 @@ no_start() {
 }
 
 @test "a G left between its two questions is not a way past the review question" {
-  bash "$PROG" init 001-demo b main web
+  begun
   ready 001-demo
   local v
   for v in '{"answer":"claude"}' '"claude"' '{"answer":"claude","reviewMode":null}' '{"answer":"claude","reviewMode":""}' '{"answer":"claude","reviewMode":"pending"}'; do
@@ -594,7 +604,7 @@ no_start() {
 }
 
 @test "the records older runs, handoff runs and runs with no test command hold are accepted" {
-  bash "$PROG" init 001-demo b main web
+  begun
   ready 001-demo
   local v
   # An object is what four runs of 2026 recorded as their baseline.
@@ -614,7 +624,7 @@ no_start() {
 }
 
 @test "a baseline missing after H began is never to be taken from the present tree" {
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" state-set 001-demo gates G '{"answer":"claude"}'
   no_start H "--from F.5"
   local how
@@ -629,7 +639,7 @@ no_start() {
 
 @test "state-set never replaces the baseline once H began, but by --recover-baseline" {
   local sf=.delivery-kit/runs/001-demo/progress.json
-  bash "$PROG" init 001-demo b main web
+  begun
   # Before H, F.5 may run as often as it likes.
   bash "$PROG" state-set 001-demo test_baseline '"first"'
   bash "$PROG" state-set 001-demo test_baseline '"second"'
@@ -662,7 +672,7 @@ no_start() {
 
 @test "pre-flight on a resume leaves the phase the run stopped at" {
   local sf=.delivery-kit/runs/001-demo/progress.json
-  bash "$PROG" init 001-demo b main web
+  begun
   starts preflight
   [ "$(jq -r .current_phase "$sf")" = preflight ]
   ready 001-demo
@@ -679,14 +689,14 @@ no_start() {
 }
 
 @test "lock-take with no session id names the missing argument" {
-  bash "$PROG" init 001-demo b main web
+  begun
   run bash "$PROG" lock-take 001-demo
   [ "$status" -ne 0 ]
   [[ "$output" == *"needs a session id"* ]]
 }
 
 @test "a lock that cannot be created names the race and the remedy" {
-  bash "$PROG" init 001-demo b main web
+  begun
   # This test does NOT run a race, and must not be "fixed" into one: a race is
   # unreliable to lose on purpose, and a test that passes only sometimes is
   # worse than no test. The guard above the protected write tests for a regular
@@ -725,7 +735,7 @@ no_start() {
 }
 
 @test "validate names the file and the key when completed_phases is not a list" {
-  bash "$PROG" init 001-demo b main web
+  begun
   jq '.completed_phases = "not-a-list"' .delivery-kit/runs/001-demo/progress.json > t.json
   mv t.json .delivery-kit/runs/001-demo/progress.json
   run bash "$PROG" validate 001-demo
@@ -737,7 +747,7 @@ no_start() {
 }
 
 @test "validate names the file and the value when current_phase is unknown" {
-  bash "$PROG" init 001-demo b main web
+  begun
   jq '.current_phase = "ZZZ"' .delivery-kit/runs/001-demo/progress.json > t.json
   mv t.json .delivery-kit/runs/001-demo/progress.json
   run bash "$PROG" validate 001-demo
@@ -1381,7 +1391,7 @@ $(fixture_heading 'Phase 9b: ')|T007"
 }
 
 @test "validate names the first fault when two rules are broken at once" {
-  bash "$PROG" init 001-demo b main web
+  begun
   sf=.delivery-kit/runs/001-demo/progress.json
   cp "$sf" good.json
   jq 'del(.artifacts) | del(.gates)' good.json > "$sf"
@@ -1393,7 +1403,7 @@ $(fixture_heading 'Phase 9b: ')|T007"
 }
 
 @test "validate prints a current_phase that is not a string as jq prints it" {
-  bash "$PROG" init 001-demo b main web
+  begun
   sf=.delivery-kit/runs/001-demo/progress.json
   jq '.current_phase = 5' "$sf" > t.json
   mv t.json "$sf"
@@ -1410,7 +1420,7 @@ $(fixture_heading 'Phase 9b: ')|T007"
   # The point of the one program: a jq that cannot run it would fall back to
   # the per-check form and stay green everywhere else, only slower. A shim on
   # PATH counts the processes, and the count is the assertion.
-  bash "$PROG" init 001-demo b main web
+  begun
   real="$(command -v jq)"
   mkdir -p shim
   printf '#!/usr/bin/env bash\nprintf x >> "%s/jq.log"\nexec "%s" "$@"\n' "$PWD" "$real" > shim/jq
@@ -1475,7 +1485,7 @@ $(fixture_heading 'Phase 9b: ')|T007"
 # the repository lock this run holds.
 @test "abandon marks the run, keeps the state file and its phase, and releases its own lock" {
   local sf=.delivery-kit/runs/001-demo/progress.json
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" phase-start 001-demo F
   bash "$PROG" lock-take 001-demo session-one
   jq 'del(.abandoned)' "$sf" > before.json
@@ -1493,7 +1503,7 @@ $(fixture_heading 'Phase 9b: ')|T007"
 
 @test "abandon twice keeps the first record; a DONE run is refused; another run's lock stands" {
   local sf=.delivery-kit/runs/001-demo/progress.json at
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" init 002-other b main web
   bash "$PROG" lock-take 002-other session-two
   bash "$PROG" abandon 001-demo
@@ -1517,7 +1527,7 @@ $(fixture_heading 'Phase 9b: ')|T007"
 # An abandoned run is not live, so a lock it still holds is stale — the
 # shape a crash between abandon's two steps leaves.
 @test "a lock held by an abandoned run is stale to lock-take" {
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" init 002-other b main web
   bash "$PROG" lock-take 001-demo session-one
   cp .delivery-kit/lock held.json
@@ -1550,7 +1560,7 @@ $(fixture_heading 'Phase 9b: ')|T007"
 # with no CR, JSON for anything else. It writes nothing.
 @test "get prints a key or a filter's answer with no CR, and writes nothing" {
   local sf=.delivery-kit/runs/001-demo/progress.json
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" state-set 001-demo config '{"codeRoots": ["src", "lib"]}'
   cp "$sf" before.json
   bash "$PROG" get 001-demo current_phase > out.txt
@@ -1605,7 +1615,7 @@ $(fixture_heading 'Phase 9b: ')|T007"
 # when it is also completed: a run re-entered with --from, or stopped between
 # phase-done and the next phase-start.
 @test "board marks the current phase current even when it is also completed" {
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" phase-start 001-demo F
   bash "$PROG" phase-done 001-demo F
   bash "$PROG" phase-done 001-demo G
@@ -1625,7 +1635,7 @@ $(fixture_heading 'Phase 9b: ')|T007"
 # after this one, each verdict is checked against what lock-take then does
 # with that same lock.
 @test "board reports the lock's holder, session and time, with real booleans" {
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" lock-take 001-demo session-one
   cp .delivery-kit/lock lock.before
   bash "$PROG" board 001-demo > out.json
@@ -1664,7 +1674,7 @@ board_vs_lock_take() {
 # Split in two only for time: on a loaded Windows machine one test of all
 # five shapes ran past the 60 s limit (measured twice).
 @test "board calls a lock stale when lock-take takes it over: no state file, DONE, abandoned" {
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" init 002-done b main web
   bash "$PROG" phase-start 002-done DONE
   bash "$PROG" init 002-ab b main web
@@ -1673,7 +1683,7 @@ board_vs_lock_take() {
 }
 
 @test "board calls a lock not stale when lock-take refuses it: a live run, an unreadable state file" {
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" init 002-live b main web
   mkdir -p .delivery-kit/runs/002-bad
   printf 'not json' > .delivery-kit/runs/002-bad/progress.json
@@ -1686,7 +1696,7 @@ board_vs_lock_take() {
 # cannot parse names no holder and is taken over; a directory at the path
 # is never judged by lock-take, whose claim then fails, so it is not stale.
 @test "board reports a lock it cannot read as unreadable, and stale as lock-take would" {
-  bash "$PROG" init 001-demo b main web
+  begun
   printf 'not json' > .delivery-kit/lock
   bash "$PROG" board 001-demo > out.json
   jq -e '.lock == {feature: null, session: null, taken_at: null, readable: false, holder_run: "missing", stale: true, this_run: false, this_session: null}' out.json > /dev/null \
@@ -1717,7 +1727,7 @@ board_vs_lock_take() {
 # the exit trap removes a guard board took itself.
 @test "board takes no lock: it runs while both guards are held, and leaves them" {
   local sf=.delivery-kit/runs/001-demo/progress.json
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" lock-take 001-demo session-one
   mkdir .delivery-kit/lock.lock "$sf.lock"
   run env PROGRESS_LOCK_TRIES=0 bash "$PROG" board 001-demo
@@ -1773,7 +1783,7 @@ board_vs_lock_take() {
 # abandon itself still work.
 @test "an abandoned run is refused by name by every command but the read-only ones" {
   local sf=.delivery-kit/runs/001-demo/progress.json c list ok n=0
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" phase-start 001-demo F
   bash "$PROG" lock-take 001-demo session-one
   bash "$PROG" abandon 001-demo 2> /dev/null
@@ -1860,7 +1870,7 @@ board_vs_lock_take() {
 # lock as it was. The marker, written first, stands, and a second abandon
 # finishes the release.
 @test "abandon waits for the lock guard before it releases the lock, then refuses and changes nothing" {
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" lock-take 001-demo session-one
   cp .delivery-kit/lock mine.json
   mkdir .delivery-kit/lock.lock
@@ -1961,7 +1971,7 @@ board_vs_lock_take() {
 # accept each of these.
 @test "a phase name holding a glob character is refused" {
   local p
-  bash "$PROG" init 001-demo b main web
+  begun
   for p in '*' '?' '[A]' 'C*'; do
     run bash "$PROG" phase-start 001-demo "$p"
     [ "$status" -ne 0 ] || { echo "phase-start accepted '$p'"; false; }
@@ -1986,7 +1996,7 @@ board_vs_lock_take() {
 # form's: the tests below pin the ones a file could get around.
 @test "state-set --json-file stores a whole key and a sub-key, byte-exact, and no shell reads it" {
   local sf=.delivery-kit/runs/001-demo/progress.json want
-  bash "$PROG" init 001-demo b main web
+  begun
   # The bytes are written by printf, so this test types the value once only.
   printf '%s\n' '["Task: it'"'"'s $(touch marker) `touch marker2`"]' > list.json
   bash "$PROG" state-set 001-demo config commitTrailers --json-file list.json
@@ -2011,7 +2021,7 @@ board_vs_lock_take() {
 
 @test "state-set --json-file refuses what is not one JSON document, writes nothing, prints no content" {
   local sf=.delivery-kit/runs/001-demo/progress.json bad want
-  bash "$PROG" init 001-demo b main web
+  begun
   cp "$sf" before.json
   mkdir folder
   : > empty.json
@@ -2035,7 +2045,7 @@ board_vs_lock_take() {
   # Mutation: read the flag as the inline value, and these are JSON faults.
   local sf=.delivery-kit/runs/001-demo/progress.json
   local want='progress.sh: usage: state-set <feature> <key> [<sub-key>] <json> | --json-file <path>'
-  bash "$PROG" init 001-demo b main web
+  begun
   cp "$sf" before.json
   run --separate-stderr bash "$PROG" state-set 001-demo config --json-file
   [ "$status" -eq 1 ]
@@ -2055,7 +2065,7 @@ board_vs_lock_take() {
 @test "state-set --json-file refuses an empty sub-key" {
   # Mutation: drop the check, and the value lands under an empty name.
   local sf=.delivery-kit/runs/001-demo/progress.json
-  bash "$PROG" init 001-demo b main web
+  begun
   cp "$sf" before.json
   printf '"x"\n' > x.json
   run --separate-stderr bash "$PROG" state-set 001-demo config '' --json-file x.json
@@ -2068,7 +2078,7 @@ board_vs_lock_take() {
   # A verbose suite's baseline passes Linux's 128 KiB an argument. Mutation:
   # pass the value to jq as one argument again, and it is refused as too large.
   local sf=.delivery-kit/runs/001-demo/progress.json
-  bash "$PROG" init 001-demo b main web
+  begun
   { printf '"'; head -c 307200 /dev/zero | tr '\0' a; printf '\\nok 1 the end"\n'; } > big.json
   run --separate-stderr bash "$PROG" state-set 001-demo test_baseline --json-file big.json
   [ "$status" -eq 0 ] || { echo "status $status: ${stderr:0:300}"; false; }
@@ -2093,7 +2103,7 @@ board_vs_lock_take() {
   # as one argument, and it is refused; keep the copy, and the run directory
   # gains a file.
   local sf=.delivery-kit/runs/001-demo/progress.json
-  bash "$PROG" init 001-demo b main web
+  begun
   ls -A .delivery-kit/runs/001-demo > files.before
   { printf '"SECRETWORD'; head -c 2097152 /dev/zero | tr '\0' a; printf '"\n'; } > big.json
   run --separate-stderr bash "$PROG" state-set 001-demo test_baseline --json-file big.json
@@ -2106,7 +2116,7 @@ board_vs_lock_take() {
 @test "state-set --json-file prints a path masked in each refusal" {
   # Mutation: print the path raw in either of the two refusals.
   local sf=.delivery-kit/runs/001-demo/progress.json
-  bash "$PROG" init 001-demo b main web
+  begun
   cp "$sf" before.json
   # A control byte cannot be in a file name on Windows, so a file that exists
   # has a non-ASCII name, and the ESC is on a path that does not exist.
@@ -2122,7 +2132,7 @@ board_vs_lock_take() {
 
 @test "state-set --json-file passes through the same checks as the inline form" {
   local sf=.delivery-kit/runs/001-demo/progress.json
-  bash "$PROG" init 001-demo b main web
+  begun
   cp "$sf" before.json
   # The type check on a whole key.
   printf '["SECRETWORD"]\n' > list.json
@@ -2148,7 +2158,7 @@ board_vs_lock_take() {
 
 @test "state-set keeps the inline form and its usage names the file form" {
   local sf=.delivery-kit/runs/001-demo/progress.json
-  bash "$PROG" init 001-demo b main web
+  begun
   bash "$PROG" state-set 001-demo gates C '"x"'
   [ "$(jq -r '.gates.C' "$sf")" = x ]
   run --separate-stderr bash "$PROG" state-set 001-demo gates C D E
@@ -2218,7 +2228,7 @@ board_vs_lock_take() {
 # be flaky; this tests the rename: a stale guard with a stray file in it.
 # Mutation: break the guard with lock_remove "$l" in place again.
 @test "a stale guard is moved aside and removed, even one holding a stray file" {
-  bash "$PROG" init 001-demo b main web
+  begun
   mkdir .delivery-kit/runs/001-demo/progress.json.lock
   printf '1\n' > .delivery-kit/runs/001-demo/progress.json.lock/owner
   printf 'x\n' > .delivery-kit/runs/001-demo/progress.json.lock/stray
@@ -2238,7 +2248,7 @@ board_vs_lock_take() {
 # Mutation: drop the second look, so the copy moved aside is always removed.
 @test "a guard another writer has just made is put back, never removed, by a writer that saw it stale" {
   local real
-  bash "$PROG" init 001-demo b main web
+  begun
   real="$(command -v find)"
   mkdir -p shim
   printf '%s\n' '#!/usr/bin/env bash' \
