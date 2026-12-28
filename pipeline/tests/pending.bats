@@ -23,8 +23,12 @@ setup() {
   SF=".delivery-kit/runs/$F/progress.json"
   OUT="$BATS_TEST_TMPDIR/out.txt"
   ERR="$BATS_TEST_TMPDIR/err.txt"
-  bash "$PROG" init "$F" "$F" main other > /dev/null
+  start_ready begun
+  start_copy
 }
+
+# begun — the run that every test here begins with.
+begun() { bash "$PROG" init "$F" "$F" main other > /dev/null; }
 
 # runs <args...> — the script, stdout to $OUT, stderr to $ERR; exit 0.
 runs() {
@@ -366,14 +370,35 @@ checks() {
   rmdir "$SF.lock"
 }
 
+# behind_lock <args...> — the script, started while this test holds $SF.lock, its
+# process in $pid. It comes back once the script has tried to take the lock and
+# could not: a mkdir first on its PATH leaves a mark then. All that the script read
+# before the lock it has read by then, however slow the machine is.
+behind_lock() {
+  local real shim="$BATS_TEST_TMPDIR/shim" mark="$BATS_TEST_TMPDIR/tried"
+  real="$(command -v mkdir)"
+  mkdir "$shim"
+  cat > "$shim/mkdir" <<STUB
+#!/bin/sh
+"$real" "\$@" && exit 0
+case "\$1" in *progress.json.lock) : > "$mark" ;; esac
+exit 1
+STUB
+  chmod +x "$shim/mkdir"
+  PATH="$shim:$PATH" PROGRESS_LOCK_TRIES=400 bash "$PROG" "$@" > "$OUT" 2> "$ERR" &
+  pid=$!
+  until [ -e "$mark" ]; do
+    kill -0 "$pid" 2> /dev/null || { echo "it ended and never tried the lock: $(cat "$OUT" "$ERR")"; return 1; }
+    sleep 0.1
+  done
+}
+
 # A held lock, a write started behind it, and the holder's own change made
 # before it lets go: the waiting write must judge the file AFTER that change.
 @test "a whole-gates write judges the queue under the lock, not before it" {
   mkdir "$SF.lock"
   local pid rc=0
-  PROGRESS_LOCK_TRIES=400 bash "$PROG" state-set "$F" gates '{"C": "done"}' > "$OUT" 2> "$ERR" &
-  pid=$!
-  sleep 4
+  behind_lock state-set "$F" gates '{"C": "done"}'
   jq '.gates.pending = [{"id": "P1", "phase": "F", "question": "Q?"}]' "$SF" > "$BATS_TEST_TMPDIR/t.json" && mv "$BATS_TEST_TMPDIR/t.json" "$SF"
   rmdir "$SF.lock"
   wait "$pid" || rc=$?
@@ -387,9 +412,7 @@ checks() {
   runs ask-later "$F" F "$BATS_TEST_TMPDIR/a"
   mkdir "$SF.lock"
   local pid rc=0
-  PROGRESS_LOCK_TRIES=400 bash "$PROG" answer "$F" P1 "$BATS_TEST_TMPDIR/yes" > "$OUT" 2> "$ERR" &
-  pid=$!
-  sleep 4
+  behind_lock answer "$F" P1 "$BATS_TEST_TMPDIR/yes"
   jq '.gates.pending[0].answer = "No."' "$SF" > "$BATS_TEST_TMPDIR/t.json" && mv "$BATS_TEST_TMPDIR/t.json" "$SF"
   rmdir "$SF.lock"
   wait "$pid" || rc=$?
@@ -402,9 +425,7 @@ checks() {
   q b 'Second?'
   mkdir "$SF.lock"
   local pid rc=0
-  PROGRESS_LOCK_TRIES=400 bash "$PROG" ask-later "$F" F "$BATS_TEST_TMPDIR/b" > "$OUT" 2> "$ERR" &
-  pid=$!
-  sleep 4
+  behind_lock ask-later "$F" F "$BATS_TEST_TMPDIR/b"
   jq '.gates.pending = [{"id": "P1", "phase": "F", "question": "First?"}]' "$SF" > "$BATS_TEST_TMPDIR/t.json" && mv "$BATS_TEST_TMPDIR/t.json" "$SF"
   rmdir "$SF.lock"
   wait "$pid" || rc=$?
