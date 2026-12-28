@@ -290,15 +290,31 @@ control() {
 
 green() { [ -f "$work/$1.why" ] && [ ! -s "$work/$1.why" ]; }
 
-# focus_control <tag> — a focus that failed must pass with no fault: a test can need the
-# ones before it. Asked once in a call for each focus, and only when one failed.
+# focus_control <fault> — a focus that failed must pass with no fault: a test can need the
+# ones before it. Asked only when one failed, and not again when an answer is there. Sets
+# FOCUS to the tag of the answer, or to nothing when there was no time.
+# Two workers can ask at once, so each writes under a name of its own: in Git Bash a file
+# that takes the name of another is away for a moment, and the other worker looks then.
 focus_control() {
-  local x
-  if [ -f "$work/k$FC.a.why" ]; then return 0; fi
-  (control "$FC" "$1" "$HARD")
-  if [ ! -f "$work/$1.why" ]; then return 0; fi
-  # Two workers can ask at once. Each file arrives whole, and .why last.
-  for x in names words secs cost why; do mv "$work/$1.$x" "$work/k$FC.a.$x" 2> /dev/null; done
+  focus_answer
+  if [ -n "$FOCUS" ]; then return 0; fi
+  (control "$FC" "k$FC.a.by$1" "$HARD")
+  # Again, for all: this one can have run out of time where another did not.
+  focus_answer
+}
+
+# focus_answer — FOCUS from the answers that are there. One that is not green counts more
+# than a green one: a focus that failed once with no fault proves nothing.
+focus_answer() {
+  local f
+  FOCUS=''
+  for f in "$work/k$FC.a.why" "$work/k$FC.a.by"*.why; do
+    if [ ! -f "$f" ]; then continue; fi
+    if [ -n "$FOCUS" ] && [ ! -s "$f" ]; then continue; fi
+    FOCUS="${f##*/}"
+    FOCUS="${FOCUS%.why}"
+    if [ -s "$f" ]; then return 0; fi
+  done
 }
 
 # --- one fault -------------------------------------------------------------
@@ -425,10 +441,10 @@ attempt() {
   judge "k$WC.a" "$tag" "$level"
   if [ "$KILLED" = 1 ] && [ "$capped" = 1 ]; then V=LEFT; return; fi
   if [ "$level" = focus ] && [ "$V" = CAUGHT ]; then
-    focus_control "$tag.k"
-    if [ ! -f "$work/k$FC.a.why" ]; then V=LEFT; return; fi
-    if green "k$FC.a"; then judge "k$FC.a" "$tag" focus "k$WC.a"
-    else V='?'; WHY="with no fault it $(cat "$work/k$FC.a.why")"; : > "$work/$tag.by"; fi
+    focus_control "$i"
+    if [ -z "$FOCUS" ]; then V=LEFT; return; fi
+    if green "$FOCUS"; then judge "$FOCUS" "$tag" focus "k$WC.a"
+    else V='?'; WHY="with no fault it $(cat "$work/$FOCUS.why")"; : > "$work/$tag.by"; fi
   fi
   if [ "$V" != SURVIVED ]; then
     words "$work/$tag.log" > "$work/$tag.words"
