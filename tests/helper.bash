@@ -488,8 +488,11 @@ start_ready() {
   local d="$BATS_FILE_TMPDIR/start.$BATS_SUITE_TEST_NUMBER" p rc
   [ ! -f "$BATS_FILE_TMPDIR/start" ] || return 0
   mkdir -p "$d/work"
+  # bash 3.2, the one of macOS, ends the subshell at a command that failed and then
+  # goes on after it. So the end of the build leaves a mark, and it is looked for.
   # shellcheck disable=SC2030 # the builder's own; a suite's WORK stays as it is
-  ( cd "$d/work" || exit; WORK="$d/work"; "$1" )
+  ( cd "$d/work" || exit; WORK="$d/work"; "$1"; : > "$d.built" )
+  [ -f "$d.built" ] || { echo "the start project was not built to its end"; return 1; }
   # The samples that git puts beside its hooks are 14 files that nothing runs.
   rm -f "${d:?}"/work/.git/hooks/*.sample "${d:?}"/*.git/hooks/*.sample
   for p in "$d"/*; do
@@ -525,7 +528,9 @@ start_same() {
     ( cd "$BATS_TEST_TMPDIR/$way/work" || exit; WORK="$PWD"; "$of"
       # A find that fails before its sort must be red, not a shorter list.
       set -o pipefail; start_seen > ../../"$way.raw"
-      if [ -d .git ]; then git log --all --format='s/%H/COMMIT-%T-%f/g'; fi > ../../"$way.sed" )
+      if [ -d .git ]; then git log --all --format='s/%H/COMMIT-%T-%f/g'; fi > ../../"$way.sed"
+      : > ../../"$way.whole" )
+    [ -f "$BATS_TEST_TMPDIR/$way.whole" ] || { echo "the $way was not seen to its end"; return 1; }
     sed -E -f "$BATS_TEST_TMPDIR/$way.sed" "$BATS_TEST_TMPDIR/$way.raw" \
       | sed -E -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z/TIME/g' -e 's/(Seconds": )[0-9]+/\1SOME/g' > "$BATS_TEST_TMPDIR/$way.seen"
   done
