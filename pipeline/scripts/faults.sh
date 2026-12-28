@@ -964,12 +964,16 @@ sound
 if [ -z "$held" ]; then
   printf '{}\n' > "$work/old.json" || lost
 fi
-# Each call keeps its logs in a folder of its own, with a number that is free. So the logs
-# of the old results stay until the record has changed, and what is left of a call that was
-# killed writes over no log. A call that records nothing takes its folder away again.
-n=1
-while [ -e "$ALL_LOGS/$n" ] || [ -L "$ALL_LOGS/$n" ]; do n=$((n + 1)); done
-LOGS="$ALL_LOGS/$n"
+# Each call keeps its logs in a folder of its own, with the next number. So the logs of the
+# old results stay until the record has changed, and what is left of a call that was killed
+# writes over no log. A call that records nothing takes its folder away again.
+n=0
+for f in "$ALL_LOGS"/*; do
+  f="${f##*/}"
+  case "$f" in 0* | *[!0-9]* | ??????????*) continue ;; esac
+  if [ "$f" -gt "$n" ]; then n="$f"; fi
+done
+LOGS="$ALL_LOGS/$((n + 1))"
 NEW_LOGS="$LOGS"
 mkdir -p "$LOGS"
 [ -w "$LOGS" ] || die "$LOGS cannot be written"
@@ -1384,8 +1388,12 @@ if [ "${#again[@]}" -gt 0 ]; then
 fi
 sound
 rm -rf -- "$RESULTS.part"
-if ! cat "$work/results.json" > "$RESULTS.part" || ! mv "$RESULTS.part" "$RESULTS"; then die "$RESULTS could not be written"; fi
+# First, as the call can be stopped when the record has its place.
 if [ "$ran" = 1 ]; then NEW_LOGS=''; fi
+if ! cat "$work/results.json" > "$RESULTS.part" || ! mv "$RESULTS.part" "$RESULTS"; then
+  NEW_LOGS="$LOGS"
+  die "$RESULTS could not be written"
+fi
 if [ -z "$held" ]; then
   for f in "$ALL_LOGS"/*; do
     if [ "$f" != "$LOGS" ]; then rm -rf -- "$f"; fi
